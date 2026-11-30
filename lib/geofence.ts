@@ -359,27 +359,46 @@ function sideNote(r: PlaceReminder, action: 'inside' | 'outside' | 'ignore'): st
   return `now counted ${action}${r.insideAtSet === undefined ? ' (side was unknown)' : ''}`;
 }
 
+const SEEN_KEY = 'mnemo-geofence-seen';
+const LATE_MS = 5 * 60_000;
+let events: Promise<void> = Promise.resolve();
+
 /** Runs with the app closed, so it reads the threads itself. */
-export async function handleGeofenceEvent(event: PlaceEvent, placeId: string, now = Date.now()): Promise<void> {
+export function handleGeofenceEvent(event: PlaceEvent, placeId: string, now = Date.now(), at = now, source = 'Android'): Promise<void> {
+  const run = events.then(() => applyEvent(event, placeId, now, at, source));
+  events = run.catch(() => {});
+  return run;
+}
+
+async function applyEvent(event: PlaceEvent, placeId: string, now: number, at: number, source: string): Promise<void> {
+  const stored = await readJson(SEEN_KEY);
+  const seen: Record<string, number> = stored && typeof stored === 'object' ? (stored as Record<string, number>) : {};
+  const delay = now - at > LATE_MS ? `, seen ${Math.round((now - at) / 60_000)} min earlier` : '';
+  if (at < (seen[placeId] ?? 0)) {
+    await notePlace(`${source}: ${event} p:${shortId(placeId)}${delay} → older than one already handled, ignored`, now);
+    return;
+  }
+  await writeJson(SEEN_KEY, { ...seen, [placeId]: at }).catch(() => {});
   const [items, places, watch] = await Promise.all([getAllItems(), loadPlaces(), loadWatch()]);
   const place = places.find((p) => p.id === placeId);
+  const late = now - at > LATE_MS;
   const did: string[] = [];
   for (const item of items) {
     if (!isArmed(item) || item.place.placeId !== placeId) continue;
-    const action = onPlaceEvent(item.place, event, now, watch.since);
+    const action = onPlaceEvent(item.place, event, at, watch.since);
     const tag = `r:${shortId(item.id)} ${item.place.on}`;
     if (action === 'fire') {
-      did.push(`${tag} ${(await fire(item, place, now)).why}`);
+      did.push(`${tag} ${(await fire(item, place, now, late ? 'late: your phone held it back' : undefined, late)).why}`);
     } else {
       did.push(`${tag} ${sideNote(item.place, action)}`);
       if (action !== 'ignore') {
         const inside = action === 'inside';
-        if (item.place.insideAtSet !== inside) await save(item, { ...item.place, insideAtSet: inside, sideAt: now });
+        if (item.place.insideAtSet !== inside) await save(item, { ...item.place, insideAtSet: inside, sideAt: at });
       }
     }
   }
-  const after = watch.since ? ` (${Math.round((now - watch.since) / 1000)}s after set)` : '';
-  await notePlace(`Android: ${event} p:${shortId(placeId)}${after} → ${did.length ? did.join('; ') : 'no reminder set here'}`, now);
+  const after = watch.since ? ` (${Math.round((at - watch.since) / 1000)}s after set)` : '';
+  await notePlace(`${source}: ${event} p:${shortId(placeId)}${after}${delay} → ${did.length ? did.join('; ') : 'no reminder set here'}`, now);
 }
 
 /** `opening`: the app just opened, so a ring now is one the phone should have given earlier, and it says so. */
@@ -407,6 +426,9 @@ async function applyFix(items: MnemoItem[], here: Fix, opening: boolean): Promis
       did.push(`${tag} ${(await fire(item, place, now)).why}`);
     }
   }
+  const stored = await readJson(SEEN_KEY);
+  const seen = stored && typeof stored === 'object' ? (stored as Record<string, number>) : {};
+  await writeJson(SEEN_KEY, { ...seen, ...Object.fromEntries(places.map((p) => [p.id, now])) }).catch(() => {});
   // Only what changed something: a position every 30 seconds while open would bury the rest.
   if (did.length || opening) await notePlace(`${opening ? 'on opening' : 'while open'}, ±${Math.round(here.accuracy)} m → ${did.length ? did.join('; ') : 'nothing changed'}`, now);
 }

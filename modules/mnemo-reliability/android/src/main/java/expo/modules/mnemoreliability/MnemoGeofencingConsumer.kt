@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
@@ -51,6 +52,7 @@ class MnemoGeofencingConsumer(context: Context, taskManagerUtils: TaskManagerUti
 
   override fun didUnregister() {
     stop()
+    context?.applicationContext?.let { PlaceSignals.quiet(it) }
     task = null
     pendingIntent = null
     client = null
@@ -63,7 +65,25 @@ class MnemoGeofencingConsumer(context: Context, taskManagerUtils: TaskManagerUti
     start()
   }
 
+  override fun canReceiveCustomBroadcast(action: String?): Boolean =
+    action == PlaceSignals.ACTION_FIX || action == PlaceSignals.ACTION_WIFI
+
   override fun didReceiveBroadcast(intent: Intent) {
+    val ctx = context?.applicationContext ?: return
+    when (intent.action) {
+      PlaceSignals.ACTION_FIX, PlaceSignals.ACTION_WIFI -> {
+        if (task == null || regions.isEmpty()) return
+        if (geofencesDropped(ctx)) {
+          GeofenceOutcomes.trace(ctx, "location is back: setting geofences again")
+          start()
+        }
+        val send = { id: String, inside: Boolean, at: Long, source: String -> dispatch(ctx, id, inside, at, source) }
+        if (intent.action == PlaceSignals.ACTION_WIFI) return PlaceSignals.onWifi(ctx, regions, send)
+        @Suppress("DEPRECATION")
+        val fix = intent.getParcelableExtra<Location>(LocationManager.KEY_LOCATION_CHANGED) ?: return
+        return PlaceSignals.onFix(ctx, fix, regions, send)
+      }
+    }
     val event = GeofencingEvent.fromIntent(intent)
     if (event == null) {
       context?.let { GeofenceOutcomes.trace(it, "heard a broadcast with no geofencing event") }
@@ -92,16 +112,35 @@ class MnemoGeofencingConsumer(context: Context, taskManagerUtils: TaskManagerUti
       Geofence.GEOFENCE_TRANSITION_EXIT -> EVENT_EXIT
       else -> return
     }
-    val state = if (eventType == EVENT_ENTER) STATE_INSIDE else STATE_OUTSIDE
-    val ctx = context?.applicationContext ?: return
+    val inside = eventType == EVENT_ENTER
+    val at = event.triggeringLocation?.time ?: System.currentTimeMillis()
     for (geofence in event.triggeringGeofences ?: return) {
       val region = regions[geofence.requestId] ?: continue
-      region.putInt("state", state)
-      val data = PersistableBundle()
-      data.putInt("eventType", eventType)
-      data.putPersistableBundle("region", region)
-      taskManagerUtils.scheduleJob(ctx, task, listOf(data))
+      if (inside && System.currentTimeMillis() - at > LATE_MS && PlaceSignals.leftSince(ctx, region, at)) {
+        GeofenceOutcomes.trace(ctx, "late enter p:${geofence.requestId.takeLast(4)} dropped: already outside")
+        PlaceSignals.saw(ctx, geofence.requestId, false, System.currentTimeMillis())
+        continue
+      }
+      PlaceSignals.saw(ctx, geofence.requestId, inside, at)
+      dispatch(ctx, geofence.requestId, inside, at, "geofence")
     }
+  }
+
+  private fun dispatch(ctx: Context, id: String, inside: Boolean, at: Long, source: String) {
+    val region = PersistableBundle(regions[id] ?: return)
+    region.putInt("state", if (inside) STATE_INSIDE else STATE_OUTSIDE)
+    val data = PersistableBundle()
+    data.putInt("eventType", if (inside) EVENT_ENTER else EVENT_EXIT)
+    data.putLong("at", at)
+    data.putString("source", source)
+    data.putPersistableBundle("region", region)
+    if (source != "geofence") GeofenceOutcomes.trace(ctx, "$source: ${if (inside) "enter" else "exit"} p:${id.takeLast(4)}")
+    taskManagerUtils.scheduleJob(ctx, task, listOf(data))
+  }
+
+  private fun geofencesDropped(ctx: Context): Boolean {
+    val state = GeofenceOutcomes.read(ctx)?.get("state")
+    return (state == "dropped" || state == "no-provider") && permitted(ctx) && locationOn(ctx)
   }
 
   override fun didExecuteJob(jobService: JobService, params: JobParameters): Boolean {
@@ -117,6 +156,8 @@ class MnemoGeofencingConsumer(context: Context, taskManagerUtils: TaskManagerUti
       region.putAll(item.getPersistableBundle("region"))
       val bundle = Bundle()
       bundle.putInt("eventType", item.getInt("eventType"))
+      bundle.putDouble("at", item.getLong("at").toDouble())
+      bundle.putString("source", item.getString("source") ?: "geofence")
       bundle.putBundle("region", region)
       current.execute(bundle, null) {
         ctx?.let { GeofenceOutcomes.trace(it, "JS finished") }
@@ -157,8 +198,12 @@ class MnemoGeofencingConsumer(context: Context, taskManagerUtils: TaskManagerUti
       }
     }
 
-    if (fences.isEmpty()) return GeofenceOutcomes.record(ctx, "off", 0, restored)
+    if (fences.isEmpty()) {
+      PlaceSignals.quiet(ctx)
+      return GeofenceOutcomes.record(ctx, "off", 0, restored)
+    }
     if (!permitted(ctx)) return GeofenceOutcomes.record(ctx, "no-permission", fences.size, restored)
+    PlaceSignals.listen(ctx)
     if (!locationOn(ctx)) return GeofenceOutcomes.record(ctx, "no-provider", fences.size, restored)
 
     val intent = taskManagerUtils.createTaskIntent(ctx, task)
@@ -208,6 +253,7 @@ class MnemoGeofencingConsumer(context: Context, taskManagerUtils: TaskManagerUti
 
   companion object {
     private const val TAG = "MnemoGeofencing"
+    private const val LATE_MS = 5 * 60_000L
 
     // The values expo-location's JS (GeofencingEventType, GeofencingRegionState) uses, which
     // lib/geofence-task.ts reads: the events reach JS exactly as before.

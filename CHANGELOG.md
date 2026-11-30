@@ -4,6 +4,12 @@ All notable changes to Mnemo, newest first. Versions match `app.json`. Everythin
 
 ## [Unreleased]
 
+### Added
+- **Place reminders hear more than Android's geofences.** A position another app already asked for (Maps, weather) is checked against your places, and a Wi-Fi network Mnemo has seen you connect to at a place counts as arriving there, the moment it connects. Neither asks for a position of its own, so neither costs battery. Mnemo also sets its places again by itself when location comes back on, instead of waiting for you to open it.
+
+### Fixed
+- **A place reminder no longer rings after you've left.** Android sometimes holds an arrival back and hands it over together with the leaving; Mnemo now goes by when each was seen, ignores one older than what it already knows, and drops a late arrival when the phone's latest position already puts you outside the circle.
+
 ## [2.0.5] - 2026-11-26
 
 ### Added

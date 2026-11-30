@@ -157,6 +157,21 @@ describe('two connected place reminders stay independent', () => {
     expect(rang.map((r) => r.title)).toEqual(['Buy fabric']);
   });
 
+  it('Android hands over an arrival after the leaving that followed it: the stale arrival is ignored', async () => {
+    await Promise.all([
+      geofence.handleGeofenceEvent('exit', 'a', day(0, 10), day(0, 10)),
+      geofence.handleGeofenceEvent('enter', 'a', day(0, 10), day(0, 9)),
+    ]);
+    expect(rang).toEqual([]);
+    expect(row('A').place?.insideAtSet).toBe(false);
+  });
+
+  it('an arrival Android held back still rings, marked late', async () => {
+    await geofence.handleGeofenceEvent('enter', 'a', day(0, 10), day(0, 9));
+    expect(rang.map((r) => r.title)).toEqual(['Pick up the keys']);
+    expect(row('A').place?.caughtLate).toBe(true);
+  });
+
   it('two reminders on the same place both ring, each once', async () => {
     save({ id: 'C', title: 'Return the book', place: { placeId: 'a', on: 'arrive', setAt: 1, insideAtSet: false } });
     await geofence.handleGeofenceEvent('enter', 'a', day(0));
