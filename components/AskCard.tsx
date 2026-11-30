@@ -7,6 +7,7 @@ import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { useThemeColors } from '@/hooks/use-theme';
 import { aiErrorText } from '@/lib/ai-error';
 import { askNotes, type NoteForQuestion } from '@/lib/gemini';
+import { askNotesLocally, eitherAi } from '@/lib/local-ai';
 import { packContext, type Hit } from '@/lib/retrieve';
 import { findPassages } from '@/lib/search';
 import type { MnemoItem } from '@/types/mnemo';
@@ -78,7 +79,10 @@ export function AskCard({
       if (notes.length === 0) {
         notes.push(...ranked.slice(0, 6).map((t) => ({ id: t.id, title: t.title, text: t.content.slice(0, 1500) })));
       }
-      const { answer, sourceIds } = await askNotes(question, notes);
+      const { answer, sourceIds } = await eitherAi(
+        () => askNotes(question, notes),
+        () => askNotesLocally(question, notes),
+      );
       setState({ kind: 'done', answer, sources: sourceIds });
     } catch (e) {
       setState({ kind: 'error', message: aiErrorText(e) });

@@ -45,6 +45,7 @@ import { useRebrief } from '@/hooks/use-rebrief';
 import { useUndoToast } from '@/hooks/use-undo-toast';
 import { useThemeColors } from '@/hooks/use-theme';
 import { organiseNotes } from '@/lib/gemini';
+import { anyAiEnabled, eitherAi, organiseNotesLocally } from '@/lib/local-ai';
 import { canOrganise, cleanOverview, notesSince, notesToOrganise, overviewText, spanDays } from '@/lib/overview';
 import { aiEnabled } from '@/lib/ai-mode';
 import { aiErrorText, retryProblemText } from '@/lib/ai-error';
@@ -110,6 +111,7 @@ export default function ThreadScreen() {
     [entries, finding, findQuery],
   );
   const ai = aiEnabled();
+  const smart = anyAiEnabled();
   const openSteps = React.useMemo(() => openStepsOf(entries).slice(0, 5), [entries]);
   const threadOpen = !!thread && isOpenStatus(thread.status);
   // Only what adds to the notes: one amount is already in its entry (lib/measures.ts worthSummarizing).
@@ -310,8 +312,15 @@ export default function ThreadScreen() {
     setOrganising(true);
     try {
       const notes = notesToOrganise(entries);
-      const overview = cleanOverview(await organiseNotes(thread.title, notes), notes.length, Date.now());
-      if (!overview) throw new Error('Nothing to organise');
+      const tidy = (raw: unknown) => {
+        const o = cleanOverview(raw, notes.length, Date.now());
+        if (!o) throw new Error('Nothing to organise');
+        return o;
+      };
+      const overview = await eitherAi(
+        () => organiseNotes(thread.title, notes).then(tidy),
+        () => organiseNotesLocally(thread.title, notes).then(tidy),
+      );
       haptic.success();
       updateItem(thread.id, { overview });
     } catch (e) {
@@ -707,7 +716,7 @@ export default function ThreadScreen() {
                   <NumbersSection summaries={numbers} onFix={fixMetric} />
                 </MotiView>
               )}
-              {ai && !finding && canOrganise(entries, thread.overview) && (
+              {smart && !finding && canOrganise(entries, thread.overview) && (
                 <MotiView {...enter.rise(2)} className="px-6 mt-7">
                   <OrganiseOffer count={entries.length} spanDays={noteSpanDays} busy={organising} onOrganise={handleOrganise} />
                 </MotiView>
@@ -786,7 +795,7 @@ export default function ThreadScreen() {
                       overview={thread.overview}
                       newNotes={newSinceOverview}
                       busy={organising}
-                      onRedo={ai ? handleOrganise : undefined}
+                      onRedo={smart ? handleOrganise : undefined}
                     />
                   ) : null}
                   <AnimatePresence initial={false}>

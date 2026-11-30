@@ -18,6 +18,7 @@ import { STATUS_FILTERS, useLibrarySearch, type FilterStatus } from '@/hooks/use
 import { useThemeColors } from '@/hooks/use-theme';
 import { formatValue } from '@/lib/measures';
 import { aiEnabled } from '@/lib/ai-mode';
+import { anyAiEnabled } from '@/lib/local-ai';
 import { usePreferences } from '@/lib/preferences';
 import { AskCard, isQuestion } from '@/components/AskCard';
 import { useEnter } from '@/hooks/use-enter';
@@ -145,7 +146,7 @@ export default function LibraryScreen() {
             </Surface>
           ))}
           {isQuestion(deferredQuery) ? (
-            <AskCard question={deferredQuery} ranked={ranked} scope={inPeriod} canAsk={ai} />
+            <AskCard question={deferredQuery} ranked={ranked} scope={inPeriod} canAsk={meaningSearch === true && anyAiEnabled()} />
           ) : null}
         </View>
       ) : null}

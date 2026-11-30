@@ -1,7 +1,24 @@
 import { Platform } from 'react-native';
 import type { LlamaContext } from 'llama.rn';
-import { LOCAL_SCHEMA, LOCAL_SYSTEM, localPrompt, readLocalAnswer, type LocalReading } from '@/lib/local-prompt';
+import {
+  jsonIn,
+  LOCAL_ANSWER_SCHEMA,
+  LOCAL_NOTES_SYSTEM,
+  LOCAL_OVERVIEW_SCHEMA,
+  LOCAL_SCHEMA,
+  LOCAL_SYSTEM,
+  localAskPrompt,
+  localOrganisePrompt,
+  localPrompt,
+  localRebriefPrompt,
+  readLocalAnswer,
+  readLocalAsk,
+  readLocalRebrief,
+  type LocalReading,
+} from '@/lib/local-prompt';
 import { localModelPath, localModelReady } from '@/lib/local-model';
+import { aiEnabled } from '@/lib/ai-mode';
+import { AiOffError, type NoteForQuestion } from '@/lib/gemini';
 import { getPreferences } from '@/lib/preferences';
 import { begin } from '@/lib/trace';
 
@@ -9,7 +26,7 @@ import { begin } from '@/lib/trace';
 // at a time, and closed again after a quiet minute so its ~1 GB of memory goes back to the phone.
 
 /** Room for the system prompt, a note cut to LOCAL_MAX_NOTE_CHARS and the answer. */
-const CONTEXT_TOKENS = 2048;
+const CONTEXT_TOKENS = 4096;
 const ANSWER_TOKENS = 160;
 /** Measured: higher and the 0.8B model starts drifting from the note's own words. */
 const TEMPERATURE = 0.1;
@@ -64,25 +81,29 @@ function serial<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Names, sorts and tags a note on the phone. Null when the model had nothing usable to say; throws if it couldn't run. */
-export function readNoteLocally(note: string, topic: string): Promise<LocalReading | null> {
+function complete(
+  topic: string,
+  what: string,
+  user: string,
+  opts: { system?: string; schema?: object; tokens: number },
+): Promise<string> {
   return serial(async () => {
-    const done = begin(topic, 'on-device model reading it');
+    const done = begin(topic, `on-device model ${what}`);
     try {
       const llama = await open();
       const result = await llama.completion({
         messages: [
-          { role: 'system', content: LOCAL_SYSTEM },
-          { role: 'user', content: localPrompt(note) },
+          { role: 'system', content: opts.system ?? LOCAL_NOTES_SYSTEM },
+          { role: 'user', content: user },
         ],
-        response_format: { type: 'json_schema', json_schema: { strict: true, schema: LOCAL_SCHEMA } },
+        ...(opts.schema ? { response_format: { type: 'json_schema' as const, json_schema: { strict: true, schema: opts.schema } } } : {}),
         enable_thinking: false,
-        n_predict: ANSWER_TOKENS,
+        n_predict: opts.tokens,
         temperature: TEMPERATURE,
       });
-      const reading = readLocalAnswer(result.content || result.text, note);
-      done(reading ? 'ok' : 'warn', reading ? `${reading.title ?? '(no title)'} · ${reading.tags.join(', ')}` : 'nothing usable');
-      return reading;
+      const raw = result.content || result.text;
+      done('ok', raw.slice(0, 120));
+      return raw;
     } catch (e) {
       done('error', String((e as Error)?.message ?? e).slice(0, 120));
       throw e;
@@ -90,4 +111,49 @@ export function readNoteLocally(note: string, topic: string): Promise<LocalReadi
       scheduleClose();
     }
   });
+}
+
+/** Names, sorts and tags a note on the phone. Null when the model had nothing usable to say; throws if it couldn't run. */
+export async function readNoteLocally(note: string, topic: string): Promise<LocalReading | null> {
+  const raw = await complete(topic, 'reading it', localPrompt(note), { system: LOCAL_SYSTEM, schema: LOCAL_SCHEMA, tokens: ANSWER_TOKENS });
+  return readLocalAnswer(raw, note);
+}
+
+export async function askNotesLocally(question: string, notes: NoteForQuestion[]): Promise<{ answer: string; sourceIds: string[] }> {
+  const raw = await complete('ask', 'answering', localAskPrompt(question, notes), { schema: LOCAL_ANSWER_SCHEMA, tokens: 240 });
+  const read = readLocalAsk(raw, notes.map((n) => n.id));
+  if (!read) throw new Error('The on-device model had no answer');
+  return read;
+}
+
+export async function organiseNotesLocally(title: string, notes: { text: string; at: number }[]): Promise<unknown> {
+  const raw = await complete('organise', 'organising', localOrganisePrompt(title, notes), { schema: LOCAL_OVERVIEW_SCHEMA, tokens: 700 });
+  return jsonIn(raw);
+}
+
+export async function rebriefLocally(input: { title: string; timeAway: string; whereLeftOff?: string; nextSteps?: string[] }): Promise<string> {
+  const script = readLocalRebrief(await complete('rebrief', 'writing the brief', localRebriefPrompt(input), { tokens: 160 }));
+  if (!script) throw new Error('The on-device model had no brief');
+  return script;
+}
+
+export const anyAiEnabled = (): boolean => aiEnabled() || localAiEnabled();
+
+export async function eitherAi<T>(cloud: () => Promise<T>, local: () => Promise<T>): Promise<T> {
+  let cloudError: unknown;
+  if (aiEnabled()) {
+    try {
+      return await cloud();
+    } catch (e) {
+      if (!localAiEnabled()) throw e;
+      cloudError = e;
+    }
+  } else if (!localAiEnabled()) {
+    throw new AiOffError();
+  }
+  try {
+    return await local();
+  } catch (e) {
+    throw cloudError ?? e;
+  }
 }

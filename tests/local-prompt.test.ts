@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LOCAL_SCHEMA, localPrompt, mergeLocal, readLocalAnswer } from '@/lib/local-prompt';
+import { fitNotes, LOCAL_NOTES_CHARS, LOCAL_SCHEMA, localOrganisePrompt, localPrompt, mergeLocal, readLocalAnswer, readLocalAsk, readLocalRebrief } from '@/lib/local-prompt';
 
 // Answers below are what Qwen3.5-0.8B (Q4_K_M) really wrote for these notes, held to LOCAL_SCHEMA.
 
@@ -81,5 +81,35 @@ describe('what the model adds to the phone’s reading', () => {
     });
     expect(mergeLocal({ title: 'x', category: 'general' }, { category: 'study', tags: [] }).category).toBe('study');
     expect(mergeLocal({ title: 'x', category: 'health' }, { category: 'work', tags: [] }).category).toBeUndefined();
+  });
+});
+
+describe('on-device answers to questions, overviews and briefs', () => {
+  it('maps the note numbers the model used back to ids, dropping unknown ones', () => {
+    const r = readLocalAsk('{"answer":"You paid 300 taka.","notes":[2,9,2]}', ['a', 'b']);
+    expect(r).toEqual({ answer: 'You paid 300 taka.', sourceIds: ['b'] });
+  });
+
+  it('an empty answer is no answer', () => {
+    expect(readLocalAsk('{"answer":"  ","notes":[]}', ['a'])).toBeNull();
+    expect(readLocalAsk('not json', ['a'])).toBeNull();
+  });
+
+  it('fits many notes into the model’s room, keeping some of each', () => {
+    const fitted = fitNotes(Array.from({ length: 40 }, () => 'x'.repeat(600)));
+    expect(fitted.join('').length).toBeLessThanOrEqual(LOCAL_NOTES_CHARS);
+    expect(fitted.every((t) => t.length > 0)).toBe(true);
+  });
+
+  it('organising keeps the newest notes when they don’t all fit', () => {
+    const notes = Array.from({ length: 40 }, (_, i) => ({ text: `note number ${i} ${'y'.repeat(200)}` }));
+    const prompt = localOrganisePrompt('Trip', notes);
+    expect(prompt).toContain('note number 39');
+    expect(prompt).not.toContain('note number 0 ');
+  });
+
+  it('a brief loses markdown and quotes', () => {
+    expect(readLocalRebrief('"**Welcome back.** Call the plumber next."')).toBe('Welcome back. Call the plumber next.');
+    expect(readLocalRebrief('ok')).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import { formatDistanceToNow } from 'date-fns';
 import { bn } from 'date-fns/locale/bn';
 
 import { generateRebriefScript, generateSpeech } from '@/lib/gemini';
+import { eitherAi, rebriefLocally } from '@/lib/local-ai';
 import { base64ToBytes, pcmToWav } from '@/lib/pcm';
 import { languageOf } from '@/lib/language';
 import type { MnemoItem } from '@/types/mnemo';
@@ -17,6 +18,7 @@ function isBangla(item: MnemoItem): boolean {
 // Longest to wait on Gemini for the script and then its voice, before the
 // phone's own script and voice take over, so Resume never hangs.
 const SCRIPT_WAIT_MS = 5000;
+const LOCAL_SCRIPT_WAIT_MS = 15000;
 const VOICE_WAIT_MS = 7000;
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -86,9 +88,10 @@ export function useRebrief() {
 
       let script = composeLocalScript(item, timeAway);
       try {
-        script = await withTimeout(
-          generateRebriefScript({ title: item.title, timeAway, whereLeftOff, nextSteps }),
-          SCRIPT_WAIT_MS,
+        const input = { title: item.title, timeAway, whereLeftOff, nextSteps };
+        script = await eitherAi(
+          () => withTimeout(generateRebriefScript(input), SCRIPT_WAIT_MS),
+          () => withTimeout(rebriefLocally(input), LOCAL_SCRIPT_WAIT_MS),
         );
       } catch {
         // Offline, busy or slow: the script composed on the phone covers it.

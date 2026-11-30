@@ -79,18 +79,22 @@ function grounded(said: string, noteWords: Set<string>, share: number): boolean 
  * The model's answer, checked against the note. Anything malformed or not grounded in the note is
  * dropped field by field, so the phone's own reading stands for it. Null when nothing is usable.
  */
-export function readLocalAnswer(raw: string, note: string): LocalReading | null {
-  let o: Record<string, unknown>;
+export function jsonIn(raw: string): Record<string, unknown> | null {
   try {
     const text = raw.trim().startsWith('"') ? `{${raw}` : raw;
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
     if (start < 0 || end <= start) return null;
-    o = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+    const o: unknown = JSON.parse(text.slice(start, end + 1));
+    return o && typeof o === 'object' ? (o as Record<string, unknown>) : null;
   } catch {
     return null;
   }
-  if (!o || typeof o !== 'object') return null;
+}
+
+export function readLocalAnswer(raw: string, note: string): LocalReading | null {
+  const o = jsonIn(raw);
+  if (!o) return null;
   const noteWords = new Set(words(note));
 
   const title = clean(o.title, 60);
@@ -139,4 +143,104 @@ export function mergeLocal(rule: RuleReading, local: LocalReading): Partial<Rule
   if (!rule.kind && local.kind) out.kind = local.kind;
   if ((!rule.category || rule.category === 'general') && local.category && local.category !== 'general') out.category = local.category;
   return out;
+}
+
+export const LOCAL_NOTES_SYSTEM =
+  'You help a person with their own notes. ' +
+  'Use only what the notes say: never invent names, places, times, numbers or steps, and never use outside knowledge. ' +
+  'Write in the same language and script as the notes: Bangla stays in Bangla script, Banglish stays in Latin letters.';
+
+export const LOCAL_NOTES_CHARS = 2400;
+
+export function fitNotes(texts: string[]): string[] {
+  const per = Math.max(120, Math.floor(LOCAL_NOTES_CHARS / Math.max(1, texts.length)));
+  let room = LOCAL_NOTES_CHARS;
+  const out: string[] = [];
+  for (const t of texts) {
+    if (room <= 0) break;
+    const cut = t.trim().slice(0, Math.min(per, room));
+    out.push(cut);
+    room -= cut.length;
+  }
+  return out;
+}
+
+export const LOCAL_ANSWER_SCHEMA = {
+  type: 'object',
+  properties: {
+    answer: { type: 'string', maxLength: 400 },
+    notes: { type: 'array', items: { type: 'integer' }, minItems: 0, maxItems: 4 },
+  },
+  required: ['answer', 'notes'],
+  additionalProperties: false,
+} as const;
+
+export function localAskPrompt(question: string, notes: { title: string; text: string }[]): string {
+  const texts = fitNotes(notes.map((n) => n.text));
+  return `Notes:
+${texts.map((t, i) => `[${i + 1}] "${notes[i].title}": ${t}`).join('\n')}
+
+Question: "${question.trim()}"
+
+Answer:
+- answer: one to three short sentences from the notes only. Quote amounts, dates and names exactly. If the notes don't say, answer that they don't say.
+- notes: the numbers of the notes you used.`;
+}
+
+export function readLocalAsk(raw: string, ids: string[]): { answer: string; sourceIds: string[] } | null {
+  const o = jsonIn(raw);
+  const answer = typeof o?.answer === 'string' ? o.answer.trim() : '';
+  if (!answer) return null;
+  const used = Array.isArray(o?.notes) ? o.notes : [];
+  const sourceIds = [
+    ...new Set(used.flatMap((n) => (typeof n === 'number' && Number.isInteger(n) && ids[n - 1] ? [ids[n - 1]] : []))),
+  ];
+  return { answer, sourceIds };
+}
+
+export const LOCAL_OVERVIEW_SCHEMA = {
+  type: 'object',
+  properties: {
+    themes: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 5,
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', maxLength: 40 },
+          points: { type: 'array', items: { type: 'string', maxLength: 100 }, minItems: 1, maxItems: 4 },
+          notes: { type: 'integer' },
+        },
+        required: ['title', 'points', 'notes'],
+        additionalProperties: false,
+      },
+    },
+    open: { type: 'array', items: { type: 'string', maxLength: 100 }, minItems: 0, maxItems: 3 },
+  },
+  required: ['themes', 'open'],
+  additionalProperties: false,
+} as const;
+
+export function localOrganisePrompt(title: string, notes: { text: string }[]): string {
+  const texts = fitNotes([...notes].reverse().map((n) => n.text)).reverse();
+  return `Notes in "${title.trim()}", oldest first:
+${texts.map((t, i) => `${i + 1}. ${t}`).join('\n')}
+
+Group these notes:
+- themes: 2 to 5 groups. title: 2 to 4 words. points: the ideas in that group, in the notes' own words, under 15 words each; merge notes that say the same thing. notes: how many notes went into it.
+- open: questions or undecided choices the notes leave open, in their words. Empty if none.
+- Add nothing the notes don't say: no advice, no next steps.`;
+}
+
+export function localRebriefPrompt(input: { title: string; timeAway: string; whereLeftOff?: string; nextSteps?: string[] }): string {
+  return `Task: "${input.title}"
+Time away: ${input.timeAway}
+${input.whereLeftOff ? `Where they left off: ${input.whereLeftOff}\n` : ''}${input.nextSteps?.length ? `Next steps:\n${input.nextSteps.map((s) => `- ${s}`).join('\n')}\n` : ''}
+Write a short spoken welcome back to this task: 2 to 4 plain sentences, under 60 words, in the task's language, ending with the most important next step. No lists, no markdown, no emojis.`;
+}
+
+export function readLocalRebrief(raw: string): string | null {
+  const text = raw.replace(/[*#_`>]/g, '').replace(/\s+/g, ' ').replace(/^["'“”\s]+|["'“”\s]+$/g, '').trim();
+  return text.length >= 10 ? text : null;
 }
