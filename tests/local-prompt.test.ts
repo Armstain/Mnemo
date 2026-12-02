@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitNotes, LOCAL_NOTES_CHARS, LOCAL_SCHEMA, localOrganisePrompt, localPrompt, mergeLocal, readLocalAnswer, readLocalAsk, readLocalRebrief } from '@/lib/local-prompt';
+import { fitNotes, LOCAL_NOTES_CHARS, LOCAL_SCHEMA, localOrganisePrompt, localPrompt, mergeLocal, readLocalAnswer, readLocalAsk, readLocalRebrief, titleFromSaid } from '@/lib/local-prompt';
 
 // Answers below are what Qwen3.5-0.8B (Q4_K_M) really wrote for these notes, held to LOCAL_SCHEMA.
 
@@ -112,4 +112,10 @@ describe('on-device answers to questions, overviews and briefs', () => {
     expect(readLocalRebrief('"**Welcome back.** Call the plumber next."')).toBe('Welcome back. Call the plumber next.');
     expect(readLocalRebrief('ok')).toBeNull();
   });
+});
+
+describe('titleFromSaid', () => {
+  const said = 'একটা ফেসওয়াশ কিনতে হবে আর হচ্ছে একটা লোশন, নাম হচ্ছে ভেসলিন কোকো রেডিয়েন্ট।';
+  it('keeps a title made of the words said', () => expect(titleFromSaid('ফেসওয়াশ আর লোশন কিনতে হবে', said)).toBe(true));
+  it('drops a title with words never said', () => expect(titleFromSaid('ফেসবুক ওয়াশ আর লোশন কিনতে হবে', said)).toBe(false));
 });

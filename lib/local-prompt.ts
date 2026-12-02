@@ -75,6 +75,10 @@ function grounded(said: string, noteWords: Set<string>, share: number): boolean 
   return hit / ws.length >= share;
 }
 
+export function titleFromSaid(title: string, said: string): boolean {
+  return grounded(title, new Set(words(said)), 0.75);
+}
+
 /**
  * The model's answer, checked against the note. Anything malformed or not grounded in the note is
  * dropped field by field, so the phone's own reading stands for it. Null when nothing is usable.

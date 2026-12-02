@@ -216,7 +216,7 @@ const SUMMARY_SCHEMA = {
 };
 
 const DUMP_PROPERTIES = {
-  title: { type: Type.STRING, description: 'Short punchy title (max 5 words)' },
+  title: { type: Type.STRING, description: "Short title (max 5 words) made of the person's own words; never a word they didn't say" },
   notes: { type: Type.STRING, description: 'Cleaned up, well-formatted notes' },
   links: {
     type: Type.ARRAY,
