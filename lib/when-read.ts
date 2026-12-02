@@ -47,8 +47,17 @@ function normalizeWhen(text: string): string {
     new RegExp(`\\b(${EN_HOUR_ALT})(?:\\s+(fifteen|thirty|forty[ -]five))?\\s*(am|pm|a\\.m\\.?|p\\.m\\.?|o'clock)`, 'g'),
     (_m, h: string, mins: string | undefined, suffix: string) => `${EN_HOURS[h]}${mins ? ':' + EN_MINUTES[mins.replace('-', ' ')] : ''} ${suffix}`,
   );
-  for (const [w, n] of BN_HOURS) t = t.replace(new RegExp(`(^|[\\s,.;:!?()'"])(সাড়ে|পৌনে|সোয়া)?\\s*${w}\\s*(টায়|টার|টা|টোয়|টো|টে)(?=[\\s,.;:!?()'"]|$)`, 'g'), (_m, pre: string, frac = '') => `${pre}${frac ? frac + ' ' : ''}${n}টায়`);
-  for (const [w, n] of BL_HOURS) t = t.replace(new RegExp(`(^|\\s)(sare|poune|shoa)?\\s*${w}\\s*(tay|tar|ta|baje)(?=\\s|$|[,.;:!?])`, 'g'), (_m, pre: string, frac = '') => `${pre}${frac ? frac + ' ' : ''}${n} tay`);
+  const clocky = new RegExp(`${S}${PART_ALT}${E}`).test(t) || /বাজে|baje|মিনিট|minit/.test(t);
+  const count = (suffix: string, frac: string) => !frac && !clocky && /^(টা|টো|ta)$/.test(suffix);
+  for (const [w, n] of BN_HOURS)
+    t = t.replace(new RegExp(`(^|[\\s,.;:!?()'"])(সাড়ে|পৌনে|সোয়া)?\\s*${w}\\s*(টায়|টার|টা|টোয়|টো|টে)(?=[\\s,.;:!?()'"]|$)`, 'g'), (m, pre: string, frac = '', suffix: string) =>
+      count(suffix, frac) ? m : `${pre}${frac ? frac + ' ' : ''}${n}টায়`,
+    );
+  for (const [w, n] of BL_HOURS)
+    t = t.replace(new RegExp(`(^|\\s)(sare|poune|shoa)?\\s*${w}\\s*(tay|tar|ta|baje)(?=\\s|$|[,.;:!?])`, 'g'), (m, pre: string, frac = '', suffix: string) =>
+      count(suffix, frac) ? m : `${pre}${frac ? frac + ' ' : ''}${n} tay`,
+    );
+  if (!clocky) t = t.replace(/(^|[\s,.;:!?()'"])(\d{1,2})\s*(টা|টো|ta)(?=[\s,.;:!?()'"]|$)(?!\s*\d)/g, '$1$2 pcs');
   return t;
 }
 
