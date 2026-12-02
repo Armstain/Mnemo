@@ -75,8 +75,24 @@ function grounded(said: string, noteWords: Set<string>, share: number): boolean 
   return hit / ws.length >= share;
 }
 
-export function titleFromSaid(title: string, said: string): boolean {
-  return grounded(title, new Set(words(said)), 0.75);
+export function titleInSaidWords(title: string, said: string): string {
+  const heard = [...new Set(words(said))];
+  const shared = (a: string, b: string) => {
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    return i;
+  };
+  const out: string[] = [];
+  for (const raw of title.split(/\s+/).filter(Boolean)) {
+    const w = words(raw)[0];
+    let next = raw;
+    if (w && w.length > 2 && !grounded(w, new Set(heard), 1)) {
+      const near = heard.find((h) => h.length > w.length && h.includes(w)) ?? heard.filter((h) => shared(h, w) >= 3).sort((a, b) => shared(b, w) - shared(a, w))[0];
+      if (near) next = raw.replace(w, near);
+    }
+    if (words(out[out.length - 1] ?? '')[0] !== words(next)[0]) out.push(next);
+  }
+  return out.join(' ');
 }
 
 /**

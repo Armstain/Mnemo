@@ -9,7 +9,7 @@ import { onApiKeyChanged } from '@/lib/api-key';
 import { aiErrorText, classifyAiError, isNoConnection } from '@/lib/ai-error';
 import { readJson, writeJson } from '@/lib/storage';
 import { polishLater } from '@/lib/local-polish';
-import { titleFromSaid } from '@/lib/local-prompt';
+import { titleInSaidWords } from '@/lib/local-prompt';
 import { logError } from '@/lib/errors';
 import { noteVoice, wordCount } from '@/lib/voice-log';
 import { begin, gist, noteTopic, took, trace } from '@/lib/trace';
@@ -524,12 +524,10 @@ async function structure(entry: PendingEntry, store: CaptureStore): Promise<void
     return;
   }
   const saidText = [said, processed.transcript, processed.notes, entry.pendingRawText].filter(Boolean).join(' ');
-  if (processed.title && saidText && !titleFromSaid(processed.title, saidText)) {
-    const own = readWords(processed.notes || saidText).title;
-    if (own) {
-      trace(topic, `title "${gist(processed.title, 40)}" not in the words said; using "${gist(own, 40)}"`);
-      processed = { ...processed, title: own };
-    }
+  const ownTitle = processed.title && saidText ? titleInSaidWords(processed.title, saidText) : processed.title;
+  if (ownTitle && ownTitle !== processed.title) {
+    trace(topic, `title "${gist(processed.title, 40)}" had words not said; using "${gist(ownTitle, 40)}"`);
+    processed = { ...processed, title: ownTitle };
   }
   trace(
     topic,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitNotes, LOCAL_NOTES_CHARS, LOCAL_SCHEMA, localOrganisePrompt, localPrompt, mergeLocal, readLocalAnswer, readLocalAsk, readLocalRebrief, titleFromSaid } from '@/lib/local-prompt';
+import { fitNotes, LOCAL_NOTES_CHARS, LOCAL_SCHEMA, localOrganisePrompt, localPrompt, mergeLocal, readLocalAnswer, readLocalAsk, readLocalRebrief, titleInSaidWords } from '@/lib/local-prompt';
 
 // Answers below are what Qwen3.5-0.8B (Q4_K_M) really wrote for these notes, held to LOCAL_SCHEMA.
 
@@ -114,8 +114,9 @@ describe('on-device answers to questions, overviews and briefs', () => {
   });
 });
 
-describe('titleFromSaid', () => {
+describe('titleInSaidWords', () => {
   const said = 'একটা ফেসওয়াশ কিনতে হবে আর হচ্ছে একটা লোশন, নাম হচ্ছে ভেসলিন কোকো রেডিয়েন্ট।';
-  it('keeps a title made of the words said', () => expect(titleFromSaid('ফেসওয়াশ আর লোশন কিনতে হবে', said)).toBe(true));
-  it('drops a title with words never said', () => expect(titleFromSaid('ফেসবুক ওয়াশ আর লোশন কিনতে হবে', said)).toBe(false));
+  it('keeps a title made of the words said', () => expect(titleInSaidWords('ফেসওয়াশ আর লোশন কিনতে হবে', said)).toBe('ফেসওয়াশ আর লোশন কিনতে হবে'));
+  it('puts back the word that was said', () => expect(titleInSaidWords('ফেসবুক ওয়াশ আর লোশন কিনতে হবে', said)).toBe('ফেসওয়াশ আর লোশন কিনতে হবে'));
+  it('keeps a word that only sums it up', () => expect(titleInSaidWords('Grocery run', 'need rui fish and groceries')).toBe('Grocery run'));
 });
