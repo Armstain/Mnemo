@@ -26,7 +26,7 @@ Local-first: no account, server, analytics or telemetry. What leaves the phone, 
 
 ## Brand Personality
 
-Calm, warm, unhurried. The app is a quiet notebook that remembers for you, not a productivity dashboard shouting metrics. Three words: **warm, focused, weightless**. The visual language is **Paper / Ink**: ivory paper and deep emerald in light, warm black ink and a raised emerald in dark. Surfaces are solid tones, not translucency, so text contrast is the same wherever a card lands. A serif (Literata) carries titles and what you said; a sans (Instrument Sans) carries everything else. The signature mark is the **open ring**: the logo, and on every thread a ring whose length shows how warm it still is.
+Calm, warm, unhurried. The app is a quiet notebook that remembers for you, not a productivity dashboard shouting metrics. Three words: **warm, focused, weightless**. The visual language is **Ember**, a Material 3 scheme grown from one seed, ember orange `#D2491F`: warm near-white paper and a burnt-ember accent in light, deep ember-black and a soft coral accent in dark. Surfaces are solid tones, not translucency, so text contrast is the same wherever a card lands. A serif (Literata) carries titles and what you said; a sans (Instrument Sans) carries everything else. The signature mark is the **open ring**: the logo, and on every thread a ring whose length shows how warm it still is.
 
 ## Anti-references
 

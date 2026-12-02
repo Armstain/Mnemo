@@ -18,17 +18,17 @@ const RECENT_MS = 8000;
 const SHOWN = 12;
 
 const HUD = {
-  bg: 'rgba(18, 19, 16, 0.94)',
+  bg: 'rgba(29, 16, 13, 0.94)',
   border: 'rgba(255, 255, 255, 0.12)',
-  fg: '#ECE9E0',
-  dim: '#9A978D',
+  fg: '#F7DDD6',
+  dim: '#B7978E',
 };
 export const LEVEL_COLOR: Record<TraceLevel | 'busy', string> = {
-  info: '#9AA9E8',
-  ok: '#5DDBA0',
-  warn: '#D7B263',
-  error: '#FF9D92',
-  busy: '#77C3C9',
+  info: '#C6C0FF',
+  ok: '#A3D39E',
+  warn: '#FEB870',
+  error: '#FFB2B9',
+  busy: '#8AD4CC',
 };
 
 function Dot({ color }: { color: string }) {

@@ -15,7 +15,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "monochromeImage": "./assets/images/adaptive-icon-monochrome.png",
-        "backgroundColor": "#FAF8F3"
+        "backgroundColor": "#FFF8F6"
       },
       "package": "com.mnemo.app",
       "versionCode": 7,
@@ -37,10 +37,10 @@
           "image": "./assets/images/splash-blank.png",
           "imageWidth": 120,
           "resizeMode": "contain",
-          "backgroundColor": "#FAF8F3",
+          "backgroundColor": "#FFF8F6",
           "dark": {
             "image": "./assets/images/splash-blank.png",
-            "backgroundColor": "#121310"
+            "backgroundColor": "#1D100D"
           }
         }
       ],
