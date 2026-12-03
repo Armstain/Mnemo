@@ -21,7 +21,7 @@ const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 const RING = 'M58.32 10.87 A40 40 0 1 0 89.13 41.68';
 const RING_LENGTH = 206;
-const DOT = { light: '#63AA8F', dark: '#A9F0CC' };
+const DOT = { light: '#FF734A', dark: '#FFDBD1' };
 const POP = Easing.bezier(0.34, 1.56, 0.64, 1);
 
 export function SplashIntro() {

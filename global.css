@@ -2,59 +2,62 @@
 @import "uniwind";
 
 /*
- * Mnemo — design tokens ("Mnemo Design System": Paper / Ink).
+ * Mnemo — design tokens ("Mnemo Design System": Ember, Material 3).
  *
  * Light ("Paper") is the base (:root); dark ("Ink") overrides via
  * prefers-color-scheme. uniwind registers both as themes, follows the
  * system by default, and Uniwind.setTheme('light'|'dark'|'system')
  * provides the manual override (see hooks/use-theme.tsx).
  *
- * One warm axis runs through both themes: ivory paper against deep emerald
- * in light, warm-black ink against a raised emerald in dark. Every surface
- * is a solid tone rather than a translucency (no glass/glow), so text
- * contrast is the same wherever a card lands. Token NAMES are unchanged
- * from the prior Material palette so this is a restyle, not a rewrite.
+ * Colours are a Material 3 scheme generated with material-color-utilities
+ * (SchemeFidelity) from one seed, ember #D2491F, so the brand orange stays
+ * close to how it was picked instead of being softened. Surfaces, outlines
+ * and containers come straight from that scheme; the category hues and
+ * accent-warm are fixed hues harmonized toward the seed (tone 40 light,
+ * 80 dark). Error is a crimson kept off the seed's hue so it never reads
+ * as brand. Every surface is a solid tone (no glass/glow), so text
+ * contrast is the same wherever a card lands. Mirrored in utils/palette.ts.
  */
 :root {
-  --bg: #faf8f3;
-  --fg: #1c1a15;
-  --fg-secondary: #4d4940;
-  --fg-tertiary: #6b665b;
-  --fg-muted: #6b665b; /* alias for fg-tertiary */
-  --accent: #0d6b4a;
+  --bg: #fff8f6;
+  --fg: #261815;
+  --fg-secondary: #59413a;
+  --fg-tertiary: #80645d;
+  --fg-muted: #80645d; /* alias for fg-tertiary */
+  --accent: #ab2e02;
   --accent-ink: #ffffff;
-  --accent-warm: #a4552f; /* == hue-clay */
-  --accent-soft: rgba(13, 107, 74, 0.09);
-  --error: #a52b25;
+  --accent-warm: #a05900;
+  --accent-soft: rgba(171, 46, 2, 0.09);
+  --error: #bb0d42;
   --error-ink: #ffffff;
-  --error-soft: rgba(165, 43, 37, 0.09);
-  --surface: #f1ede4;
-  --surface-warm: #eae5da;
-  --border: #e0dacc;
+  --error-soft: rgba(187, 13, 66, 0.09);
+  --surface: #ffe9e4;
+  --surface-warm: #fde3dc;
+  --border: #e1bfb6;
 
-  --primary-container: #cbe9d8;
-  --on-primary-container: #06301f;
+  --primary-container: #ffdbd1;
+  --on-primary-container: #3b0900;
   --surface-lowest: #ffffff;
-  --surface-low: #f6f3ec;
+  --surface-low: #fff1ed;
   --surface-raised: #ffffff;
-  --surface-high: #eae5da;
-  --surface-highest: #e2dccf;
-  --outline: #b3ac9c;
+  --surface-high: #fde3dc;
+  --surface-highest: #f7ddd6;
+  --outline: #8d7169;
 
   /* Category hues — share a lightness so no category shouts louder. */
-  --hue-sage: #3f7a5a;
-  --hue-clay: #a4552f;
-  --hue-indigo: #4a5c9e;
-  --hue-amber: #8a6314;
-  --hue-plum: #8a4a6e;
-  --hue-teal: #1f6f76;
+  --hue-sage: #3e683d;
+  --hue-clay: #96482a;
+  --hue-indigo: #5c569c;
+  --hue-amber: #865312;
+  --hue-plum: #8f485c;
+  --hue-teal: #176963;
 
   /* Hero — the one inverted surface (resume card). */
-  --hero: #0e3b2b;
-  --on-hero: #f4f1e8;
-  --on-hero-muted: rgba(244, 241, 232, 0.68);
-  --hero-soft: rgba(244, 241, 232, 0.1);
-  --hero-accent: #9fe2bf;
+  --hero: #af3004;
+  --on-hero: #fffbff;
+  --on-hero-muted: rgba(255, 251, 255, 0.8);
+  --hero-soft: rgba(255, 251, 255, 0.14);
+  --hero-accent: #ffdbd1;
 }
 
 /*
@@ -71,84 +74,84 @@
  */
 :root:where(.dark),
 :where(.dark *) {
-  --bg: #121310;
-  --fg: #ece9e0;
-  --fg-secondary: #bdbab0;
-  --fg-tertiary: #9a978c;
-  --fg-muted: #9a978c;
-  --accent: #5ddba0;
-  --accent-ink: #00301c;
-  --accent-warm: #e0a17c; /* == hue-clay */
-  --accent-soft: rgba(93, 219, 160, 0.12);
-  --error: #ff9d92;
-  --error-ink: #4a0b07;
-  --error-soft: rgba(255, 157, 146, 0.12);
-  --surface: #1d1f1a;
-  --surface-warm: #262822;
-  --border: #333630;
+  --bg: #1d100d;
+  --fg: #f7ddd6;
+  --fg-secondary: #e1bfb6;
+  --fg-tertiary: #b7978e;
+  --fg-muted: #b7978e;
+  --accent: #ffb5a0;
+  --accent-ink: #5f1500;
+  --accent-warm: #ffb778;
+  --accent-soft: rgba(255, 181, 160, 0.12);
+  --error: #ffb2b9;
+  --error-ink: #67001f;
+  --error-soft: rgba(255, 178, 185, 0.12);
+  --surface: #2a1c18;
+  --surface-warm: #352622;
+  --border: #59413a;
 
-  --primary-container: #0d4a33;
-  --on-primary-container: #a8f0cc;
-  --surface-lowest: #0b0c09;
-  --surface-low: #17180f;
-  --surface-raised: #272a23;
-  --surface-high: #262822;
-  --surface-highest: #31332c;
-  --outline: #6e6b62;
+  --primary-container: #872100;
+  --on-primary-container: #ffdbd1;
+  --surface-lowest: #170b08;
+  --surface-low: #261815;
+  --surface-raised: #352622;
+  --surface-high: #352622;
+  --surface-highest: #41312d;
+  --outline: #a98a82;
 
-  --hue-sage: #7fc79c;
-  --hue-clay: #e0a17c;
-  --hue-indigo: #9aa9e8;
-  --hue-amber: #d7b263;
-  --hue-plum: #d99ec0;
-  --hue-teal: #77c3c9;
+  --hue-sage: #a3d39e;
+  --hue-clay: #ffb59b;
+  --hue-indigo: #c6c0ff;
+  --hue-amber: #feb870;
+  --hue-plum: #ffb1c4;
+  --hue-teal: #8ad4cc;
 
-  --hero: #163126;
-  --on-hero: #ece9e0;
-  --on-hero-muted: rgba(236, 233, 224, 0.66);
-  --hero-soft: rgba(236, 233, 224, 0.08);
-  --hero-accent: #5ddba0;
+  --hero: #872100;
+  --on-hero: #ffede8;
+  --on-hero-muted: rgba(255, 237, 232, 0.72);
+  --hero-soft: rgba(255, 237, 232, 0.1);
+  --hero-accent: #ffb5a0;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not(:where(.light, .light *, .dark, .dark *)) {
-    --bg: #121310;
-    --fg: #ece9e0;
-    --fg-secondary: #bdbab0;
-    --fg-tertiary: #9a978c;
-    --fg-muted: #9a978c;
-    --accent: #5ddba0;
-    --accent-ink: #00301c;
-    --accent-warm: #e0a17c;
-    --accent-soft: rgba(93, 219, 160, 0.12);
-    --error: #ff9d92;
-    --error-ink: #4a0b07;
-    --error-soft: rgba(255, 157, 146, 0.12);
-    --surface: #1d1f1a;
-    --surface-warm: #262822;
-    --border: #333630;
+    --bg: #1d100d;
+    --fg: #f7ddd6;
+    --fg-secondary: #e1bfb6;
+    --fg-tertiary: #b7978e;
+    --fg-muted: #b7978e;
+    --accent: #ffb5a0;
+    --accent-ink: #5f1500;
+    --accent-warm: #ffb778;
+    --accent-soft: rgba(255, 181, 160, 0.12);
+    --error: #ffb2b9;
+    --error-ink: #67001f;
+    --error-soft: rgba(255, 178, 185, 0.12);
+    --surface: #2a1c18;
+    --surface-warm: #352622;
+    --border: #59413a;
 
-    --primary-container: #0d4a33;
-    --on-primary-container: #a8f0cc;
-    --surface-lowest: #0b0c09;
-    --surface-low: #17180f;
-    --surface-raised: #272a23;
-    --surface-high: #262822;
-    --surface-highest: #31332c;
-    --outline: #6e6b62;
+    --primary-container: #872100;
+    --on-primary-container: #ffdbd1;
+    --surface-lowest: #170b08;
+    --surface-low: #261815;
+    --surface-raised: #352622;
+    --surface-high: #352622;
+    --surface-highest: #41312d;
+    --outline: #a98a82;
 
-    --hue-sage: #7fc79c;
-    --hue-clay: #e0a17c;
-    --hue-indigo: #9aa9e8;
-    --hue-amber: #d7b263;
-    --hue-plum: #d99ec0;
-    --hue-teal: #77c3c9;
+    --hue-sage: #a3d39e;
+    --hue-clay: #ffb59b;
+    --hue-indigo: #c6c0ff;
+    --hue-amber: #feb870;
+    --hue-plum: #ffb1c4;
+    --hue-teal: #8ad4cc;
 
-    --hero: #163126;
-    --on-hero: #ece9e0;
-    --on-hero-muted: rgba(236, 233, 224, 0.66);
-    --hero-soft: rgba(236, 233, 224, 0.08);
-    --hero-accent: #5ddba0;
+    --hero: #872100;
+    --on-hero: #ffede8;
+    --on-hero-muted: rgba(255, 237, 232, 0.72);
+    --hero-soft: rgba(255, 237, 232, 0.1);
+    --hero-accent: #ffb5a0;
   }
 }
 
@@ -222,9 +225,9 @@
   /* Shadows — low, wide, warm. Only lightly used (RN elevation for the
      rest lives in JS, see utils/elevation.ts); values match the design
      system's light-mode recipe. */
-  --shadow-soft-sm: 0 1px 2px rgba(28, 26, 21, 0.05), 0 4px 10px -6px rgba(28, 26, 21, 0.1);
-  --shadow-soft: 0 2px 4px rgba(28, 26, 21, 0.04), 0 14px 28px -18px rgba(28, 26, 21, 0.2);
-  --shadow-soft-lg: 0 4px 8px rgba(28, 26, 21, 0.05), 0 30px 60px -28px rgba(28, 26, 21, 0.28);
+  --shadow-soft-sm: 0 1px 2px rgba(38, 24, 21, 0.05), 0 4px 10px -6px rgba(38, 24, 21, 0.1);
+  --shadow-soft: 0 2px 4px rgba(38, 24, 21, 0.04), 0 14px 28px -18px rgba(38, 24, 21, 0.2);
+  --shadow-soft-lg: 0 4px 8px rgba(38, 24, 21, 0.05), 0 30px 60px -28px rgba(38, 24, 21, 0.28);
 
   --tracking-normal: 0em;
   --tracking-wide: 0.02em;

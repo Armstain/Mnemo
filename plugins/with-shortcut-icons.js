@@ -12,8 +12,8 @@ const path = require('path');
 const { withDangerousMod } = require('expo/config-plugins');
 
 const COLORS = {
-  light: { circle: '#CBE9D8', glyph: '#06301F' },
-  dark: { circle: '#0D4A33', glyph: '#A8F0CC' },
+  light: { circle: '#FFDBD1', glyph: '#3B0900' },
+  dark: { circle: '#872100', glyph: '#FFDBD1' },
 };
 
 // Lucide 24x24 path data, rects/polygons rewritten as paths.
