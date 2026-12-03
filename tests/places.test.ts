@@ -7,6 +7,7 @@ import {
   circleChanged,
   distance,
   fixText,
+  followNearby,
   formatMeters,
   isArmed,
   nameProblem,
@@ -158,6 +159,25 @@ describe('positions read while the app is open', () => {
   });
   it('a fix too rough to tell says nothing', () => {
     expect(onFix({ placeId: 'b', on: 'arrive', setAt: 0, insideAtSet: false }, b, { ...near, accuracy: 300 })).toBeNull();
+  });
+});
+
+describe('following the position while open: only near a place with a reminder', () => {
+  const reminder = (placeId: string) => ({ status: 'active' as const, place: { placeId, on: 'arrive' as const, setAt: 0 } });
+  const spot = (northM: number, accuracy = 20) => ({ ...at('x', 'x', northM), accuracy });
+  it('follows near the place, not far from it', () => {
+    expect(followNearby([reminder('a')], [a, b, c], spot(500))).toBe(true);
+    expect(followNearby([reminder('a')], [a, b, c], spot(3000))).toBe(false);
+  });
+  it('once following, keeps on a little further so it does not flick on and off', () => {
+    expect(followNearby([reminder('a')], [a], spot(1800))).toBe(false);
+    expect(followNearby([reminder('a')], [a], spot(1800), true)).toBe(true);
+    expect(followNearby([reminder('a')], [a], spot(3000), true)).toBe(false);
+  });
+  it('only places with a reminder set count', () => {
+    expect(followNearby([reminder('c')], [a, c], spot(0))).toBe(false);
+    expect(followNearby([{ ...reminder('a'), place: { ...reminder('a').place, firedAt: 1 } }], [a], spot(0))).toBe(false);
+    expect(followNearby([], [a], spot(0))).toBe(false);
   });
 });
 

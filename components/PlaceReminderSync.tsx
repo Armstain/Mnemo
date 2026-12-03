@@ -47,28 +47,27 @@ export function PlaceReminderSync() {
     return () => subscription.remove();
   }, [isLoaded]);
 
-  // On opening: one position, to catch what was missed. While open: follow
-  // the position, so a reminder rings on the spot. Stopped in the background.
+  // On opening: one position, to catch what was missed. While open and near a
+  // place with a reminder: follow the position, so a reminder rings on the
+  // spot. Far from them it doesn't follow (no location dot). Stopped in the background.
   const anyArmed = items.some(isArmed);
   useEffect(() => {
     if (!isLoaded || !on || !anyArmed) return;
     let stop: (() => void) | null = null;
     let live = true;
     const startWatching = () =>
-      watchWhileOpen(() => latest.current).then((s) => {
-        if (live && AppState.currentState === 'active') stop = s;
-        else s();
-      });
-    catchUp(latest.current);
+      catchUp(latest.current)
+        .then((here) => watchWhileOpen(() => latest.current, here))
+        .then((s) => {
+          if (live && AppState.currentState === 'active') stop = s;
+          else s();
+        });
     startWatching();
     const subscription = AppState.addEventListener('change', (state) => {
       stop?.();
       stop = null;
-      if (state === 'active') {
-        catchUp(latest.current);
-        // Permissions may have changed in the phone's settings meanwhile.
-        startWatching();
-      }
+      // Permissions may have changed in the phone's settings meanwhile.
+      if (state === 'active') startWatching();
     });
     return () => {
       live = false;

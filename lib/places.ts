@@ -129,6 +129,29 @@ export function onFix(r: PlaceReminder, place: Place, here: Point & { accuracy: 
   return outside ? (r.insideAtSet ? 'fire' : null) : r.insideAtSet ? null : 'inside';
 }
 
+/** While open, follow the position only this close to an armed place's circle (and stop past FOLLOW_STOP_M). */
+export const FOLLOW_START_M = 1000;
+export const FOLLOW_STOP_M = 2000;
+
+/**
+ * Whether the open app should follow the position: only near a place with a reminder set, so the
+ * location dot isn't on the whole time Mnemo is open. Far away, the phone's geofences do the work.
+ * `following` adds slack so the watch doesn't flick on and off at the edge.
+ */
+export function followNearby(
+  items: Pick<MnemoItem, 'place' | 'status'>[],
+  places: Place[],
+  here: Point & { accuracy: number },
+  following = false,
+): boolean {
+  const limit = following ? FOLLOW_STOP_M : FOLLOW_START_M;
+  return items.some((t) => {
+    if (!isArmed(t)) return false;
+    const place = places.find((p) => p.id === t.place.placeId);
+    return !!place && distance(place, here) - watchedRadius(place) - here.accuracy <= limit;
+  });
+}
+
 export function caughtLate(r: PlaceReminder, place: Place, here: Point & { accuracy: number }): boolean {
   return r.insideAtSet !== undefined && onFix(r, place, here) === 'fire';
 }

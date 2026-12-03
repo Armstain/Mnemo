@@ -8,7 +8,7 @@ import { outcomeProblem, outcomeReport, type GeofenceOutcome, type OutcomeCause 
 import { logError } from '@/lib/errors';
 import { loadPlaces } from '@/lib/place-store';
 import { logLines, notePlace, readPlaceLog, reminderLines, shortId, stamp } from '@/lib/place-log';
-import { afterCrossing, heldBack, isArmed, onFix, onPlaceEvent, pickWatched, placeLabel, PLACE_NOTIFICATION, watchedRadius, type PlaceEvent } from '@/lib/places';
+import { afterCrossing, followNearby, heldBack, isArmed, onFix, onPlaceEvent, pickWatched, placeLabel, PLACE_NOTIFICATION, watchedRadius, type PlaceEvent } from '@/lib/places';
 import { ringPlaceReminder } from '@/lib/place-sound';
 import { getPreferences } from '@/lib/preferences';
 import { openSettings, reminderHealth, type CheckState } from '@/lib/reliability';
@@ -447,29 +447,45 @@ async function freshFix(): Promise<Fix | null> {
   }
 }
 
-export async function catchUp(items: MnemoItem[]): Promise<void> {
-  if (!getPreferences().places || !items.some(isArmed)) return;
+/** Returns the position it read, so the open app can decide whether to follow it (`watchWhileOpen`). */
+export async function catchUp(items: MnemoItem[]): Promise<Fix | null> {
+  if (!getPreferences().places || !items.some(isArmed)) return null;
   const here = (await lastFix()) ?? (await freshFix());
   if (here) await applyFix(items, here, true);
+  return here;
 }
 
 /**
- * While Mnemo is open, follow the position so a reminder rings on the spot. Also with
- * "all the time": Android's geofence alerts can lag minutes, or never come. Returns the way to stop.
+ * While Mnemo is open and near a place with a reminder set, follow the position so a reminder
+ * rings on the spot: Android's geofence alerts can lag minutes, or never come. Away from every
+ * such place it doesn't follow at all (the geofences do the work), so the location dot isn't
+ * on the whole time Mnemo is open. `here` is the position read on opening. Returns the way to stop.
  */
-export async function watchWhileOpen(getItems: () => MnemoItem[]): Promise<() => void> {
-  if (!geofencingAvailable || !getPreferences().places) return () => {};
+export async function watchWhileOpen(getItems: () => MnemoItem[], here: Fix | null): Promise<() => void> {
+  if (!geofencingAvailable || !getPreferences().places || !here) return () => {};
   try {
     if (!(await Location.getForegroundPermissionsAsync()).granted) return () => {};
+    if (!followNearby(getItems(), await loadPlaces(), here)) return () => {};
+    let stopped = false;
     const sub = await Location.watchPositionAsync(
       { accuracy: Location.Accuracy.Balanced, distanceInterval: 40, timeInterval: 30_000 },
-      (p) => {
+      async (p) => {
+        if (stopped) return;
         const items = getItems();
-        if (!items.some(isArmed)) return;
-        applyFix(items, { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy ?? 200 }, false);
+        const fix = { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy ?? 200 };
+        if (!items.some(isArmed) || !followNearby(items, await loadPlaces(), fix, true)) {
+          // Moved away: stop until the next opening.
+          stopped = true;
+          sub.remove();
+          return;
+        }
+        applyFix(items, fix, false);
       },
     );
-    return () => sub.remove();
+    return () => {
+      stopped = true;
+      sub.remove();
+    };
   } catch {
     return () => {};
   }
