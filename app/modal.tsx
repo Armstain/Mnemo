@@ -122,8 +122,7 @@ export default function ModalScreen() {
                     className="flex-1 flex-row items-center justify-center py-2.5 rounded-md active:opacity-70"
                     style={{
                       backgroundColor: selected ? colors.surfaceWarm : 'transparent',
-                      borderWidth: selected ? 1 : 0,
-                      borderColor: selected ? `${colors.border}99` : 'transparent',
+                      borderWidth: 0,
                     }}
                   >
                     <Icon size={14} color={selected ? colors.accent : colors.fgTertiary} strokeWidth={2} />

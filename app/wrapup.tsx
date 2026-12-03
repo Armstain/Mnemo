@@ -129,7 +129,7 @@ export default function WrapUpScreen() {
               ) : null}
   
               {w.numbers.slice(0, 3).map((s) => (
-                <View key={s.key} className="mt-5 pt-4" style={{ borderTopWidth: 1, borderTopColor: colors.heroSoft }}>
+                <View key={s.key} className="mt-6">
                   <View className="flex-row items-baseline justify-between">
                     <Text className="font-sans-semi text-sm" style={{ color: colors.onHeroMuted }}>
                       {capitalize(s.metric)}
@@ -152,7 +152,7 @@ export default function WrapUpScreen() {
               ))}
   
               {w.openSteps.length > 0 ? (
-                <View className="mt-5 pt-4" style={{ borderTopWidth: 1, borderTopColor: colors.heroSoft }}>
+                <View className="mt-6">
                   <Text className="font-sans-semi text-sm mb-1" style={{ color: colors.onHeroMuted }}>
                     Still open
                   </Text>

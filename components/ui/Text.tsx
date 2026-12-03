@@ -21,7 +21,7 @@ export function hasBangla(children: React.ReactNode): boolean {
 }
 
 const FACES: [RegExp, string][] = [
-  [/\bfont-display\b/, 'NotoSerifBengali_500Medium'],
+  [/\bfont-display\b/, 'NotoSerifBengali_600SemiBold'],
   [/\bfont-(?:serif|quote)\b/, 'NotoSerifBengali_400Regular'],
   [/\bfont-sans-semi\b/, 'NotoSansBengali_600SemiBold'],
   [/\bfont-sans-medium\b/, 'NotoSansBengali_500Medium'],
@@ -40,7 +40,7 @@ const SIZES: [RegExp, number][] = [
 function faceFor(className: string | undefined, fontFamily: unknown): string {
   if (typeof fontFamily === 'string' && fontFamily.startsWith('Noto')) return fontFamily;
   if (typeof fontFamily === 'string') {
-    if (fontFamily.startsWith('Literata_500')) return 'NotoSerifBengali_500Medium';
+    if (fontFamily.startsWith('Literata_600')) return 'NotoSerifBengali_600SemiBold';
     if (fontFamily.startsWith('Literata')) return 'NotoSerifBengali_400Regular';
     if (fontFamily.includes('600')) return 'NotoSansBengali_600SemiBold';
     if (fontFamily.includes('500')) return 'NotoSansBengali_500Medium';

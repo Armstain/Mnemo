@@ -22,7 +22,7 @@ export function OrganiseOffer({
 }) {
   const colors = useThemeColors();
   return (
-    <View className="rounded-lg px-5 py-4 gap-3.5" style={{ backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }}>
+    <View className="rounded-lg px-5 py-4 gap-3.5" style={{ backgroundColor: colors.surface }}>
       <View className="flex-row items-start">
         <View className="w-9 h-9 rounded-full items-center justify-center" style={{ backgroundColor: colors.accentSoft }}>
           <Icon name="sparkles" size={17} color={colors.accent} />
@@ -59,7 +59,7 @@ export function OverviewCard({
 }) {
   const colors = useThemeColors();
   return (
-    <View className="rounded-lg px-5 py-4 gap-4" style={{ backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }}>
+    <View className="rounded-lg px-5 py-4 gap-4" style={{ backgroundColor: colors.surface }}>
       {newNotes > 0 && onRedo ? (
         <View className="flex-row items-center justify-between rounded-md pl-3.5 pr-2 py-2" style={{ backgroundColor: colors.accentSoft }}>
           <Text className="font-sans-medium text-sm flex-1" style={{ color: colors.onPrimaryContainer }}>

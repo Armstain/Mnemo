@@ -20,7 +20,6 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { haptic } from '@/lib/haptics';
-import Svg, { Circle } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 
@@ -57,10 +56,10 @@ const DETENTS_PX = [28, 56];
 const TAIL_MS = { saved: 1400, discarded: 900, tooShort: 1600 } as const;
 
 const FAB_SIZE = CAPTURE_BUTTON_SIZE;
-/** The tab bar's notch is shaped for this ring. */
+/** The open ring around the capture button; the tabs stand clear of it. */
 const ORBIT_SIZE = CAPTURE_RING_SIZE;
-const ORBIT_WEIGHT = 0.05;
-const REST_RING_STROKE = 2;
+// 3px whatever the ring's size, like every other ring in the app.
+const ORBIT_WEIGHT = 3 / ORBIT_SIZE;
 const BIN_SIZE = 56;
 const FAB_CENTER = FAB_SIZE / 2;
 
@@ -459,17 +458,8 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
                 animate={{ opacity: expanded || live || holdPhase === 'charging' ? 0 : 1, scale: 1 }}
                 transition={{ type: 'timing', duration: DUR_BASE, easing: EASE_OUT }}
               >
-                <Svg width={ORBIT_SIZE} height={ORBIT_SIZE}>
-                  <Circle
-                    cx={ORBIT_SIZE / 2}
-                    cy={ORBIT_SIZE / 2}
-                    r={ORBIT_SIZE / 2 - REST_RING_STROKE}
-                    stroke={colors.accent}
-                    strokeOpacity={0.4}
-                    strokeWidth={REST_RING_STROKE}
-                    fill="none"
-                  />
-                </Svg>
+                {/* At rest, the logo's open ring and its escaped dot. */}
+                <OpenRing size={ORBIT_SIZE} color={colors.accent} weight={ORBIT_WEIGHT} core={false} />
               </MotiView>
               <MotiView
                 pointerEvents="none"
@@ -1116,7 +1106,7 @@ const styles = StyleSheet.create({
     width: OPTION_CIRCLE,
     height: OPTION_CIRCLE,
     borderRadius: OPTION_CIRCLE / 2,
-    borderWidth: 1,
+    borderWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000000',
@@ -1140,7 +1130,7 @@ const styles = StyleSheet.create({
     width: BIN_SIZE,
     height: BIN_SIZE,
     borderRadius: BIN_SIZE / 2,
-    borderWidth: 1.5,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1152,8 +1142,8 @@ const styles = StyleSheet.create({
   },
   card: {
     position: 'absolute',
-    borderRadius: 22,
-    borderWidth: 1,
+    borderRadius: 28,
+    borderWidth: 2,
     paddingHorizontal: 18,
     paddingVertical: 16,
     shadowColor: '#000000',

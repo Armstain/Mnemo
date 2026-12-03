@@ -149,7 +149,7 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
         accessibilityRole="button"
         accessibilityLabel={`Resume ${item.title}${chip ? `. ${chip.label}` : ''}`}
         className="overflow-hidden active:opacity-95"
-        style={{ backgroundColor: colors.hero, borderRadius: 30, borderWidth: 1, borderColor: colors.heroSoft }}
+        style={{ backgroundColor: colors.hero, borderRadius: 36 }}
       >
         {/* Light in the room: a soft glow from the top left, so the card
             reads as lit rather than as a flat slab. */}
@@ -164,9 +164,9 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
           <Rect width="100%" height="100%" fill="url(#resume-glow)" />
         </Svg>
 
-        {/* The mark, oversized and cropped off the corner. */}
-        <View pointerEvents="none" style={{ position: 'absolute', top: -40, right: -36, opacity: 0.1 }}>
-          <OpenRing size={160} color={colors.onHero} core={false} weight={0.11} />
+        {/* The mark at its true proportions, oversized and cropped off the corner. */}
+        <View pointerEvents="none" style={{ position: 'absolute', top: -62, right: -62, opacity: 0.16 }}>
+          <OpenRing size={210} color={colors.onHero} />
         </View>
 
         <View className="p-5">
@@ -192,7 +192,7 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
             </Text>
           </View>
 
-          <View className="flex-row items-center pt-3.5 mt-4" style={{ borderTopWidth: 1, borderTopColor: colors.heroSoft, gap: 12 }}>
+          <View className="flex-row items-center mt-4" style={{ gap: 12 }}>
             <View className="flex-1" style={{ minWidth: 0 }}>
               {nextStep ? (
                 <>
@@ -222,8 +222,8 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
                 </Text>
               )}
             </View>
-            <View className="w-12 h-12 rounded-full items-center justify-center" style={{ backgroundColor: colors.onHero }}>
-              <Icon name="play" size={18} stroke={2.2} color={colors.hero} />
+            <View className="w-14 h-14 rounded-full items-center justify-center" style={{ backgroundColor: colors.onHero }}>
+              <Icon name="play" size={22} stroke={2.5} color={colors.hero} />
             </View>
           </View>
         </View>

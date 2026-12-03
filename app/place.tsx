@@ -200,7 +200,7 @@ export default function PlaceScreen() {
           placeholderTextColor={colors.fgTertiary}
           selectionColor={colors.accent}
           className="font-display text-fg pb-2"
-          style={[{ fontSize: 26, borderBottomWidth: 1, borderBottomColor: tried && problem ? colors.error : colors.border }, noFocusRing]}
+          style={[{ fontSize: 26, borderBottomWidth: 2, borderBottomColor: tried && problem ? colors.error : colors.border }, noFocusRing]}
         />
         {tried && problem ? (
           <Text className="font-sans text-sm -mt-2" style={{ color: colors.error }}>
