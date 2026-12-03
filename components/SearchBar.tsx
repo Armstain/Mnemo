@@ -39,7 +39,7 @@ export const SearchBar = ({ value, onChangeText, placeholder = 'Search your thou
         gap: 10,
         height: 48,
         paddingHorizontal: 16,
-        borderWidth: 1,
+        borderWidth: 2,
       }}
     >
       <Icon name="search" size={18} stroke={2} color={colors.fgTertiary} />

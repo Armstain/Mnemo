@@ -7,8 +7,8 @@ import { useThemeColors } from '@/hooks/use-theme';
 export function HeroCard({
   children,
   padding = 22,
-  ringOffset = -56,
-  ringOpacity = 0.09,
+  ringOffset = -62,
+  ringOpacity = 0.16,
 }: {
   children: React.ReactNode;
   padding?: number;
@@ -19,7 +19,7 @@ export function HeroCard({
   return (
     <View className="rounded-xl overflow-hidden" style={{ backgroundColor: colors.hero, padding }}>
       <View pointerEvents="none" style={{ position: 'absolute', top: ringOffset, right: ringOffset, opacity: ringOpacity }}>
-        <OpenRing size={220} color={colors.onHero} core={false} weight={0.11} />
+        <OpenRing size={210} color={colors.onHero} />
       </View>
       {children}
     </View>

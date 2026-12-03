@@ -304,7 +304,7 @@ export default function DebugScreen() {
                 accessibilityRole="button"
                 accessibilityState={{ selected: on }}
                 className="rounded-full px-3.5 h-9 items-center justify-center active:opacity-70"
-                style={{ backgroundColor: on ? colors.accent : colors.surface, borderWidth: 1, borderColor: on ? colors.accent : colors.border }}
+                style={{ backgroundColor: on ? colors.accent : colors.surface }}
               >
                 <Text className="font-sans-semi text-sm" style={{ color: on ? colors.accentInk : colors.fg }}>
                   {f.label}

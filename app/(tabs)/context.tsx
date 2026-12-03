@@ -469,7 +469,7 @@ export default function ThreadScreen() {
                   placeholder="Title"
                   placeholderTextColor={colors.fgTertiary}
                   className="font-display text-fg pb-2"
-                  style={[{ fontSize: 30, lineHeight: 36, borderBottomWidth: 1, borderBottomColor: colors.border }, noFocusRing]}
+                  style={[{ fontSize: 30, lineHeight: 36, borderBottomWidth: 2, borderBottomColor: colors.border }, noFocusRing]}
                 />
                 <View>
                   <Eyebrow className="mb-2">Category</Eyebrow>
@@ -596,7 +596,7 @@ export default function ThreadScreen() {
               {leftOff || step ? (
                 <MotiView {...enter.rise(1)} className="px-6 mt-6 gap-4">
                   {leftOff ? (
-                    <View className="pl-4" style={{ borderLeftWidth: 2, borderLeftColor: category.color }}>
+                    <View className="pl-4" style={{ borderLeftWidth: 3, borderLeftColor: category.color }}>
                       <Eyebrow className="mb-1.5">Where you left off</Eyebrow>
                       <Text className="font-quote text-heading leading-relaxed" style={{ color: colors.fgSecondary }}>
                         “{leftOff}”
@@ -766,7 +766,7 @@ export default function ThreadScreen() {
 
                 <View
                   className="flex-row items-center rounded-full mb-4 pl-5 pr-1.5 h-14"
-                  style={{ backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }}
+                  style={{ backgroundColor: colors.surface }}
                 >
                   <Pressable
                     onPress={() => addUpdate('write')}

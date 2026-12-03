@@ -89,7 +89,7 @@ function LinkBlock({ block }: { block: Extract<Block, { kind: 'link' }> }) {
     <ExternalLink href={block.url} asChild>
       <Pressable
         className="flex-row items-center rounded-sm px-3.5 py-3 active:opacity-70"
-        style={{ backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }}
+        style={{ backgroundColor: colors.surface }}
       >
         {block.imageUrl ? (
           <Image
@@ -352,9 +352,7 @@ export function EntryCard({
                   color: colors.fg,
                   minHeight: 96,
                   lineHeight: 23,
-                  backgroundColor: colors.surfaceLowest,
-                  borderWidth: 1,
-                  borderColor: colors.border,
+                  backgroundColor: colors.surfaceHighest,
                 },
                 noFocusRing,
               ]}
@@ -383,7 +381,7 @@ export function EntryCard({
                       <Icon name={showSaid ? 'chevronUp' : 'chevronDown'} size={14} color={colors.fgTertiary} />
                     </Pressable>
                     {showSaid ? (
-                      <View className="mt-2 pl-3" style={{ borderLeftWidth: 2, borderLeftColor: colors.border }}>
+                      <View className="mt-2 pl-3" style={{ borderLeftWidth: 3, borderLeftColor: colors.border }}>
                         <Text className="font-quote text-body leading-relaxed" style={{ color: colors.fgSecondary }}>
                           {said}
                         </Text>

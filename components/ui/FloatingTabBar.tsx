@@ -49,21 +49,16 @@ const SHOULDER_DX = Math.sqrt((NOTCH_R + SHOULDER_R) ** 2 - (SHOULDER_R - BUTTON
 /** Half the notch's opening along the bar's top edge. */
 const NOTCH_HALF = SHOULDER_DX;
 
-/** The bar's outline: a capsule with a notch cradling the capture button. */
+/**
+ * The bar's outline: a plain capsule. The capture button sits on top of it
+ * in its open ring; there is no notch, so no ring of page colour shows
+ * around the button now that the bar is a tonal fill. The notch geometry
+ * above still sets how far the tabs stand from the middle.
+ */
 function barPath(w: number, h: number): string {
-  const cx = w / 2;
-  const cy = BUTTON_CENTER_Y;
   const r = CORNER;
-  // Where each shoulder meets the notch: on the line between their centres.
-  const toShoulder = NOTCH_R / (NOTCH_R + SHOULDER_R);
-  const tx = SHOULDER_DX * toShoulder;
-  const ty = cy + (SHOULDER_R - cy) * toShoulder;
   return [
     `M ${r} 0`,
-    `L ${cx - SHOULDER_DX} 0`,
-    `A ${SHOULDER_R} ${SHOULDER_R} 0 0 1 ${cx - tx} ${ty}`,
-    `A ${NOTCH_R} ${NOTCH_R} 0 0 0 ${cx + tx} ${ty}`,
-    `A ${SHOULDER_R} ${SHOULDER_R} 0 0 1 ${cx + SHOULDER_DX} 0`,
     `L ${w - r} 0`,
     `A ${r} ${r} 0 0 1 ${w} ${r}`,
     `L ${w} ${h - r}`,
@@ -194,9 +189,8 @@ export function FloatingTabBar() {
           {/* A soft shadow that follows the notch (a platform shadow would be a plain rectangle). */}
           <Path d={path} fill="#000" opacity={dark ? 0.4 : 0.07} transform="translate(0 3)" />
           <Path d={path} fill="#000" opacity={dark ? 0.25 : 0.05} transform="translate(0 1.5)" />
-          {/* Light: the page's own paper, lifted by its shadow, rather than
-              the one stark white surface in a warm palette. */}
-          <Path d={path} fill={dark ? colors.surfaceLowest : colors.bg} stroke={colors.border} strokeWidth={1} />
+          {/* A tonal bar, told apart from the page by its fill (no outline). */}
+          <Path d={path} fill={colors.surface} />
         </Svg>
       )}
 
@@ -281,12 +275,15 @@ function TabButton({
       style={[styles.touch, { left: x - TOUCH / 2, top: (NAV_BAR_HEIGHT - TOUCH) / 2 }]}
     >
       <Animated.View style={[styles.tab, iconStyle]}>
-        <Icon
-          name={icon}
-          size={24}
-          color={active ? colors.accent : colors.fgTertiary}
-          stroke={active ? 2.2 : 1.8}
-        />
+        {/* The tab you're on sits in a filled pill (Material 3's active indicator). */}
+        <View style={[styles.pill, active && { backgroundColor: colors.primaryContainer }]}>
+          <Icon
+            name={icon}
+            size={22}
+            color={active ? colors.onPrimaryContainer : colors.fgTertiary}
+            stroke={active ? 2.25 : 2}
+          />
+        </View>
         <Text
           className={active ? 'font-sans-semi' : 'font-sans-medium'}
           style={[styles.label, { color: active ? colors.accent : colors.fgTertiary }]}
@@ -300,6 +297,13 @@ function TabButton({
 }
 
 const styles = StyleSheet.create({
+  pill: {
+    width: 52,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   fade: {
     position: 'absolute',
     left: 0,

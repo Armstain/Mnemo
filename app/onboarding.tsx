@@ -131,7 +131,7 @@ export default function OnboardingScreen() {
           pointerEvents="none"
           style={{ position: 'absolute', top: insets.top - 30, right: -90 }}
         >
-          <OpenRing size={300} color={colors.onHero} weight={0.1} />
+          <OpenRing size={300} color={colors.onHero} />
         </MotiView>
 
         <MotiView from={{ opacity: 0, translateY: 20 }} animate={{ opacity: 1, translateY: 0 }} transition={ONBOARD_HERO}>

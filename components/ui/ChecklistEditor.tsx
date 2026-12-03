@@ -207,7 +207,7 @@ function CheckBox({ checked, onPress }: { checked: boolean; onPress: () => void 
             width: 20,
             height: 20,
             borderRadius: 6,
-            borderWidth: 1,
+            borderWidth: 2,
             alignItems: 'center',
             justifyContent: 'center',
             backgroundColor: checked ? colors.accent : 'transparent',

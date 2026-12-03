@@ -226,7 +226,7 @@ export default function RemindersCheckScreen() {
                   <View
                     key={s.key}
                     className="flex-row px-4 py-4"
-                    style={i > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : undefined}
+                    style={i > 0 ? { marginTop: 2 } : undefined}
                   >
                     <StateMark state={s.state} />
                     <View className="flex-1 ml-3">

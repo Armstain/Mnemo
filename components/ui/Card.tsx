@@ -14,13 +14,18 @@ export type SurfaceStyle = {
   borderColor: string;
 };
 
-/** The bordered surface every card, row group and field box sits on; spread it into any `style`. `soft` has a fainter border (settings), `lowest` the lightest fill. */
+/**
+ * The surface every card, row group and field box sits on; spread it into
+ * any `style`. No border: a surface is told apart from the page by its fill
+ * alone (no 1px lines anywhere). `soft` is kept for callers that ask for it
+ * and now matches the default; `lowest` is the lightest fill.
+ */
 export function useSurfaceStyle(tone: SurfaceTone = 'default'): SurfaceStyle {
   const colors = useThemeColors();
   return {
     backgroundColor: tone === 'lowest' ? colors.surfaceLowest : colors.surface,
-    borderWidth: 1,
-    borderColor: tone === 'soft' ? `${colors.border}80` : colors.border,
+    borderWidth: 0,
+    borderColor: 'transparent',
   };
 }
 

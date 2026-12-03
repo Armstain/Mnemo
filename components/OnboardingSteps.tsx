@@ -181,7 +181,7 @@ function ChoiceCard({
       className="rounded-lg active:opacity-80"
       style={{
         backgroundColor: recommended ? colors.accentSoft : colors.surface,
-        borderWidth: 1.5,
+        borderWidth: 2,
         borderColor: recommended ? colors.accent : colors.border,
         padding: compact ? 14 : 18,
       }}
@@ -390,7 +390,7 @@ export function KeyStep({ onDone, onOffline, onBack }: { onDone: () => void; onO
         {spottedKey && !key.trim() ? (
           <View
             className="flex-row items-center rounded-md p-3 mb-2"
-            style={{ backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.accent }}
+            style={{ backgroundColor: colors.accentSoft, borderWidth: 2, borderColor: colors.accent }}
             accessibilityLabel="A key was found in your clipboard"
           >
             <View className="flex-1 mr-2">
@@ -413,7 +413,7 @@ export function KeyStep({ onDone, onOffline, onBack }: { onDone: () => void; onO
         ) : null}
         <View
           className="flex-row items-center rounded-md pl-4 pr-1.5 h-12"
-          style={{ backgroundColor: colors.surface, borderWidth: 1, borderColor: error ? colors.error : colors.border }}
+          style={{ backgroundColor: colors.surface, borderWidth: 2, borderColor: error ? colors.error : 'transparent' }}
         >
           <TextInput
             value={key}

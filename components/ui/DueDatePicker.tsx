@@ -112,8 +112,6 @@ export function DueDatePicker({ value, onChange, repeat, onRepeatChange, leads, 
             className="flex-row items-center rounded-full px-4 h-10"
             style={{
               backgroundColor: late ? `${colors.error}24` : colors.accentSoft,
-              borderWidth: 1,
-              borderColor: late ? `${colors.error}59` : `${colors.accent}40`,
             }}
           >
             <Icon name={repeat ? 'repeat' : 'clock'} size={14} color={late ? colors.error : colors.accent} />

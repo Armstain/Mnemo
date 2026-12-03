@@ -109,13 +109,13 @@ export function Button({
           press.style,
         ]}
       >
-      {icon ? <Icon name={icon} size={ICON_SIZE[size]} stroke={2} color={textColor} /> : null}
+      {icon ? <Icon name={icon} size={ICON_SIZE[size]} stroke={2.25} color={textColor} /> : null}
       <Text className={`font-sans-semi ${TEXT_CLASS[size]}`} style={{ color: textColor }} numberOfLines={1}>
         {children}
       </Text>
       {trailingIcon ? (
         <View style={{ marginLeft: -2 }}>
-          <Icon name={trailingIcon} size={ICON_SIZE[size] - 2} stroke={2} color={textColor} />
+          <Icon name={trailingIcon} size={ICON_SIZE[size] - 2} stroke={2.25} color={textColor} />
         </View>
       ) : null}
       </Animated.View>
