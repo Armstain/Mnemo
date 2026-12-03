@@ -213,7 +213,7 @@ function WeekCard({ r, line }: { r: WeekReview; line: string }) {
           return (
             <View key={d.start} className="flex-1 items-center justify-end" style={{ height: '100%' }}>
               {d.notes > 0 ? (
-                <Text className="font-sans-semi mb-1" style={{ fontSize: 11, color: today ? colors.heroAccent : colors.onHeroMuted, fontVariant: ['tabular-nums'] }}>
+                <Text className="font-sans-semi mb-1" style={{ fontSize: 12, color: today ? colors.heroAccent : colors.onHeroMuted, fontVariant: ['tabular-nums'] }}>
                   {d.notes}
                 </Text>
               ) : null}

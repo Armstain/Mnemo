@@ -33,8 +33,8 @@ const SIZES: [RegExp, number][] = [
   [/\btext-heading\b/, 19],
   [/\btext-body\b/, 15],
   [/\btext-sm\b/, 13],
-  [/\btext-xs\b/, 11],
-  [/\btext-micro\b/, 10],
+  [/\btext-xs\b/, 12],
+  [/\btext-micro\b/, 11],
 ];
 
 function faceFor(className: string | undefined, fontFamily: unknown): string {

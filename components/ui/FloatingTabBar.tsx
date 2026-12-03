@@ -323,7 +323,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tab: { alignItems: 'center', gap: 2 },
-  label: { fontSize: 11, lineHeight: 14, letterSpacing: 0.1 },
+  label: { fontSize: 12, lineHeight: 15, letterSpacing: 0.1 },
   dot: {
     position: 'absolute',
     left: 0,
