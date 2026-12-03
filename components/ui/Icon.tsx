@@ -133,7 +133,7 @@ interface IconProps {
   name: IconName;
   /** Rendered box in px. Default 20. */
   size?: number;
-  /** Stroke width. Default 2; use 2.25 for active/selected states. */
+  /** Stroke width. Default 1.7; use 2 for active/selected states. */
   stroke?: number;
   /** Defaults to currentColor's RN equivalent — pass explicitly. */
   color?: string;
@@ -141,7 +141,7 @@ interface IconProps {
   filled?: boolean;
 }
 
-export function Icon({ name, size = 20, stroke = 2, color, filled = false }: IconProps) {
+export function Icon({ name, size = 20, stroke = 1.7, color, filled = false }: IconProps) {
   const LucideComponent = ICONS[name];
   return <LucideComponent size={size} strokeWidth={stroke} color={color} fill={filled ? color : 'none'} />;
 }

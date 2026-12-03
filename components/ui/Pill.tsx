@@ -100,7 +100,7 @@ export function Pill({
 
   const style = {
     backgroundColor: bg,
-    borderWidth: isChoice || hasOutlineBorder ? 2 : 0,
+    borderWidth: isChoice || hasOutlineBorder ? 1 : 0,
     borderColor,
     maxWidth: '100%' as const,
   };

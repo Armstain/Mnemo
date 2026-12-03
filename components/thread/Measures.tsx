@@ -35,12 +35,12 @@ export function MeasureRows({ items }: { items: Measure[] }) {
   const kindOf = (m: Measure) =>
     metricKey(m.metric) === UNSORTED_MONEY ? 'Not counted' : (MONEY_KINDS.find((k) => k.metric === metricKey(m.metric))?.label ?? m.metric);
   return (
-    <View className="rounded-sm px-3.5 py-1" style={{ backgroundColor: colors.surface }}>
+    <View className="rounded-sm px-3.5 py-1" style={{ backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }}>
       {items.map((m, i) => (
         <View
           key={i}
           className="flex-row items-center py-2.5"
-          style={i > 0 ? { marginTop: 2 } : undefined}
+          style={i > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : undefined}
         >
           <Text className="flex-1 font-sans text-body mr-3" style={{ color: colors.fg }} numberOfLines={1}>
             {capitalize(m.label || kindOf(m))}
@@ -95,9 +95,9 @@ export function MeasureEditor({
   };
 
   return (
-    <View className="rounded-sm px-3.5 py-1" style={{ backgroundColor: colors.surface }}>
+    <View className="rounded-sm px-3.5 py-1" style={{ backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }}>
       {items.map((m, i) => (
-        <View key={i} style={i > 0 ? { marginTop: 2 } : undefined}>
+        <View key={i} style={i > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : undefined}>
           <View className="flex-row items-center py-1.5">
             <TextInput
               value={m.label ?? ''}
@@ -163,7 +163,7 @@ export function MeasureEditor({
       ))}
       <View
         className="flex-row items-center py-1.5"
-        style={items.length > 0 ? { marginTop: 4 } : undefined}
+        style={items.length > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : undefined}
       >
         <Icon name="plus" size={13} color={colors.fgTertiary} />
         <TextInput
@@ -377,7 +377,7 @@ function MetricCard({ summary, onFix }: { summary: MetricSummary; onFix?: (fix: 
             selectionColor={colors.accent}
             accessibilityLabel="What this tracks"
             className="font-sans-semi text-body rounded-sm px-3 py-2"
-            style={[{ color: colors.fg, backgroundColor: colors.surfaceHighest }, noFocusRing]}
+            style={[{ color: colors.fg, backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }, noFocusRing]}
           />
           <View className="flex-row flex-wrap gap-2">
             {ROLLUPS.map((r) => {

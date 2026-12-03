@@ -126,7 +126,7 @@ export default function WelcomeScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Start with ${first.title}`}
                 className="mt-5 pt-4 flex-row items-center active:opacity-80"
-                style={{ gap: 12 }}
+                style={{ borderTopWidth: 1, borderTopColor: colors.heroSoft, gap: 12 }}
               >
                 <View className="flex-1" style={{ minWidth: 0 }}>
                   <Text className="font-sans-semi text-xs uppercase tracking-caps mb-1" style={{ color: colors.heroAccent }}>
@@ -231,7 +231,7 @@ export default function WelcomeScreen() {
 
       <View
         className="absolute left-0 right-0 bottom-0 px-6 pt-3"
-        style={{ backgroundColor: colors.bg, paddingBottom: bottom }}
+        style={{ backgroundColor: colors.bg, paddingBottom: bottom, borderTopWidth: 1, borderTopColor: colors.border }}
       >
         <Button variant="primary" size="lg" icon="check" onPress={gotIt}>
           Got it

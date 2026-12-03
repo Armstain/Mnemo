@@ -77,7 +77,7 @@ function PassphraseField({ value, onChange, placeholder, label }: { value: strin
       autoCorrect={false}
       accessibilityLabel={label}
       className="font-sans text-body rounded-md px-4 h-12"
-      style={[{ color: colors.fg, backgroundColor: colors.surfaceHighest }, noFocusRing]}
+      style={[{ color: colors.fg, backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }, noFocusRing]}
     />
   );
 }

@@ -149,7 +149,7 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
         accessibilityRole="button"
         accessibilityLabel={`Resume ${item.title}${chip ? `. ${chip.label}` : ''}`}
         className="overflow-hidden active:opacity-95"
-        style={{ backgroundColor: colors.hero, borderRadius: 36 }}
+        style={{ backgroundColor: colors.hero, borderRadius: 30, borderWidth: 1, borderColor: colors.heroSoft }}
       >
         {/* Light in the room: a soft glow from the top left, so the card
             reads as lit rather than as a flat slab. */}
@@ -164,9 +164,9 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
           <Rect width="100%" height="100%" fill="url(#resume-glow)" />
         </Svg>
 
-        {/* The mark at its true proportions, oversized and cropped off the corner. */}
-        <View pointerEvents="none" style={{ position: 'absolute', top: -62, right: -62, opacity: 0.16 }}>
-          <OpenRing size={210} color={colors.onHero} />
+        {/* The mark, oversized and cropped off the corner. */}
+        <View pointerEvents="none" style={{ position: 'absolute', top: -40, right: -36, opacity: 0.1 }}>
+          <OpenRing size={160} color={colors.onHero} core={false} weight={0.11} />
         </View>
 
         <View className="p-5">
@@ -192,8 +192,8 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
             </Text>
           </View>
 
-          {nextStep || checklist.length > 0 || whereLeftOff ? (
-            <View className="mt-4">
+          <View className="flex-row items-center pt-3.5 mt-4" style={{ borderTopWidth: 1, borderTopColor: colors.heroSoft, gap: 12 }}>
+            <View className="flex-1" style={{ minWidth: 0 }}>
               {nextStep ? (
                 <>
                   <Text className="font-sans-semi text-xs uppercase tracking-caps mb-0.5" style={{ color: colors.heroAccent }}>
@@ -216,20 +216,15 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
                 <Text className="font-quote text-body leading-snug" style={{ color: colors.onHeroMuted }} numberOfLines={2}>
                   “{whereLeftOff}”
                 </Text>
-              ) : null}
+              ) : (
+                <Text className="font-sans-semi text-body" style={{ color: colors.onHero }}>
+                  Resume
+                </Text>
+              )}
             </View>
-          ) : null}
-
-          {/* The one action, full width and the biggest target on the screen.
-              The whole card is the button; this shows where to press. */}
-          <View
-            className="flex-row items-center justify-center rounded-full mt-4"
-            style={{ height: 48, gap: 8, backgroundColor: colors.heroAccent }}
-          >
-            <Text className="font-sans-semi" style={{ color: colors.hero, fontSize: 16 }}>
-              Resume
-            </Text>
-            <Icon name="arrowRight" size={20} stroke={2.25} color={colors.hero} />
+            <View className="w-12 h-12 rounded-full items-center justify-center" style={{ backgroundColor: colors.onHero }}>
+              <Icon name="play" size={18} stroke={2.2} color={colors.hero} />
+            </View>
           </View>
         </View>
       </Pressable>

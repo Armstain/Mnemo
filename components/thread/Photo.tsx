@@ -18,7 +18,7 @@ export function Photo({ block }: { block: ImageBlock }) {
 
   if (!uri) {
     return (
-      <View className="rounded-sm px-3.5 py-3 flex-row items-center" style={{ backgroundColor: colors.surface }}>
+      <View className="rounded-sm px-3.5 py-3 flex-row items-center" style={{ backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }}>
         <Icon name="image" size={16} color={colors.fgTertiary} />
         <Text className="font-sans text-sm ml-2" style={{ color: colors.fgTertiary }}>
           Photo not on this phone
@@ -34,6 +34,7 @@ export function Photo({ block }: { block: ImageBlock }) {
         accessibilityRole="imagebutton"
         accessibilityLabel={block.caption || 'Photo. Open it.'}
         className="rounded-sm overflow-hidden active:opacity-90"
+        style={{ borderWidth: 1, borderColor: colors.border }}
       >
         <Image source={{ uri }} style={{ width: '100%', aspectRatio: ratio }} resizeMode="cover" />
       </Pressable>

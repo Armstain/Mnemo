@@ -27,7 +27,7 @@ import { EASE_OUT } from '@/utils/motion';
 
 // The Resume card opening into its thread (see lib/card-flight). A copy of
 // the card grows from where it sat to the whole screen, turning from the
-// lit ember to paper as it goes, while its title glides and grows into the
+// lit green to paper as it goes, while its title glides and grows into the
 // thread's title. Near the end the copy fades, and the real screen, which
 // mounted underneath, is already in place.
 
@@ -121,7 +121,7 @@ function FlightView({ flight, onGone }: { flight: Flight; onGone: () => void }) 
     width: interpolate(p.value, [0, 1], [from.width, width]),
     height: interpolate(p.value, [0, 1], [from.height, height]),
     borderRadius: interpolate(p.value, [0, 1], [CARD_RADIUS, 0]),
-    // Ember while it grows, then a quick turn to paper: a slow blend of the
+    // Green while it grows, then a quick turn to paper: a slow blend of the
     // two passes through a muddy grey.
     backgroundColor: interpolateColor(t.value, [0.35, 0.6], [hero, paper]),
     // The real screen is in place underneath; hand over to it at the end.
@@ -142,7 +142,7 @@ function FlightView({ flight, onGone }: { flight: Flight; onGone: () => void }) 
     // Fades with the card, onto the real title in the same place.
     opacity: interpolate(t.value, [0.7, 1], [1, 0], Extrapolation.CLAMP),
   }));
-  // The title changes ink with the card: light on ember, dark on paper.
+  // The title changes ink with the card: light on green, dark on paper.
   const onHeroInk = useAnimatedStyle(() => ({
     opacity: interpolate(t.value, [0.35, 0.6], [1, 0], Extrapolation.CLAMP),
   }));

@@ -49,6 +49,8 @@ export function AiModeCard({ children }: { children?: React.ReactNode }) {
               className="flex-row items-start rounded-md p-3.5 active:opacity-80"
               style={{
                 backgroundColor: selected ? colors.surfaceRaised : 'transparent',
+                borderWidth: selected ? 1 : 0,
+                borderColor: colors.border,
               }}
             >
               <View

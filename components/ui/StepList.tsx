@@ -32,7 +32,7 @@ export function StepList({
           key={s.id}
           {...enter.row(i)}
           className="flex-row items-center pl-4 pr-3 py-3"
-          style={i > 0 ? { marginTop: 2 } : undefined}
+          style={i > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : undefined}
         >
           <Pressable onPress={() => onOpen(s.id)} className="flex-1 mr-3 active:opacity-70" accessibilityRole="button">
             <Text className="font-sans-medium text-body" style={{ color: colors.fg }} numberOfLines={2}>

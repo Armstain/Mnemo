@@ -7,6 +7,7 @@ import { Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withSprin
 import { Animated, usePressScale } from '@/hooks/use-press-scale';
 import { Icon } from '@/components/ui/Icon';
 
+import { useSurfaceStyle } from '@/components/ui/Card';
 import { ThreadRing } from '@/components/ui/ThreadRing';
 import { useThemeColors } from '@/hooks/use-theme';
 import { useCategories, useStatusConfig } from '@/hooks/use-categories';
@@ -132,11 +133,6 @@ function useSwipeDelete(onDelete?: () => void) {
  * threads: its ring (how warm it still is), title, one line of detail and
  * a timestamp. Rows sit inside a ThreadList so every list reads the same.
  */
-/** Corner radii and gap for a row in a group (see global.css --radius-lg / -xs). */
-const ROW_OUTER = 28;
-const ROW_INNER = 8;
-const ROW_GAP = 4;
-
 function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = false, index = 0, cell, onSwipeDelete }: ThreadRowProps) {
   const colors = useThemeColors();
   const enter = useEnter();
@@ -149,7 +145,6 @@ function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = f
   const press = usePressScale(0.985);
   const secondLine = detail ?? `${statusPrefix}${threadPreview(item)}`.replace(/ · $/, '');
   const swipe = useSwipeDelete(onSwipeDelete);
-  const first = cell ? cell.first : index === 0;
 
   return (
     <MotiView
@@ -157,18 +152,23 @@ function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = f
       {...enter.rowExit()}
       // Virtualized rows (cell) are placed by their list, not animated.
       {...(cell ? {} : enter.reflow())}
-      // Each row is its own card (Material 3 Expressive's grouped list):
-      // fully round at the ends of the group, tight where rows meet, with
-      // a 4px gap of page between them instead of a divider line.
-      style={{
-        backgroundColor: colors.surface,
-        borderTopLeftRadius: first ? ROW_OUTER : ROW_INNER,
-        borderTopRightRadius: first ? ROW_OUTER : ROW_INNER,
-        borderBottomLeftRadius: last ? ROW_OUTER : ROW_INNER,
-        borderBottomRightRadius: last ? ROW_OUTER : ROW_INNER,
-        marginBottom: last ? 0 : ROW_GAP,
-        overflow: 'hidden',
-      }}
+      style={
+        cell
+          ? {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderLeftWidth: 1,
+              borderRightWidth: 1,
+              borderTopWidth: cell.first ? 1 : 0,
+              borderBottomWidth: last ? 1 : 0,
+              borderTopLeftRadius: cell.first ? 26 : 0,
+              borderTopRightRadius: cell.first ? 26 : 0,
+              borderBottomLeftRadius: last ? 26 : 0,
+              borderBottomRightRadius: last ? 26 : 0,
+              overflow: 'hidden',
+            }
+          : undefined
+      }
     >
       {onSwipeDelete ? (
         <Animated.View
@@ -184,7 +184,7 @@ function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = f
         {...(onSwipeDelete ? swipe.responder.panHandlers : {})}
         onLayout={(e) => (swipe.width.value = e.nativeEvent.layout.width)}
         // Opaque while sliding, so the bin shows only where the row has left.
-        style={[{ backgroundColor: colors.surface }, swipe.rowStyle]}
+        style={[{ backgroundColor: cell ? colors.surface : undefined }, swipe.rowStyle]}
       >
       <Pressable
         onPress={onPress}
@@ -221,6 +221,7 @@ function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = f
             {trailing ?? formatCompactDistance(item.updatedAt)}
           </Text>
         </Animated.View>
+        {!last && <View style={{ marginLeft: 70, marginRight: 16, height: 1, backgroundColor: colors.border }} />}
       </Pressable>
       </Animated.View>
     </MotiView>
@@ -254,9 +255,14 @@ const styles = StyleSheet.create({
  * plays its exit, and the rest slide up to close the gap.
  */
 export function ThreadList({ children }: { children: React.ReactNode }) {
+  const surface = useSurfaceStyle();
   const enter = useEnter();
   return (
-    <MotiView {...enter.reflow()}>
+    <MotiView
+      {...enter.reflow()}
+      className="rounded-lg overflow-hidden"
+      style={surface}
+    >
       <AnimatePresence>{children}</AnimatePresence>
     </MotiView>
   );

@@ -76,6 +76,7 @@ export function ThreadMenu({
                 accessibilityRole="menuitem"
                 style={({ pressed }) => [
                   styles.item,
+                  i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
                   pressed && { backgroundColor: colors.surfaceHigh },
                 ]}
               >
@@ -102,7 +103,7 @@ const styles = StyleSheet.create({
     right: 16,
     minWidth: 232,
     borderRadius: 20,
-    borderWidth: 0,
+    borderWidth: 1,
     overflow: 'hidden',
     shadowOpacity: 0.14,
     shadowRadius: 24,

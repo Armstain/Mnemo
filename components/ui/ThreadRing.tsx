@@ -63,7 +63,7 @@ export function ThreadRing({
   progress,
   color,
   trackColor,
-  strokeWidth = 3,
+  strokeWidth = 2.5,
   animate = true,
   delay = 0,
   children,
@@ -110,8 +110,7 @@ interface OpenRingProps {
   color: string;
   /** Color for the centre dot and the escaped dot; defaults to `color`. */
   dotColor?: string;
-  /** Ring thickness as a fraction of size. The logo is 0.16: keep it at
-   * every size, so the mark is scaled, never redrawn thinner. */
+  /** Ring thickness as a fraction of size. The logo uses ~0.16. */
   weight?: number;
   /** Draw the centre dot. Off for large decorative use. */
   core?: boolean;

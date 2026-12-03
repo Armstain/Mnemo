@@ -245,7 +245,7 @@ function WeekCard({ r, line }: { r: WeekReview; line: string }) {
         ))}
       </View>
 
-      <View className="flex-row mt-6">
+      <View className="flex-row mt-5 pt-4" style={{ borderTopWidth: 1, borderTopColor: colors.heroSoft }}>
         <Stat value={r.notes} label={r.notes === 1 ? 'note' : 'notes'} />
         <Stat value={r.threadsTouched} label={r.threadsTouched === 1 ? 'thread' : 'threads'} />
         {/* Only when there's something: a row of zeros reads like a telling-off. */}

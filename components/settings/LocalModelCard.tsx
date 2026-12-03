@@ -103,8 +103,8 @@ export function LocalModelCard() {
               className="flex-1 rounded-md px-3 py-2.5 active:opacity-70"
               style={{
                 backgroundColor: selected ? colors.surfaceRaised : 'transparent',
-                borderWidth: 2,
-                borderColor: selected ? colors.accent : 'transparent',
+                borderWidth: 1,
+                borderColor: selected ? colors.accent : colors.border,
                 opacity: busy && !selected ? 0.5 : 1,
               }}
             >

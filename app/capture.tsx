@@ -225,7 +225,7 @@ export default function CaptureScreen() {
                 <View key={i}>
                   <Image
                     source={{ uri: imageUri(p) }}
-                    style={{ width: 72, height: 72, borderRadius: 12 }}
+                    style={{ width: 72, height: 72, borderRadius: 10, borderWidth: 1, borderColor: colors.border }}
                   />
                   <Pressable
                     onPress={() => setPhotos((all) => all.filter((_, j) => j !== i))}
@@ -272,7 +272,7 @@ export default function CaptureScreen() {
       </ScrollView>
 
       {showFormat && (
-        <View className="flex-row items-center px-4 py-2 gap-2" style={{ backgroundColor: colors.surfaceLow }}>
+        <View className="flex-row items-center px-4 py-2 gap-2" style={{ borderTopWidth: 1, borderTopColor: colors.border }}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Bold"
@@ -309,7 +309,7 @@ export default function CaptureScreen() {
 
       <View
         className="flex-row items-center justify-between px-3"
-        style={{ backgroundColor: colors.surfaceLow, paddingVertical: 6 }}
+        style={{ borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.bg, paddingVertical: 6 }}
       >
         {tools.map((t) => (
           <Pressable

@@ -21,8 +21,8 @@ export interface WidgetSnapshot {
 }
 
 const THEMES = {
-  light: { bg: '#FFF8F6', fg: '#261815', muted: '#80645D', accent: '#AB2E02', ink: '#FFFFFF', chip: '#FDE3DC' },
-  dark: { bg: '#1D100D', fg: '#F7DDD6', muted: '#B7978E', accent: '#FFB5A0', ink: '#5F1500', chip: '#352622' },
+  light: { bg: '#FAF8F3', fg: '#1C1A15', muted: '#6B665B', accent: '#0D6B4A', ink: '#FFFFFF', chip: '#EAE5DA' },
+  dark: { bg: '#121310', fg: '#ECE9E0', muted: '#9A978C', accent: '#5DDBA0', ink: '#00301C', chip: '#262822' },
 } as const;
 
 const micSvg = (color: string) =>

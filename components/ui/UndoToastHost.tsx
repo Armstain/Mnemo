@@ -37,6 +37,8 @@ export function UndoToastHost() {
           style={{
             bottom: navBottom(insets.bottom) + NAV_BAR_HEIGHT + CENTER_BUTTON_RISE + 12,
             backgroundColor: colors.surfaceHigh,
+            borderWidth: 1,
+            borderColor: colors.border,
             shadowColor: '#000000',
             shadowOffset: { width: 0, height: 6 },
             shadowRadius: 16,
