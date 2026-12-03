@@ -192,8 +192,8 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
             </Text>
           </View>
 
-          <View className="flex-row items-center mt-4" style={{ gap: 12 }}>
-            <View className="flex-1" style={{ minWidth: 0 }}>
+          {nextStep || checklist.length > 0 || whereLeftOff ? (
+            <View className="mt-4">
               {nextStep ? (
                 <>
                   <Text className="font-sans-semi text-xs uppercase tracking-caps mb-0.5" style={{ color: colors.heroAccent }}>
@@ -216,15 +216,20 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
                 <Text className="font-quote text-body leading-snug" style={{ color: colors.onHeroMuted }} numberOfLines={2}>
                   “{whereLeftOff}”
                 </Text>
-              ) : (
-                <Text className="font-sans-semi text-body" style={{ color: colors.onHero }}>
-                  Resume
-                </Text>
-              )}
+              ) : null}
             </View>
-            <View className="w-14 h-14 rounded-full items-center justify-center" style={{ backgroundColor: colors.onHero }}>
-              <Icon name="play" size={22} stroke={2.5} color={colors.hero} />
-            </View>
+          ) : null}
+
+          {/* The one action, full width and the biggest target on the screen.
+              The whole card is the button; this shows where to press. */}
+          <View
+            className="flex-row items-center justify-center rounded-full mt-4"
+            style={{ height: 48, gap: 8, backgroundColor: colors.heroAccent }}
+          >
+            <Text className="font-sans-semi" style={{ color: colors.hero, fontSize: 16 }}>
+              Resume
+            </Text>
+            <Icon name="arrowRight" size={20} stroke={2.25} color={colors.hero} />
           </View>
         </View>
       </Pressable>
