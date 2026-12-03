@@ -19,18 +19,18 @@
   --bg: #faf8f3;
   --fg: #1c1a15;
   --fg-secondary: #4d4940;
-  --fg-tertiary: #6b665b;
-  --fg-muted: #6b665b; /* alias for fg-tertiary */
+  --fg-tertiary: #635f54;
+  --fg-muted: #635f54; /* alias for fg-tertiary */
   --accent: #0d6b4a;
   --accent-ink: #ffffff;
-  --accent-warm: #a4552f; /* == hue-clay */
+  --accent-warm: #944c2a; /* == hue-clay */
   --accent-soft: rgba(13, 107, 74, 0.09);
   --error: #a52b25;
   --error-ink: #ffffff;
   --error-soft: rgba(165, 43, 37, 0.09);
   --surface: #f1ede4;
   --surface-warm: #eae5da;
-  --border: #e0dacc;
+  --border: #d3cdc0;
 
   --primary-container: #cbe9d8;
   --on-primary-container: #06301f;
@@ -42,12 +42,12 @@
   --outline: #b3ac9c;
 
   /* Category hues — share a lightness so no category shouts louder. */
-  --hue-sage: #3f7a5a;
-  --hue-clay: #a4552f;
+  --hue-sage: #36694d;
+  --hue-clay: #944c2a;
   --hue-indigo: #4a5c9e;
-  --hue-amber: #8a6314;
+  --hue-amber: #7c5912;
   --hue-plum: #8a4a6e;
-  --hue-teal: #1f6f76;
+  --hue-teal: #1d686f;
 
   /* Hero — the one inverted surface (resume card). */
   --hero: #0e3b2b;
@@ -74,8 +74,8 @@
   --bg: #121310;
   --fg: #ece9e0;
   --fg-secondary: #bdbab0;
-  --fg-tertiary: #9a978c;
-  --fg-muted: #9a978c;
+  --fg-tertiary: #9e9b91;
+  --fg-muted: #9e9b91;
   --accent: #5ddba0;
   --accent-ink: #00301c;
   --accent-warm: #e0a17c; /* == hue-clay */
@@ -85,7 +85,7 @@
   --error-soft: rgba(255, 157, 146, 0.12);
   --surface: #1d1f1a;
   --surface-warm: #262822;
-  --border: #333630;
+  --border: #3F423C;
 
   --primary-container: #0d4a33;
   --on-primary-container: #a8f0cc;
@@ -115,8 +115,8 @@
     --bg: #121310;
     --fg: #ece9e0;
     --fg-secondary: #bdbab0;
-    --fg-tertiary: #9a978c;
-    --fg-muted: #9a978c;
+    --fg-tertiary: #9e9b91;
+    --fg-muted: #9e9b91;
     --accent: #5ddba0;
     --accent-ink: #00301c;
     --accent-warm: #e0a17c;
@@ -126,7 +126,7 @@
     --error-soft: rgba(255, 157, 146, 0.12);
     --surface: #1d1f1a;
     --surface-warm: #262822;
-    --border: #333630;
+    --border: #3F423C;
 
     --primary-container: #0d4a33;
     --on-primary-container: #a8f0cc;

@@ -12,8 +12,8 @@ import { logError } from '@/lib/errors';
 export function CrashScreen({ error, retry }: ErrorBoundaryProps) {
   const dark = useColorScheme() === 'dark';
   const c = dark
-    ? { bg: '#121310', fg: '#ECE9E0', muted: '#9A978C', accent: '#5DDBA0', ink: '#00301C' }
-    : { bg: '#FAF8F3', fg: '#1C1A15', muted: '#6B665B', accent: '#0D6B4A', ink: '#FFFFFF' };
+    ? { bg: '#121310', fg: '#ECE9E0', muted: '#9E9B91', accent: '#5DDBA0', ink: '#00301C' }
+    : { bg: '#FAF8F3', fg: '#1C1A15', muted: '#635F54', accent: '#0D6B4A', ink: '#FFFFFF' };
 
   useEffect(() => {
     logError('screen', error);
