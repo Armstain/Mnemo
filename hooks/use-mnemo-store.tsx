@@ -67,6 +67,7 @@ interface MnemoStoreType extends CaptureStore {
   /** Every entry of every thread. Use `getEntries` for one thread's timeline. */
   entries: Entry[];
   isLoaded: boolean;
+  saveLocalThread: (thread: NewThread, input: NewEntry) => Promise<MnemoItem>;
 
   /** Undoable removal; the thread goes too if this was its last entry. Returns whether it did. */
   deleteEntry: (id: string) => { threadRemoved: boolean };
@@ -432,6 +433,24 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     [addItem, addEntry],
   );
 
+  // First capture needs a durable receipt. Publish both rows only after SQLite
+  // commits, so a failed write leaves no phantom thread when the user retries.
+  const saveLocalThread = useCallback(async (input: NewThread, first: NewEntry) => {
+    const now = Date.now();
+    const id = generateId();
+    const entry: Entry = {
+      filing: { by: 'new' }, ...first, id: generateId('e'), threadId: id, createdAt: now, updatedAt: now,
+    };
+    const thread: MnemoItem = {
+      ...input, ...deriveThreadCache([entry]), id, createdAt: now, updatedAt: now,
+      nextStep: entry.nextStep, whereLeftOff: entry.leftOff,
+    };
+    await saveThreadsAndEntries([thread], [entry]);
+    commitEntries([...entriesRef.current, entry]);
+    commitItems([thread, ...itemsRef.current]);
+    return thread;
+  }, []);
+
   const entriesByThread = useMemo(() => {
     const map = new Map<string, Entry[]>();
     for (const entry of entries) {
@@ -625,6 +644,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       entries,
       isLoaded,
       createThread,
+      saveLocalThread,
       addEntry,
       updateEntry,
       deleteEntry,
@@ -658,6 +678,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       entries,
       isLoaded,
       createThread,
+      saveLocalThread,
       addEntry,
       updateEntry,
       deleteEntry,

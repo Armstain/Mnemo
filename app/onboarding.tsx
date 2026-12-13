@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Platform, useWindowDimensions } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -8,15 +8,16 @@ import { MotiView } from 'moti';
 import { useReduceMotion } from '@/hooks/use-accessibility-motion';
 import { EASE_OUT, REDUCED } from '@/utils/motion';
 import { Button } from '@/components/ui/Button';
-import { AiChoiceStep, FirstCaptureStep, KeyStep, NameStep, NudgeStep, RevealStep } from '@/components/OnboardingSteps';
+import { FirstCaptureStep, KeyStep, RevealStep } from '@/components/OnboardingSteps';
 import { markOnboarded } from '@/lib/onboarding';
-import { setPreferences } from '@/lib/preferences';
+import { syncReminderForItem } from '@/lib/reminders';
+import type { MnemoItem } from '@/types/mnemo';
 import { OpenRing } from '@/components/ui/ThreadRing';
 import { useThemeColors } from '@/hooks/use-theme';
 
 const features: { title: string; description: string }[] = [
-  { title: 'Capture it', description: 'Talk or type. Saved before it can slip away, even offline.' },
-  { title: 'Let it settle', description: 'Mnemo notes where you left off and the one thing to do next.' },
+  { title: 'Capture it', description: 'Record on supported phones or type a note offline.' },
+  { title: 'Let it settle', description: 'Keep your latest note and next step together.' },
   { title: 'Pick it back up', description: 'Open the app, see what you dropped, carry on.' },
 ];
 
@@ -57,56 +58,33 @@ export default function OnboardingScreen() {
   const isNarrow = width < 360;
   const horizontalPadding = isNarrow ? 22 : 28;
   const heroTitleSize = isTiny ? 32 : isCompact ? 36 : 44;
-  // Web has no local notifications, so it skips the nudge step.
-  const [step, setStep] = React.useState<'welcome' | 'name' | 'ai' | 'key' | 'capture' | 'reveal' | 'nudges'>('welcome');
-  const [capturedId, setCapturedId] = React.useState<string | null>(null);
+  const [step, setStep] = React.useState<'welcome' | 'capture' | 'reveal' | 'key'>('welcome');
+  const [saved, setSaved] = React.useState<MnemoItem | null>(null);
 
   const finish = async () => {
-    await markOnboarded().catch(() => {
-      // Non-critical: proceed anyway.
-    });
+    await markOnboarded().catch(() => {});
     router.replace('/(tabs)');
+    if (saved?.dueDate) void syncReminderForItem(saved);
   };
-
-  const afterCapture = () => (Platform.OS === 'web' ? finish() : setStep('nudges'));
 
   if (step !== 'welcome') {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
-        {step === 'name' && <NameStep onBack={() => setStep('welcome')} onDone={() => setStep('ai')} />}
-        {step === 'ai' && (
-          <AiChoiceStep
-            onBack={() => setStep('name')}
-            onGemini={() => setStep('key')}
-            onOffline={() => {
-              setPreferences({ aiMode: 'offline' });
-              setStep('capture');
-            }}
-          />
-        )}
-        {step === 'key' && (
-          <KeyStep
-            onBack={() => setStep('ai')}
-            onDone={() => setStep('capture')}
-            onOffline={() => {
-              setPreferences({ aiMode: 'offline' });
-              setStep('capture');
-            }}
-          />
-        )}
         {step === 'capture' && (
           <FirstCaptureStep
-            onCaptured={(id) => {
-              setCapturedId(id);
+            onCaptured={(thread) => {
+              setSaved(thread);
               setStep('reveal');
+              // Closing the app during optional setup must reopen Home.
+              void markOnboarded().catch(() => {});
             }}
-            onSkip={afterCapture}
+            onSkip={finish}
           />
         )}
-        {step === 'reveal' && capturedId && (
-          <RevealStep itemId={capturedId} onContinue={afterCapture} />
+        {step === 'reveal' && saved && (
+          <RevealStep itemId={saved.id} onSetup={() => setStep('key')} onContinue={finish} />
         )}
-        {step === 'nudges' && <NudgeStep itemId={capturedId} onDone={finish} />}
+        {step === 'key' && <KeyStep onBack={() => setStep('reveal')} onDone={finish} onSkip={finish} />}
       </View>
     );
   }
@@ -185,8 +163,8 @@ export default function OnboardingScreen() {
         transition={ONBOARD_CTA}
         style={{ paddingHorizontal: horizontalPadding, paddingBottom: Math.max(insets.bottom, 16) + (isCompact ? 12 : 24) }}
       >
-        <Button onPress={() => setStep('name')} variant="primary" size="lg" fullWidth>
-          Get started
+        <Button onPress={() => setStep('capture')} variant="primary" size="lg" fullWidth>
+          Record or type a note
         </Button>
       </MotiView>
     </View>

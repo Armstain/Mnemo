@@ -52,7 +52,7 @@ import { aiErrorText, retryProblemText } from '@/lib/ai-error';
 import { usePreferences } from '@/lib/preferences';
 import { retryEntryNow } from '@/lib/capture';
 import { relatedThreads, type RelatedThread } from '@/lib/search';
-import { entryText } from '@/lib/threads';
+import { entryText, editNextStep as stepEdit } from '@/lib/threads';
 import { matchEntries } from '@/lib/find';
 import { quietDays as quietFor } from '@/lib/review';
 import { openStepsOf } from '@/lib/wrapup';
@@ -209,19 +209,18 @@ export default function ThreadScreen() {
   const pendingEntries = entries.filter((e) => e.pending);
 
   const handleSaveEdit = () => {
-    const nextStep = editNextStep.trim();
+    const step = stepEdit(thread, entries, editNextStep);
     const whereLeftOff = editWhereLeftOff.trim();
     // Pinned values aren't overwritten by new entries; clearing one hands it back.
-    const latestNext = entries.find((e) => e.nextStep)?.nextStep;
     const latestLeftOff = entries.find((e) => e.leftOff)?.leftOff;
     const title = editTitle.trim() || thread.title;
     updateItem(thread.id, {
       title,
-      nextStep: nextStep || latestNext,
+      nextStep: step.nextStep,
       whereLeftOff: whereLeftOff || latestLeftOff,
       pinned: {
+        ...step.pinned,
         title: title !== thread.title || !!thread.pinned?.title,
-        nextStep: nextStep ? nextStep !== thread.nextStep || !!thread.pinned?.nextStep : false,
         whereLeftOff: whereLeftOff
           ? whereLeftOff !== thread.whereLeftOff || !!thread.pinned?.whereLeftOff
           : false,

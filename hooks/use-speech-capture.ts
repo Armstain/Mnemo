@@ -56,7 +56,10 @@ const recognizerLevel = (db: number) => Math.max(0, Math.min(1, (db + 2) / 12));
 const recorderLevel = (db: number) => Math.max(0, Math.min(1, (db + 60) / 60));
 
 /** Voice capture: start() asks for the mic the first time, stop() resolves `{ words, audio }`, cancel() discards. */
-export function useSpeechCapture(options: { onLevel?: (level: number) => void } = {}) {
+export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string) => void }; onLevel?: (level: number) => void } = {}) {
+  // First capture uses only the installed recognizer and hands partial words
+  // back to the editor immediately if the session ends unexpectedly.
+  const deviceOnly = !!options.deviceOnly;
   const id = useRef(nextId++).current;
   const recorder = useAudioRecorder(RECORDER_OPTIONS);
   const [listening, setListening] = useState(false);
@@ -179,17 +182,17 @@ export function useSpeechCapture(options: { onLevel?: (level: number) => void } 
       continuous: true,
       // Punctuation is English-only; in Bangla it can end the session as "language not supported".
       addsPunctuation: lang.current === 'en-US',
-      requiresOnDeviceRecognition: false,
+      requiresOnDeviceRecognition: deviceOnly,
       androidIntentOptions: {
         // No EXTRA_ENABLE_LANGUAGE_SWITCH: mid-sentence model switching wrote Bangla as Hindi and dropped words.
-        ...(CAN_DETECT
+        ...(CAN_DETECT && !deviceOnly
           ? { EXTRA_ENABLE_LANGUAGE_DETECTION: true, EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES: LANGUAGES }
           : {}),
         // The library forces offline-only when streaming (Android 13+); offline Bangla is often missing.
-        EXTRA_PREFER_OFFLINE: false,
+        EXTRA_PREFER_OFFLINE: deviceOnly,
       },
     });
-  }, []);
+  }, [deviceOnly]);
 
   /** Carry on in another language: keeps what's been heard, restarts listening. */
   const moveTo = useCallback((next: SpeechLang) => {
@@ -220,7 +223,7 @@ export function useSpeechCapture(options: { onLevel?: (level: number) => void } 
   });
 
   useSpeechRecognitionEvent('languagedetection', (event) => {
-    if (!mine() || !wanted.current || stopWaiter.current) return;
+    if (deviceOnly || !mine() || !wanted.current || stopWaiter.current) return;
     const heard = heardLanguage(event.detectedLanguage);
     if (!heard || event.confidence < DETECT_CONFIDENCE) return;
     detected.current = heard;
@@ -234,8 +237,16 @@ export function useSpeechCapture(options: { onLevel?: (level: number) => void } 
     if (mine()) onLevel.current?.(recognizerLevel(event.value));
   });
 
+  function handOffToEditor() {
+    wanted.current = false;
+    owner = 0;
+    setListening(false);
+    options.deviceOnly?.onEnd(full());
+  }
+
   useSpeechRecognitionEvent('error', (event) => {
     if (!mine()) return;
+    if (deviceOnly && wanted.current) return handOffToEditor();
     sessionError.current = event.error;
     errorsSeen.current.set(event.error, (errorsSeen.current.get(event.error) ?? 0) + 1);
     if (event.error !== 'aborted') trace('voice', `recognizer: ${event.error}${event.message ? ` (${event.message})` : ''}`, SILENCE.has(event.error) ? 'info' : 'error');
@@ -265,7 +276,7 @@ export function useSpeechCapture(options: { onLevel?: (level: number) => void } 
   const finishRecognizing = () => {
     const words = full();
     const learned = detected.current ?? languageOf(words) ?? lang.current;
-    if (learned !== getPreferences().speechLang) setPreferences({ speechLang: learned });
+    if (!deviceOnly && learned !== getPreferences().speechLang) setPreferences({ speechLang: learned });
     finalText.current = words;
     interim.current = '';
     setListening(false);
@@ -276,6 +287,7 @@ export function useSpeechCapture(options: { onLevel?: (level: number) => void } 
   useSpeechRecognitionEvent('end', () => {
     if (!mine()) return;
     keepInterim();
+    if (deviceOnly && wanted.current) return handOffToEditor();
     if (wanted.current && !stopWaiter.current) {
       // Most phones end a session after a few seconds of silence, even in continuous mode; a
       // language change also ends it on purpose. Only a real error counts towards giving up.
@@ -321,7 +333,7 @@ export function useSpeechCapture(options: { onLevel?: (level: number) => void } 
     silentRestarts.current = 0;
     errorsSeen.current = new Map();
     try {
-      if (aiEnabled()) {
+      if (!deviceOnly && aiEnabled()) {
         engine.current = 'record';
         const result = await startRecording();
         if (result !== 'ok') return result;
@@ -332,7 +344,13 @@ export function useSpeechCapture(options: { onLevel?: (level: number) => void } 
       }
       engine.current = 'recognize';
       setRecording(false);
-      if (!ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
+      // expo-speech-recognition reports support on API 31, but only creates
+      // Android's dedicated on-device recognizer from API 33 onward.
+      const legacyAndroid = Platform.OS === 'android' && Number(Platform.Version) < 33;
+      if (
+        !ExpoSpeechRecognitionModule.isRecognitionAvailable() ||
+        (deviceOnly && (legacyAndroid || !ExpoSpeechRecognitionModule.supportsOnDeviceRecognition()))
+      ) {
         void noteVoice("couldn't start: this phone has no speech recognition");
         return 'unavailable';
       }
@@ -349,13 +367,14 @@ export function useSpeechCapture(options: { onLevel?: (level: number) => void } 
       begin();
       return 'ok';
     } catch (e) {
+      if (owner === id) owner = 0;
       wanted.current = false;
       setListening(false);
       setRecording(false);
       void noteVoice(`couldn't start ${engine.current === 'record' ? 'recording' : 'listening'}: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
       return 'unavailable';
     }
-  }, [begin, id, startRecording]);
+  }, [begin, deviceOnly, id, startRecording]);
 
   /** Stops and resolves with what was said: the words, or the recording. */
   const stop = useCallback(async (): Promise<Heard> => {

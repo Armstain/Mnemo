@@ -113,3 +113,15 @@ export function entryFromLegacyItem(item: MnemoItem): Entry {
     pendingAudioUri: item.pendingAudioUri,
   };
 }
+
+/** A manual step stays pinned across later captures. Clearing it restores the latest open step. */
+export function editNextStep(thread: MnemoItem, entries: Entry[], draft: string) {
+  const step = draft.trim();
+  return {
+    nextStep: step || entries.find((entry) => entry.nextStep && !entry.stepDone)?.nextStep,
+    pinned: {
+      ...thread.pinned,
+      nextStep: !!step && (step !== thread.nextStep || !!thread.pinned?.nextStep),
+    },
+  };
+}

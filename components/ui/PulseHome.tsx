@@ -24,6 +24,8 @@ import { useThemeColors } from '@/hooks/use-theme';
 import { useAiProblem, useAiProblemDetail, type AiProblem } from '@/lib/ai-mode';
 import { usePreferences } from '@/lib/preferences';
 import { formatCompactDistance, DAY_MS } from '@/utils/time';
+import { entryText } from '@/lib/threads';
+import { ResumeStep } from '@/components/ui/ResumeStep';
 import { sameWords } from '@/utils/text';
 import { useCategories } from '@/hooks/use-categories';
 import { useEnter } from '@/hooks/use-enter';
@@ -88,8 +90,9 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
   const colors = useThemeColors();
   const categories = useCategories();
   const category = categories[item.category];
-  const checklist = item.type === 'checklist' ? item.checklistItems ?? [] : [];
-  const done = checklist.filter((c) => c.checked).length;
+  const { getEntries } = useMnemoStore();
+  const latest = getEntries(item.id).find((entry) => entryText(entry).trim());
+  const note = latest ? entryText(latest).trim() : item.whereLeftOff?.trim() || item.content.trim();
   const chip = reason ? reasonChip(reason, !!item.repeat, place) : null;
   const reduceMotion = useReduceMotion();
   const cardRef = React.useRef<View>(null);
@@ -114,9 +117,6 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
       });
     });
   };
-  // Under the title, only what adds to it.
-  const nextStep = item.nextStep && !sameWords(item.nextStep, item.title) ? item.nextStep : undefined;
-  const whereLeftOff = item.whereLeftOff && !sameWords(item.whereLeftOff, item.title) ? item.whereLeftOff : undefined;
   const chipTone = reason?.kind === 'missed' ? colors.onHero : colors.heroAccent;
   // A reminder further off than the chip covers still shows, in place of the age.
   const dueAt = item.dueDate ? nextOccurrence(item.dueDate, item.repeat) : undefined;
@@ -144,11 +144,8 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
         elevation: 10,
       }}
     >
-      <Pressable
-        onPress={open}
-        accessibilityRole="button"
-        accessibilityLabel={`Resume ${item.title}${chip ? `. ${chip.label}` : ''}`}
-        className="overflow-hidden active:opacity-95"
+      <View
+        className="overflow-hidden"
         style={{ backgroundColor: colors.hero, borderRadius: 30, borderWidth: 1, borderColor: colors.heroSoft }}
       >
         {/* Light in the room: a soft glow from the top left, so the card
@@ -170,64 +167,49 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
         </View>
 
         <View className="p-5">
-          <View className="flex-row items-center justify-between" style={{ gap: 8 }}>
-            {chip ? (
-              <View className="flex-row items-center rounded-full px-3 h-7 shrink" style={{ backgroundColor: colors.heroSoft }}>
-                <Icon name={chip.icon} size={13} color={chipTone} stroke={2} />
-                <Text className="font-sans-semi text-sm ml-1.5" style={{ color: chipTone }} numberOfLines={1}>
-                  {chip.label}
-                </Text>
-              </View>
-            ) : (
-              <View />
-            )}
-            <Text className="font-sans text-sm shrink" style={{ color: colors.onHeroMuted }} numberOfLines={1}>
-              {aside}
-            </Text>
-          </View>
+          <Pressable onPress={open} accessibilityRole="button" className="active:opacity-95">
+            <View className="flex-row items-center justify-between" style={{ gap: 8 }}>
+              {chip ? (
+                <View className="flex-row items-center rounded-full px-3 h-7 shrink" style={{ backgroundColor: colors.heroSoft }}>
+                  <Icon name={chip.icon} size={13} color={chipTone} stroke={2} />
+                  <Text className="font-sans-semi text-sm ml-1.5" style={{ color: chipTone }} numberOfLines={1}>
+                    {chip.label}
+                  </Text>
+                </View>
+              ) : (
+                <View />
+              )}
+              <Text className="font-sans text-sm shrink" style={{ color: colors.onHeroMuted }} numberOfLines={1}>
+                {aside}
+              </Text>
+            </View>
 
-          <View ref={titleRef} className="mt-3.5" collapsable={false}>
-            <Text className="font-display leading-tight" style={{ color: colors.onHero, fontSize: 24 }} numberOfLines={2}>
-              {item.title}
-            </Text>
-          </View>
+            <View ref={titleRef} className="mt-3.5" collapsable={false}>
+              <Text className="font-display leading-tight" style={{ color: colors.onHero, fontSize: 24 }} numberOfLines={2}>
+                {item.title}
+              </Text>
+            </View>
+            {note && !sameWords(note, item.title) ? (
+              <Text className="font-sans text-body leading-snug mt-2" style={{ color: colors.onHeroMuted }} numberOfLines={3}>
+                {note}
+              </Text>
+            ) : null}
+          </Pressable>
 
           <View className="flex-row items-center pt-3.5 mt-4" style={{ borderTopWidth: 1, borderTopColor: colors.heroSoft, gap: 12 }}>
-            <View className="flex-1" style={{ minWidth: 0 }}>
-              {nextStep ? (
-                <>
-                  <Text className="font-sans-semi text-xs uppercase tracking-caps mb-0.5" style={{ color: colors.heroAccent }}>
-                    Next
-                  </Text>
-                  <Text className="font-sans-medium text-body leading-snug" style={{ color: colors.onHero }} numberOfLines={2}>
-                    {nextStep}
-                  </Text>
-                </>
-              ) : checklist.length > 0 ? (
-                <>
-                  <View className="h-1.5 rounded-full overflow-hidden mb-2" style={{ backgroundColor: colors.heroSoft }}>
-                    <View className="h-full rounded-full" style={{ width: `${(done / checklist.length) * 100}%`, backgroundColor: colors.heroAccent }} />
-                  </View>
-                  <Text className="font-sans text-xs" style={{ color: colors.onHeroMuted }}>
-                    {done} of {checklist.length} done
-                  </Text>
-                </>
-              ) : whereLeftOff ? (
-                <Text className="font-quote text-body leading-snug" style={{ color: colors.onHeroMuted }} numberOfLines={2}>
-                  “{whereLeftOff}”
-                </Text>
-              ) : (
-                <Text className="font-sans-semi text-body" style={{ color: colors.onHero }}>
-                  Resume
-                </Text>
-              )}
-            </View>
-            <View className="w-12 h-12 rounded-full items-center justify-center" style={{ backgroundColor: colors.onHero }}>
+            <ResumeStep key={item.id} item={item} note={note} />
+            <Pressable
+              onPress={open}
+              accessibilityRole="button"
+              accessibilityLabel={`Resume ${item.title}`}
+              className="w-12 h-12 rounded-full items-center justify-center"
+              style={{ backgroundColor: colors.onHero }}
+            >
               <Icon name="play" size={18} stroke={2.2} color={colors.hero} />
-            </View>
+            </Pressable>
           </View>
         </View>
-      </Pressable>
+      </View>
     </View>
   );
 }
@@ -329,6 +311,7 @@ export function PulseHome() {
 
   return (
     <ScrollView
+      keyboardShouldPersistTaps="handled"
       className="flex-1"
       showsVerticalScrollIndicator={false}
       // Clear the edge-to-edge nav bar plus the FAB stack floating above it.

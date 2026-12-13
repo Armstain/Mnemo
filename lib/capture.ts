@@ -22,7 +22,7 @@ import {
 } from '@/lib/embeddings';
 import { getVectors, upsertEmbedding } from '@/lib/db';
 import { CATEGORIES, type Block, type Category, type ChecklistItem, type Entry, type Filing, type MnemoItem, type PlaceReminder } from '@/types/mnemo';
-import type { CaptureStore } from '@/types/store';
+import type { CaptureStore, NewThread } from '@/types/store';
 import { armedPlace, mayAutoFile, replacesPlaceReminder, samePlaceReminder, withReminders } from '@/lib/reminder-ownership';
 import { buildBlocks } from '@/lib/threads';
 import { cleanSearchTerms } from '@/lib/search-terms';
@@ -127,12 +127,12 @@ function readWords(words: string, extra: { known?: KnownMetric[]; now?: number }
   return understand(words, { ...extra, monthFirst: monthFirst(), currency: localCurrency() });
 }
 
-export function saveNote(source: Entry['source'], params: NoteInput): { threadId: string; entry: Entry } {
+function prepareNote(source: Entry['source'], params: NoteInput, localOnly: boolean) {
   const { category, store } = params;
   const words = params.text.trim();
   const images = params.images ?? [];
   const recorded = params.audio ?? [];
-  const ai = aiEnabled() && (words.length > 0 || images.length > 0 || recorded.length > 0 || (params.links?.length ?? 0) > 0);
+  const ai = !localOnly && aiEnabled() && (words.length > 0 || images.length > 0 || recorded.length > 0 || (params.links?.length ?? 0) > 0);
   const audio = ai ? recorded : [];
   if (!ai) deleteAudio(recorded);
   const reading = readWords(words, { known: knownMetrics(store, params.threadId) });
@@ -167,6 +167,41 @@ export function saveNote(source: Entry['source'], params: NoteInput): { threadId
   const into = params.threadId ? store.getThread(params.threadId) : undefined;
   const threadId = place && into && replacesPlaceReminder(into, place) ? undefined : params.threadId;
 
+  const newThread = (): NewThread => {
+    const fallback =
+      checklist.length > 0 ? 'Checklist' : images.length > 0 ? 'Photo' : source === 'voice' ? 'Voice note' : 'Quick note';
+    return {
+      title: (reading.title || params.title?.trim() || fallback).slice(0, 80),
+      category:
+        category === 'general' && !ai
+          ? reading.category ?? (words || !params.title ? undefined : readWords(params.title).category) ?? 'general'
+          : category,
+      // Replaced by Gemini's in resolvePendingEntry.
+      kind: reading.kind,
+      tags: reading.tags,
+      status: 'active',
+      dueDate: due,
+      laterSteps: later.length > 0 ? later : undefined,
+      repeat: params.dueDate || placeRepeats ? undefined : reading.repeat,
+      ...(due && !params.dueDate && !placeRepeats ? appointmentExtras(reading.appointment) : {}),
+      place,
+      pending: ai,
+    };
+  };
+  return { newThread, entryInput, threadId, words, images, recorded, ai, reading, later, placeRepeats, due, place };
+}
+
+/** Same local reading as a regular note, without queuing AI or fetching previews. */
+export function prepareFirstNote(source: 'voice' | 'text', text: string, store: CaptureStore) {
+  if (!text.trim()) throw new Error('Empty note');
+  const { newThread, entryInput } = prepareNote(source, { text, store, category: 'general' }, true);
+  return { thread: newThread(), entry: entryInput };
+}
+
+export function saveNote(source: Entry['source'], params: NoteInput): { threadId: string; entry: Entry } {
+  const { store } = params;
+  const { newThread, entryInput, threadId, words, images, recorded, ai, reading, later, placeRepeats, due, place } =
+    prepareNote(source, params, false);
   let saved: { threadId: string; entry: Entry };
   if (threadId) {
     saved = { threadId, entry: store.addEntry(threadId, { ...entryInput, filing: params.filing ?? { by: 'user' } }) };
@@ -189,28 +224,7 @@ export function saveNote(source: Entry['source'], params: NoteInput): { threadId
       if (updates.dueDate) emitReminderSet({ threadId, at: updates.dueDate, before: reminderState(thread) });
     }
   } else {
-    const fallback =
-      checklist.length > 0 ? 'Checklist' : images.length > 0 ? 'Photo' : source === 'voice' ? 'Voice note' : 'Quick note';
-    const created = store.createThread(
-      {
-        title: (reading.title || params.title?.trim() || fallback).slice(0, 80),
-        category:
-          category === 'general' && !ai
-            ? reading.category ?? (words || !params.title ? undefined : readWords(params.title).category) ?? 'general'
-            : category,
-        // Replaced by Gemini's in resolvePendingEntry.
-        kind: reading.kind,
-        tags: reading.tags,
-        status: 'active',
-        dueDate: due,
-        laterSteps: later.length > 0 ? later : undefined,
-        repeat: params.dueDate || placeRepeats ? undefined : reading.repeat,
-        ...(due && !params.dueDate && !placeRepeats ? appointmentExtras(reading.appointment) : {}),
-        place,
-        pending: ai,
-      },
-      entryInput,
-    );
+    const created = store.createThread(newThread(), entryInput);
     saved = { threadId: created.thread.id, entry: created.entry };
     if (due) emitReminderSet({ threadId: saved.threadId, at: due, before: reminderState() });
     if (!ai) suggestByKeywords(saved, words, store);
