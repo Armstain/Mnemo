@@ -169,7 +169,7 @@ export function ChecklistEditor({
             placeholder="Add item…"
             placeholderTextColor={colors.fgTertiary}
             className="flex-1 font-sans text-fg py-0"
-            style={[{ fontSize: writing ? 17 : 13, minHeight: 44 }, noFocusRing]}
+            style={[{ minWidth: 0, fontSize: writing ? 17 : 13, minHeight: 44 }, noFocusRing]}
             selectionColor={colors.accent}
             onSubmitEditing={addItem}
             returnKeyType="done"
@@ -181,10 +181,10 @@ export function ChecklistEditor({
               accessibilityLabel="Add to checklist"
               hitSlop={8}
               onPress={addItem}
-              className="ml-2 w-7 h-7 rounded-full bg-accent items-center justify-center active:opacity-70"
+              className="ml-2 h-9 rounded-full px-3.5 items-center justify-center active:opacity-70"
               style={{ backgroundColor: colors.accent }}
             >
-              <Icon name="plus" size={14} color={colors.accentInk} stroke={2.5} />
+              <Text className="font-sans-semi text-sm" style={{ color: colors.accentInk }}>Add</Text>
             </Pressable>
           )}
         </View>
