@@ -7,6 +7,8 @@ import { useUndoToast } from '@/hooks/use-undo-toast';
 import { useViewingThreadId } from '@/hooks/use-viewing-thread';
 import { Platform } from 'react-native';
 import { onFiling, onReminderSet } from '@/lib/filing';
+import { reminderScheduled } from '@/lib/reminders';
+import { isOpenStatus } from '@/types/mnemo';
 import { hasNotificationPermission } from '@/lib/notifications';
 import { requestNudgePermission } from '@/lib/nudges';
 import { formatReminder } from '@/lib/when';
@@ -42,21 +44,24 @@ export function FilingNotifier() {
     // when the phone went back in a pocket before the time was read.
     const stopReminders = onReminderSet(async (event) => {
       const s = storeRef.current;
-      const allowed = Platform.OS === 'web' || (await hasNotificationPermission());
+      const scheduled = await reminderScheduled(event.threadId);
+      const allowed = scheduled || Platform.OS === 'web' || (await hasNotificationPermission());
       const thread = s.getThread(event.threadId);
+      if (!thread || !isOpenStatus(thread.status) || thread.dueDate !== event.at) return;
       const when = formatReminder(event.at);
       if (!allowed) {
         showToast({
-          message: `Reminder set for ${when}, but notifications are off`,
+          message: `Date saved for ${when}. Notifications are off.`,
           actionLabel: 'Allow',
           durationMs: FILED_TOAST_MS,
           onAction: () => requestNudgePermission(),
         });
         return;
       }
-      if (thread) postSavedNotice(thread, event.at, event.before);
+      if (scheduled) postSavedNotice(thread, event.at, event.before);
       showToast({
-        message: `Reminder set · ${when}`,
+        message: scheduled ? `Reminder set · ${when}`
+          : Platform.OS === 'web' ? `Due · ${when}` : 'Date saved. Couldn’t schedule the notification.',
         actionLabel: 'Undo',
         durationMs: FILED_TOAST_MS,
         onAction: () => {

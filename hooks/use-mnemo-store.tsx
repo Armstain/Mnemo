@@ -26,7 +26,7 @@ import { logError } from '@/lib/errors';
 import { syncReminderForItem, cancelReminder, cancelAllReminders, REMINDER_FIELDS } from '@/lib/reminders';
 import { removeAllCalendarEvents, removeCalendarEvent, syncCalendarForItem } from '@/lib/calendar';
 import { removeAllPlaces } from '@/lib/place-store';
-import { afterReminder, nextOccurrence } from '@/lib/when';
+import { afterReminder, nextOccurrence, rescheduled } from '@/lib/when';
 import { completeOccurrence } from '@/lib/places';
 import { finishModel } from '@/lib/done';
 import { foldReminders } from '@/lib/reminder-ownership';
@@ -62,6 +62,10 @@ function persist(work: Promise<unknown>, what: string): void {
   });
 }
 
+export type ThreadFields = Partial<Pick<MnemoItem,
+  'category' | 'tags' | 'dueDate' | 'laterSteps' | 'repeat' | 'leads' | 'inCalendar' | 'place' | 'status' | 'completedAt'
+>>;
+
 interface MnemoStoreType extends CaptureStore {
   items: MnemoItem[];
   /** Every entry of every thread. Use `getEntries` for one thread's timeline. */
@@ -73,7 +77,7 @@ interface MnemoStoreType extends CaptureStore {
   deleteEntry: (id: string) => { threadRemoved: boolean };
   undoDeleteEntry: (id: string) => void;
   /** Save an explicit edit from the step sheet or the full thread editor. */
-  saveThreadEdit: (id: string, step: string, details?: { title: string; whereLeftOff: string }) => void;
+  saveThreadEdit: (id: string, step: string, details?: { title: string; whereLeftOff: string; changes?: ThreadFields }) => void;
   /** Ticks off the next step (a one-off reminder for it goes too). Returns an undo. */
   completeNextStep: (threadId: string) => () => void;
   /** One thread's entries, newest first. */
@@ -303,12 +307,19 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     if (!details) return updateItem(id, step);
     const title = details.title.trim() || thread.title;
     const whereLeftOff = details.whereLeftOff.trim();
+    // Reorder queued reminders once, after the final step and time are known.
+    const schedule = details.changes?.dueDate
+      ? rescheduled({ ...thread, ...details.changes, ...step }, details.changes.dueDate)
+      : {};
     updateItem(id, {
+      ...details.changes,
       title,
       nextStep: step.nextStep,
+      ...schedule,
       whereLeftOff: whereLeftOff || entries.find((e) => e.leftOff)?.leftOff,
       pinned: {
         ...step.pinned,
+        ...schedule.pinned,
         title: title !== thread.title || !!thread.pinned?.title,
         whereLeftOff: !!whereLeftOff && (whereLeftOff !== thread.whereLeftOff || !!thread.pinned?.whereLeftOff),
       },

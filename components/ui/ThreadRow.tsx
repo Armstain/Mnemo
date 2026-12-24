@@ -1,9 +1,9 @@
 import React from 'react';
-import { PanResponder, Pressable, StyleSheet, View } from 'react-native';
+import { PanResponder, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { AnimatePresence, MotiView } from 'moti';
 import { haptic } from '@/lib/haptics';
-import { Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { Animated, usePressScale } from '@/hooks/use-press-scale';
 import { Icon } from '@/components/ui/Icon';
 
@@ -13,7 +13,6 @@ import { useCategories, useStatusConfig } from '@/hooks/use-categories';
 import { formatCompactDistance, freshness } from '@/utils/time';
 import { sameWords, withoutLead } from '@/utils/text';
 import { useEnter } from '@/hooks/use-enter';
-import { EASE_OUT } from '@/utils/motion';
 import type { MnemoItem } from '@/types/mnemo';
 
 /**
@@ -62,73 +61,54 @@ interface ThreadRowProps {
    * scrolled into view don't play the entrance.
    */
   cell?: { first: boolean; animate: boolean };
-  /** Swipe left to delete. Leave unset for rows that can't be deleted. */
+  /** Swipe left to reveal Delete. Leave unset for rows that can't be deleted. */
   onSwipeDelete?: () => void;
 }
 
-/** Share of the row's width a swipe must pass before letting go deletes. */
-const SWIPE_ARM = 0.4;
-const SWIPE_OUT_MS = 180;
+const DELETE_WIDTH = 94;
 const SWIPE_BACK = { damping: 20, stiffness: 260, mass: 0.6 };
 
-/**
- * Swipe-left-to-delete: the row follows the finger over a red bin, ticks
- * as it crosses the line (and back), and thuds as it goes.
- */
-function useSwipeDelete(onDelete?: () => void) {
+/** A drag can only reveal or hide the action. Deletion always takes a separate tap. */
+function useSwipeDelete(enabled: boolean) {
   const x = useSharedValue(0);
-  const width = useSharedValue(0);
-  const armed = React.useRef(false);
-  const onDeleteRef = React.useRef(onDelete);
-  onDeleteRef.current = onDelete;
+  const [revealed, setRevealed] = React.useState(false);
+  const suppressPressUntil = React.useRef(0);
+  const settle = React.useCallback((open: boolean) => {
+    setRevealed(open);
+    x.set(withSpring(open ? -DELETE_WIDTH : 0, SWIPE_BACK));
+  }, [x]);
 
-  const responder = React.useMemo(
-    () =>
-      PanResponder.create({
-        // Capture, so a sideways drag is taken from the row's Pressable;
-        // mostly-vertical moves are left to the list's scroll.
-        onMoveShouldSetPanResponderCapture: (_, g) =>
-          !!onDeleteRef.current && g.dx < -10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (_, g) => {
-          x.value = Math.min(0, g.dx);
-          const nowArmed = -g.dx > width.value * SWIPE_ARM;
-          if (nowArmed !== armed.current) {
-            armed.current = nowArmed;
-            if (nowArmed) haptic.press();
-            else haptic.select();
-          }
-        },
-        onPanResponderRelease: (_, g) => {
-          const flung = g.vx < -1 && -g.dx > width.value * 0.15;
-          const commit = armed.current || flung;
-          armed.current = false;
-          if (!commit) {
-            x.value = withSpring(0, SWIPE_BACK);
-            return;
-          }
-          haptic.heavy();
-          x.value = withTiming(-width.value, { duration: SWIPE_OUT_MS, easing: EASE_OUT });
-          setTimeout(() => onDeleteRef.current?.(), SWIPE_OUT_MS);
-        },
-        onPanResponderTerminate: () => {
-          armed.current = false;
-          x.value = withSpring(0, SWIPE_BACK);
-        },
-      }),
-    [x, width],
-  );
+  const suppressClick = React.useCallback(() => {
+    suppressPressUntil.current = Date.now() + 350;
+  }, []);
+  const responder = React.useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, g) =>
+      enabled && (revealed ? g.dx > 10 : g.dx < -10) && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderMove: (_, g) => {
+      x.set(Math.max(-DELETE_WIDTH, Math.min(0, (revealed ? -DELETE_WIDTH : 0) + g.dx)));
+    },
+    onPanResponderRelease: (_, g) => {
+      // React Native Web can dispatch a click immediately after a drag.
+      suppressClick();
+      const moved = Math.abs(g.dx) >= DELETE_WIDTH / 2 || Math.abs(g.vx) > 1;
+      if (moved) haptic.select();
+      settle(moved ? !revealed : revealed);
+    },
+    onPanResponderTerminate: () => settle(revealed),
+  }), [enabled, revealed, settle, suppressClick, x]);
 
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   const binStyle = useAnimatedStyle(() => ({ opacity: x.value < 0 ? 1 : 0 }));
-  const iconStyle = useAnimatedStyle(() => {
-    const line = width.value * SWIPE_ARM || 1;
-    return {
-      transform: [{ scale: interpolate(-x.value, [0, line, line + 1], [0.6, 1, 1.25], Extrapolation.CLAMP) }],
-    };
-  });
-
-  return { x, width, responder, rowStyle, binStyle, iconStyle };
+  return {
+    responder, rowStyle, binStyle, revealed,
+    close: () => settle(false),
+    press: (open: () => void) => {
+      if (Date.now() < suppressPressUntil.current) return;
+      if (revealed) settle(false);
+      else open();
+    },
+  };
 }
 
 /**
@@ -147,7 +127,7 @@ function ThreadRowImpl({ item, onPress, detail, highlight, trailing, trailingTon
   const statusPrefix = item.status === 'active' ? '' : `${statusConfig[item.status].label} · `;
   const press = usePressScale(0.985);
   const secondLine = detail ?? `${statusPrefix}${threadPreview(item)}`.replace(/ · $/, '');
-  const swipe = useSwipeDelete(onSwipeDelete);
+  const swipe = useSwipeDelete(!!onSwipeDelete);
   const highlighted = (value: string) => {
     const query = highlight?.trim();
     if (!query) return value;
@@ -169,22 +149,26 @@ function ThreadRowImpl({ item, onPress, detail, highlight, trailing, trailingTon
     >
       {onSwipeDelete ? (
         <Animated.View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, styles.bin, { backgroundColor: colors.error }, swipe.binStyle]}
+          pointerEvents={swipe.revealed ? 'auto' : 'none'}
+          style={[styles.bin, { backgroundColor: colors.error }, swipe.binStyle]}
         >
-          <Animated.View style={swipe.iconStyle}>
-            <Icon name="trash" size={20} color={colors.errorInk} stroke={2.2} />
-          </Animated.View>
+          {swipe.revealed && (
+            <Pressable className="flex-1 items-center justify-center gap-1" accessibilityRole="button"
+              accessibilityLabel={`Delete ${item.title}`}
+              onPress={() => { swipe.close(); onSwipeDelete(); }}>
+              <Icon name="trash" size={18} color={colors.errorInk} stroke={2.2} />
+              <Text className="font-sans-semi text-sm" style={{ color: colors.errorInk }}>Delete</Text>
+            </Pressable>
+          )}
         </Animated.View>
       ) : null}
       <Animated.View
         {...(onSwipeDelete ? swipe.responder.panHandlers : {})}
-        onLayout={(e) => (swipe.width.value = e.nativeEvent.layout.width)}
         // Opaque while sliding, so the bin shows only where the row has left.
-        style={[{ backgroundColor: colors.bg }, swipe.rowStyle]}
+        style={[{ backgroundColor: colors.bg, ...(Platform.OS === 'web' && onSwipeDelete ? { touchAction: 'pan-y' } : {}) }, swipe.rowStyle]}
       >
       <Pressable
-        onPress={onPress}
+        onPress={() => swipe.press(onPress)}
         onPressIn={press.onPressIn}
         onPressOut={press.onPressOut}
         accessibilityRole="button"
@@ -247,7 +231,7 @@ export const ThreadRow = React.memo(
 );
 
 const styles = StyleSheet.create({
-  bin: { alignItems: 'flex-end', justifyContent: 'center', paddingRight: 28 },
+  bin: { position: 'absolute', right: 0, top: 0, bottom: 0, width: DELETE_WIDTH, borderRadius: 14 },
 });
 
 /**

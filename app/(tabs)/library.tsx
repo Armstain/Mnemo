@@ -130,12 +130,13 @@ export default function LibraryScreen() {
       <MotiView {...enter.rise(0)} className="mb-5 flex-row items-center justify-between">
         <Text className="font-display text-fg" style={{ fontSize: 35, letterSpacing: -1.32 }}>Library</Text>
         <Pressable
-          accessibilityRole="button" accessibilityLabel="Filter by thread type"
+          accessibilityRole="button" accessibilityLabel={kind && !showFilters ? `Filter by thread type, ${kind} selected` : 'Filter by thread type'}
           accessibilityState={{ expanded: showFilters, selected: !!kind }}
           onPress={() => setShowFilters((v) => !v)}
           hitSlop={4} className="rounded-full items-center justify-center"
           style={{ width: 38, height: 38, backgroundColor: showFilters || kind ? colors.step : colors.surface }}>
           <SlidersHorizontal size={21} color={kind ? colors.accent : colors.fg} strokeWidth={1.8} />
+          {kind && !showFilters && <View className="absolute top-0 right-0 rounded-full h-2.5 w-2.5" style={{ backgroundColor: colors.accent }} />}
         </Pressable>
       </MotiView>
 
@@ -147,7 +148,7 @@ export default function LibraryScreen() {
         keyboardDismissMode="on-drag"
         ListHeaderComponent={
           <>
-            {showFilters || kind ? (
+            {showFilters ? (
               <View className="flex-row items-center justify-between">
                 {KINDS.map((k) => (
                   <Pressable key={k} accessibilityRole="button" accessibilityState={{ selected: kind === k }}

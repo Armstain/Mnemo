@@ -1,3 +1,4 @@
+import type { ImageBlock } from '@/lib/images';
 import { Platform } from 'react-native';
 
 // What another app just shared in, handed from the share listener
@@ -10,6 +11,24 @@ export interface IncomingShare {
   title?: string;
   /** Local copies of shared photos, as the share gave them. */
   photos: { uri: string; mimeType?: string }[];
+}
+
+// One slot per source keeps the original order and avoids copying successes twice.
+export async function copySharedPhotos(
+  photos: IncomingShare['photos'],
+  previous: (ImageBlock | undefined)[],
+  keep: (uri: string) => Promise<ImageBlock>,
+) {
+  const next = [...previous];
+  for (const [index, photo] of photos.entries()) {
+    if (next[index]) continue;
+    try {
+      next[index] = await keep(photo.uri);
+    } catch {
+      next[index] = undefined;
+    }
+  }
+  return next;
 }
 
 let pending: IncomingShare | null = null;

@@ -69,13 +69,16 @@ export function MeasureEditor({
   items,
   onChange,
   known,
+  adding,
+  setAdding,
 }: {
+  adding: string;
+  setAdding: (text: string) => void;
   items: Measure[];
   onChange: (items: Measure[]) => void;
   known?: KnownMetric[];
 }) {
   const colors = useThemeColors();
-  const [adding, setAdding] = React.useState('');
   const [addError, setAddError] = React.useState(false);
   // Amounts are edited as text so "12." can be typed on the way to "12.5".
   const [drafts, setDrafts] = React.useState<Record<number, string>>({});

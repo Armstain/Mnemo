@@ -42,7 +42,7 @@ import { ThreadMenu, type ThreadMenuItem } from '@/components/thread/ThreadMenu'
 import { OrganiseOffer, OverviewCard } from '@/components/thread/OverviewCard';
 import { NumbersSection } from '@/components/thread/Measures';
 import { applyMetricFix, type MetricFix } from '@/lib/measure-fix';
-import { useMnemoStore } from '@/hooks/use-mnemo-store';
+import { useMnemoStore, type ThreadFields } from '@/hooks/use-mnemo-store';
 import { useRebrief } from '@/hooks/use-rebrief';
 import { useUndoToast } from '@/hooks/use-undo-toast';
 import { useThemeColors } from '@/hooks/use-theme';
@@ -70,17 +70,20 @@ import { useEnter } from '@/hooks/use-enter';
 import { DUR_BASE, EASE_IN_OUT } from '@/utils/motion';
 import { reportFlightTarget } from '@/lib/card-flight';
 import { threadHref, wrapupHref } from '@/lib/routes';
-import { isOpenStatus } from '@/types/mnemo';
+import { isOpenStatus, type Entry } from '@/types/mnemo';
 
 /** Route stays `context` so existing links and notifications work. */
 export default function ThreadScreen() {
   const enter = useEnter();
   const insets = useSafeAreaInsets();
   // `edit=reminder`: opened from "Change" on a "Reminder set" notification, straight into editing.
-  const { id, edit, from } = useLocalSearchParams<{ id: string; edit?: string; from?: 'library' }>();
+  const { id, edit, from } = useLocalSearchParams<{ id: string; edit?: string; from?: 'library' | 'review' }>();
   const focused = useIsFocused();
   const goBack = () => {
-    if (from === 'library') router.navigate('/(tabs)/library');
+    if (from === 'review') {
+      if (router.canGoBack()) router.back();
+      else router.replace('/review');
+    } else if (from === 'library') router.navigate('/(tabs)/library');
     else router.navigate('/');
   };
   const store = useMnemoStore();
@@ -150,6 +153,8 @@ export default function ThreadScreen() {
   const [navBottom, setNavBottom] = React.useState(64);
   const [isGenerating, setIsGenerating] = React.useState(false);
   const [organising, setOrganising] = React.useState(false);
+  const [changes, setChanges] = React.useState<ThreadFields>({});
+  const stage = (patch: ThreadFields) => setChanges((current) => ({ ...current, ...patch }));
   const [editTitle, setEditTitle] = React.useState('');
   const [editNextStep, setEditNextStep] = React.useState('');
   const [editWhereLeftOff, setEditWhereLeftOff] = React.useState('');
@@ -166,6 +171,7 @@ export default function ThreadScreen() {
 
   const startEditing = () => {
     if (!thread) return;
+    setChanges({});
     setEditTitle(thread.title);
     setEditNextStep(thread.nextStep ?? '');
     setEditWhereLeftOff(thread.whereLeftOff ?? '');
@@ -220,14 +226,26 @@ export default function ThreadScreen() {
     );
   }
 
-  const category = categories[thread.category];
+  const edited = isEditing ? { ...thread, ...changes } : thread;
+  const category = categories[edited.category];
   const CategoryIcon = category.icon;
   const status = statusColors[thread.status];
-  const pendingEntries = entries.filter((e) => e.pending);
 
   const handleSaveEdit = () => {
-    store.saveThreadEdit(thread.id, editNextStep, { title: editTitle, whereLeftOff: editWhereLeftOff });
-    setEditingAt(null);
+    const commit = (reopen = false) => {
+      store.saveThreadEdit(thread.id, editNextStep, {
+        title: editTitle, whereLeftOff: editWhereLeftOff,
+        changes: reopen ? { ...changes, status: 'active', completedAt: undefined } : changes,
+      });
+      setEditingAt(null);
+    };
+    if (!threadOpen && (changes.dueDate || changes.place || changes.repeat || changes.inCalendar)) {
+      confirmAction({
+        title: 'Reopen this thread?',
+        message: 'Reminders only run on open threads. Reopen to save these changes.',
+        confirmLabel: 'Reopen and save', cancelLabel: 'Keep editing', onConfirm: () => commit(true),
+      });
+    } else commit();
   };
 
   const fixMetric = (summary: MetricSummary, fix: MetricFix) => {
@@ -283,24 +301,12 @@ export default function ThreadScreen() {
     updateItem(thread.id, rescheduled(thread, quickTimes().find((q) => q.key === 'tomorrow')!.at));
   };
 
-  const handleDelete = () => {
-    const remove = () => {
-      deleteThread(thread);
-      router.back();
-    };
-    if (entries.length <= 1) return remove();
-    confirmAction({
-      title: 'Delete thread?',
-      message: `All ${entries.length} entries in "${thread.title}" will be deleted.`,
-      confirmLabel: 'Delete',
-      onConfirm: remove,
-    });
-  };
+  const handleDelete = () => deleteThread(thread, goBack);
 
-  const handleRetryProcessing = async () => {
+  const handleRetryProcessing = async (entry: Entry) => {
     setIsGenerating(true);
     try {
-      for (const entry of pendingEntries) await retryEntryNow(entry, store);
+      await retryEntryNow(entry, store);
     } catch (e) {
       const { title, message } = retryProblemText(e);
       Alert.alert(title, message);
@@ -405,7 +411,7 @@ export default function ThreadScreen() {
           ) : (
             <Pressable className="flex-row items-center gap-1 h-11" onPress={goBack} accessibilityRole="button">
               <Icon name="chevronLeft" size={22} color={colors.accent} />
-              <Text className="font-sans-medium text-body" style={{ color: colors.accent }}>{from === 'library' ? 'Library' : 'Home'}</Text>
+              <Text className="font-sans-medium text-body" style={{ color: colors.accent }}>{from === 'review' ? 'Your week' : from === 'library' ? 'Library' : 'Home'}</Text>
             </Pressable>
           )}
           {isEditing ? (
@@ -467,35 +473,35 @@ export default function ThreadScreen() {
                 />
                 <View>
                   <Eyebrow className="mb-2">Category</Eyebrow>
-                  <CategoryPicker value={thread.category} onChange={(cat) => updateItem(thread.id, { category: cat })} />
+                  <CategoryPicker value={edited.category} onChange={(cat) => stage({ category: cat })} />
                 </View>
                 <View>
                   <Eyebrow className="mb-2">Tags</Eyebrow>
-                  <TagEditor tags={thread.tags} onChange={(tags) => updateItem(thread.id, { tags })} />
+                  <TagEditor tags={edited.tags} onChange={(tags) => stage({ tags })} />
                 </View>
                 <View>
                   <Eyebrow className="mb-2">Remind me</Eyebrow>
                   <DueDatePicker
-                    value={thread.dueDate}
-                    onChange={(d) => updateItem(thread.id, d ? rescheduled(thread, d) : { dueDate: undefined, laterSteps: undefined })}
-                    repeat={thread.repeat}
-                    onRepeatChange={(r) => updateItem(thread.id, { repeat: r })}
-                    leads={thread.leads}
-                    onLeadsChange={(leads) => updateItem(thread.id, { leads })}
-                    inCalendar={thread.inCalendar}
+                    value={edited.dueDate}
+                    onChange={(d) => stage(d ? { dueDate: d } : { dueDate: undefined, laterSteps: undefined })}
+                    repeat={edited.repeat}
+                    onRepeatChange={(r) => stage({ repeat: r })}
+                    leads={edited.leads}
+                    onLeadsChange={(leads) => stage({ leads })}
+                    inCalendar={edited.inCalendar}
                     onCalendarChange={async (on) => {
                       if (on && !(await requestCalendarPermission())) {
                         showToast({ message: 'Mnemo isn\'t allowed to add to your calendar. You can allow it in the phone\'s settings.' });
                         return;
                       }
-                      updateItem(thread.id, { inCalendar: on || undefined });
+                      stage({ inCalendar: on || undefined });
                     }}
                   />
                 </View>
                 {placesOn ? (
                   <View>
                     <Eyebrow className="mb-2">Remind me at a place</Eyebrow>
-                    <PlaceReminderField thread={thread} onChange={(place) => updateItem(thread.id, { place })} />
+                    <PlaceReminderField thread={edited} onChange={(place) => stage({ place })} />
                   </View>
                 ) : null}
                 <LabeledInput
@@ -784,7 +790,7 @@ export default function ThreadScreen() {
                           last={i === shownEntries.length - 1}
                           playing={rebrief.transcriptId === entry.id}
                           onRead={(words) => rebrief.transcriptId === entry.id ? rebrief.stop() : rebrief.read(entry.id, words)}
-                          onRetry={entry.pending && !isGenerating ? () => handleRetryProcessing() : undefined}
+                          onRetry={entry.pending && !isGenerating ? () => handleRetryProcessing(entry) : undefined}
                           onMoved={followMove}
                           onDeleted={(threadRemoved) => threadRemoved && router.back()}
                         />

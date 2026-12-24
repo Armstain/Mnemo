@@ -1,5 +1,10 @@
 import React from 'react';
-import { Image, Platform, Pressable, View } from 'react-native';
+import { Image, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
+import { useKeyboardInset } from '@/hooks/use-keyboard-inset';
+import { useSafeTop, useSafeBottom } from '@/components/ui/Screen';
+import { useFocusEffect } from 'expo-router';
+import { confirmAction } from '@/utils/confirm';
+import { entryEdit } from '@/lib/entry-edit';
 import { TextInput } from '@/components/ui/TextInput';
 import { Text } from '@/components/ui/Text';
 import Markdown from 'react-native-markdown-display';
@@ -178,60 +183,64 @@ export function EntryCard({
   const textIndex = entry.blocks.findIndex((b) => b.kind === 'text');
   const text = textIndex >= 0 ? (entry.blocks[textIndex] as Extract<Block, { kind: 'text' }>).markdown : '';
   const [draft, setDraft] = React.useState(text);
+  const [blocks, setBlocks] = React.useState<Block[]>([]);
+  const [row, setRow] = React.useState('');
+  const [amount, setAmount] = React.useState('');
+  const [error, setError] = React.useState('');
+  useFocusEffect(React.useCallback(() => () => {
+    setEditing(false);
+    setMenuOpen(false);
+  }, []));
   const source = SOURCE[entry.source];
   const waitingForVoice = entry.pending && entry.blocks.length === 0;
   const stuck = entry.pending ? waitingProblem(entry.id) : null;
 
-  // Ticking a box outside Edit is just a tick; inside Edit, every change
-  // is a correction (see `correct`).
+  // Only an explicit checkbox tap in reading mode writes immediately.
   const replaceBlock = (index: number, block: Block) =>
     updateEntry(entry.id, { blocks: entry.blocks.map((b, i) => (i === index ? block : b)) });
 
-  // The blocks as they were when Edit was opened, for Cancel.
-  const [before, setBefore] = React.useState<Block[] | null>(null);
   const startEditing = () => {
     setDraft(text);
-    setBefore(entry.blocks);
+    setBlocks(entry.blocks);
+    setRow('');
+    setAmount('');
+    setError('');
     setEditing(true);
   };
 
-  /**
-   * A correction to the numbers, list or links. A note still waiting for
-   * the AI keeps the person's version: it won't be redone over it.
-   */
-  const correct = (blocks: Block[]) =>
-    updateEntry(entry.id, {
-      blocks,
-      ...(entry.pending && !isStructuring(entry.id) ? { pending: false, pendingRawText: undefined } : {}),
-    });
-  const correctBlock = (index: number, block: Block | null) =>
-    correct(block ? entry.blocks.map((b, i) => (i === index ? block : b)) : entry.blocks.filter((_, i) => i !== index));
-
-  const saveText = () => {
-    const markdown = draft.trim();
-    const others = entry.blocks.filter((b) => b.kind !== 'text');
-    updateEntry(entry.id, {
-      blocks: markdown ? [{ kind: 'text', markdown }, ...others] : others,
-      // Still waiting for the AI: it should tidy what's there now. (If it's
-      // already out with the AI, the edit is kept over its version.)
-      ...(entry.pending && entry.pendingRawText && markdown && !isStructuring(entry.id)
-        ? { pendingRawText: markdown }
-        : {}),
-    });
-    setEditing(false);
-    setBefore(null);
+  const correctBlock = (index: number, block: Block | null) => {
+    const current = editing ? blocks : entry.blocks;
+    const next = block ? current.map((b, i) => i === index ? block : b) : current.filter((_, i) => i !== index);
+    if (editing) setBlocks(next);
+    else updateEntry(entry.id, { blocks: next });
   };
 
-  const cancelEditing = () => {
-    if (before && before !== entry.blocks) updateEntry(entry.id, { blocks: before });
+  const saveText = () => {
+    const result = entryEdit(blocks, draft, row, amount, known);
+    if ('error' in result) return setError(result.error);
+    const corrected = blocks !== entry.blocks || !!row.trim() || !!amount.trim();
+    const waiting = entry.pending && !isStructuring(entry.id);
+    updateEntry(entry.id, {
+      blocks: result.blocks,
+      ...(waiting && corrected ? { pending: false, pendingRawText: undefined }
+        : waiting && entry.pendingRawText && draft.trim() ? { pendingRawText: draft.trim() } : {}),
+    });
     setEditing(false);
-    setBefore(null);
+  };
+
+  const cancelEditing = () => setEditing(false);
+  const requestClose = () => {
+    if (draft === text && blocks === entry.blocks && !row.trim() && !amount.trim()) return cancelEditing();
+    confirmAction({
+      title: 'Discard entry changes?', message: 'Your original entry will stay the same.',
+      confirmLabel: 'Discard', onConfirm: cancelEditing,
+    });
   };
 
   const addBlock = (block: Block) => {
     // Lists sit after the text, numbers after lists, links last.
     const order: Record<Block['kind'], number> = { text: 0, image: 1, checklist: 2, chart: 3, measures: 4, link: 5 };
-    correct([...entry.blocks, block].sort((a, b) => order[a.kind] - order[b.kind]));
+    setBlocks([...blocks, block].sort((a, b) => order[a.kind] - order[b.kind]));
   };
 
   // What the person said, when the note shown is the AI's rewrite of it.
@@ -354,7 +363,7 @@ export function EntryCard({
           <Text className="font-sans-medium text-sm" style={{ color: colors.fgSecondary }}>{playing ? 'Stop' : 'Read aloud'}</Text>
         </Pressable>
       ) : null}
-      <View className="mt-1 gap-3">
+      <EntryContent editing={editing} onClose={requestClose}>
         {waitingForVoice ? (
           <Text className="font-quote text-body" style={{ color: colors.fgSecondary }}>
             Transcribing your recording…
@@ -364,6 +373,7 @@ export function EntryCard({
         {editing ? (
           <View>
             <TextInput
+              accessibilityLabel="Entry text"
               value={draft}
               onChangeText={setDraft}
               multiline
@@ -388,7 +398,7 @@ export function EntryCard({
           </View>
         ) : null}
 
-        {entry.blocks.map((block, index) => {
+        {(editing ? blocks : entry.blocks).map((block, index) => {
           if (block.kind === 'text') {
             if (editing) return null;
             return (
@@ -440,6 +450,8 @@ export function EntryCard({
                 key={index}
                 items={block.items}
                 editable={editing}
+                pendingText={editing ? row : undefined}
+                onPendingChange={setRow}
                 onChange={(items) =>
                   editing
                     ? correctBlock(index, items.length > 0 ? { ...block, items } : null)
@@ -491,7 +503,7 @@ export function EntryCard({
               <MeasureEditor
                 key={index}
                 items={block.items}
-                known={known}
+                known={known} adding={amount} setAdding={setAmount}
                 onChange={(items) => correctBlock(index, items.length > 0 ? { ...block, items } : null)}
               />
             ) : (
@@ -510,12 +522,13 @@ export function EntryCard({
         {editing ? (
           <>
             {/* Room to add what was missed. */}
-            {!entry.blocks.some((b) => b.kind === 'checklist') ? (
-              <ChecklistEditor items={[]} editable onChange={(items) => items.length > 0 && addBlock({ kind: 'checklist', items })} />
+            {!blocks.some((b) => b.kind === 'checklist') ? (
+              <ChecklistEditor items={[]} pendingText={row} onPendingChange={setRow} editable onChange={(items) => items.length > 0 && addBlock({ kind: 'checklist', items })} />
             ) : null}
-            {!entry.blocks.some((b) => b.kind === 'measures') ? (
-              <MeasureEditor items={[]} known={known} onChange={(items) => items.length > 0 && addBlock({ kind: 'measures', items })} />
+            {!blocks.some((b) => b.kind === 'measures') ? (
+              <MeasureEditor items={[]} known={known} adding={amount} setAdding={setAmount} onChange={(items) => items.length > 0 && addBlock({ kind: 'measures', items })} />
             ) : null}
+            {!!error && <Text accessibilityRole="alert" style={{ color: colors.error }}>{error}</Text>}
             <View className="flex-row justify-end gap-2">
               <Button variant="ghost" size="sm" onPress={cancelEditing}>
                 Cancel
@@ -527,8 +540,34 @@ export function EntryCard({
           </>
         ) : null}
 
-      </View>
+      </EntryContent>
       <MoveSheet entry={entry} visible={moving} onClose={() => setMoving(false)} onMoved={onMoved} />
     </View>
+  );
+}
+
+function EntryContent({ editing, onClose, children }: React.PropsWithChildren<{ editing: boolean; onClose: () => void }>) {
+  if (!editing) return <View className="mt-1 gap-3">{children}</View>;
+  return <EntryModal onClose={onClose}>{children}</EntryModal>;
+}
+
+function EntryModal({ onClose, children }: React.PropsWithChildren<{ onClose: () => void }>) {
+  const colors = useThemeColors();
+  const top = useSafeTop();
+  const bottom = useSafeBottom();
+  const root = React.useRef<View>(null);
+  const keyboard = useKeyboardInset(root);
+  return (
+    <Modal animationType="fade" onRequestClose={onClose}>
+      <View ref={root} className="flex-1 px-6" style={{ backgroundColor: colors.bg, paddingTop: top, paddingBottom: keyboard.inset }}>
+        <View className="flex-row items-center justify-between mb-4">
+          <Text className="font-display text-heading text-fg">Edit entry</Text>
+          <IconButton variant="bare" icon="x" label="Close entry editor" onPress={onClose} />
+        </View>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingBottom: bottom }}>
+          {children}
+        </ScrollView>
+      </View>
+    </Modal>
   );
 }

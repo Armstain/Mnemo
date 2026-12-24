@@ -21,7 +21,8 @@ import {
   EMBEDDING_DIMS,
 } from '@/lib/embeddings';
 import { getVectors, upsertEmbedding } from '@/lib/db';
-import { CATEGORIES, type Block, type Category, type ChecklistItem, type Entry, type Filing, type MnemoItem, type PlaceReminder } from '@/types/mnemo';
+import { offerReminder } from '@/lib/offer-reminder';
+import { isOpenStatus, CATEGORIES, type Block, type Category, type ChecklistItem, type Entry, type Filing, type MnemoItem, type PlaceReminder } from '@/types/mnemo';
 import type { CaptureStore, NewThread } from '@/types/store';
 import { armedPlace, mayAutoFile, replacesPlaceReminder, samePlaceReminder, withReminders } from '@/lib/reminder-ownership';
 import { buildBlocks } from '@/lib/threads';
@@ -216,15 +217,14 @@ export function saveNote(source: Entry['source'], params: NoteInput): { threadId
             step: reading.nextStep,
             later,
             repeat: params.dueDate ? thread.repeat : placeRepeats ? undefined : reading.repeat,
-            force: !!params.dueDate,
+            force: !!params.dueDate || !isOpenStatus(thread.status),
           })
         : {};
       // The note's time became the thread's own (not a later step): an appointment gets its heads-ups.
       if (updates.dueDate === due && !params.dueDate && !placeRepeats) Object.assign(updates, appointmentExtras(reading.appointment));
-      if (reading.tags.some((t) => !thread.tags.includes(t))) updates.tags = mergeTags(thread.tags, reading.tags);
+      if (reading.tags.some((t) => !thread.tags.includes(t))) store.updateItem(threadId, { tags: mergeTags(thread.tags, reading.tags) });
       if (place) updates.place = place;
-      if (Object.keys(updates).length > 0) store.updateItem(threadId, updates);
-      if (updates.dueDate) emitReminderSet({ threadId, at: updates.dueDate, before: reminderState(thread) });
+      offerReminder(thread, updates, store, reminderState(thread));
     }
   } else {
     const created = store.createThread(newThread(), entryInput);
@@ -402,15 +402,14 @@ async function nameFromWords(store: CaptureStore, threadId: string, words: strin
   if (!thread) return;
   const reading = readWords(words);
   const updates: Partial<MnemoItem> = {};
-  if (thread.pending && !thread.pinned?.title && reading.title) updates.title = reading.title.slice(0, 80);
+  if (thread.pending && !thread.pinned?.title && reading.title) store.updateItem(threadId, { title: reading.title.slice(0, 80) });
   const placeRepeats = !!reading.repeat && !!readPlaceReminder(words, places)?.repeat;
   if (reading.due && !placeRepeats && reading.due > Date.now() && !(thread.dueDate && thread.dueDate > Date.now())) {
     updates.dueDate = reading.due;
     updates.repeat = reading.repeat;
     Object.assign(updates, appointmentExtras(reading.appointment));
   }
-  if (Object.keys(updates).length > 0) store.updateItem(threadId, updates);
-  if (updates.dueDate) emitReminderSet({ threadId, at: updates.dueDate, before: reminderState(thread) });
+  offerReminder(thread, updates, store, reminderState(thread));
 }
 /** Busy tries (about a minute and a half with back-off) before Whisper writes a voice note out instead. */
 const WHISPER_AFTER_BUSY_TRIES = 3;
@@ -619,6 +618,7 @@ async function structure(entry: PendingEntry, store: CaptureStore): Promise<void
   const remindFromSound = (threadId: string) => {
     let t = store.getThread(threadId);
     if (!t) return;
+    const updates: Partial<MnemoItem> = {};
     if (heardPlace && !(armedPlace(t) && samePlaceReminder(armedPlace(t)!, heardPlace))) {
       const shared = store.snapshot().entries.some((e) => e.threadId === threadId && e.id !== entry.id);
       if (shared && replacesPlaceReminder(t, heardPlace)) {
@@ -629,13 +629,13 @@ async function structure(entry: PendingEntry, store: CaptureStore): Promise<void
         emitFiling({ type: 'released', entryId: entry.id, fromThreadId: t.id, fromTitle: t.title, toThreadId: created.id });
         t = created;
       }
-      store.updateItem(t.id, { place: { ...heardPlace, step: nextStep ?? heard?.nextStep, setAt: Date.now() } });
+      updates.place = { ...heardPlace, step: nextStep ?? heard?.nextStep, setAt: Date.now() };
     }
-    threadId = t.id;
-    if (heardPlace?.repeat && heard?.repeat) return;
-    if (!heard?.due || heard.due < Date.now() || (t.dueDate && t.dueDate > Date.now())) return;
-    store.updateItem(threadId, { dueDate: heard.due, repeat: heard.repeat, ...appointmentExtras(heard.appointment) });
-    emitReminderSet({ threadId, at: heard.due, before: reminderState(t) });
+    if (!(heardPlace?.repeat && heard?.repeat) && heard?.due && heard.due >= Date.now() &&
+      !(t.dueDate && t.dueDate > Date.now())) {
+      Object.assign(updates, { dueDate: heard.due, repeat: heard.repeat, ...appointmentExtras(heard.appointment) });
+    }
+    offerReminder(t, updates, store, reminderState(t));
   };
 
   let decision: FilingDecision = { action: 'stay' };

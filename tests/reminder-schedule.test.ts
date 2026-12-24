@@ -89,3 +89,20 @@ describe('scheduling', () => {
     expect(headsUpBody(due, d('2026-11-19T18:00:00'))).toMatch(/^Tomorrow, 10:00/);
   });
 });
+
+it('reports success only after an open thread has a scheduled reminder', async () => {
+  const dueDate = d('2026-11-20T10:00:00');
+  expect(await syncReminderForItem({ ...base, status: 'completed', dueDate })).toBe(false);
+  expect(scheduled).toHaveLength(0);
+  expect(await syncReminderForItem({ ...base, dueDate })).toBe(true);
+  expect(ids()).toEqual(['t1']);
+});
+
+it('serializes a rapid save and completion so no stale notification survives', async () => {
+  const dueDate = d('2026-11-20T10:00:00');
+  await Promise.all([
+    syncReminderForItem({ ...base, dueDate }),
+    syncReminderForItem({ ...base, status: 'completed', dueDate }),
+  ]);
+  expect(scheduled).toHaveLength(0);
+});

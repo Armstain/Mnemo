@@ -136,3 +136,16 @@ describe('editing a step before marking it done', () => {
     expect(s.snapshot().entries[1].stepDone).toBeFalsy();
   });
 });
+
+it('saves the full editor in one thread update, including tags and reminder changes', () => {
+  const store = mountStore();
+  const id = shopThread(store);
+  const dueDate = Date.now() + 3 * DAY;
+  const before = reminders.length;
+  store.saveThreadEdit(id, 'Check receipt', {
+    title: 'Shopping', whereLeftOff: 'At the shop',
+    changes: { category: 'work', tags: ['shop'], dueDate },
+  });
+  expect(store.getThread(id)).toMatchObject({ title: 'Shopping', nextStep: 'Check receipt', category: 'work', tags: ['shop'], dueDate });
+  expect(reminders.length).toBe(before + 1);
+});

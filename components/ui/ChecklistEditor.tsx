@@ -111,7 +111,7 @@ export function ChecklistEditor({
               compact ? 'py-1' : 'py-2'
             }`}
           >
-            <CheckBox checked={item.checked} onPress={() => toggleItem(item.id)} />
+            <CheckBox label={item.text} checked={item.checked} onPress={() => toggleItem(item.id)} />
 
             <MotiView
               className="flex-1"
@@ -158,13 +158,9 @@ export function ChecklistEditor({
 
       {editable && (
         <View className={writing ? 'flex-row items-center' : 'flex-row items-center mt-3 border-t border-border/30 pt-3'}>
-          {writing && newItemText.trim() ? (
-            <View className="w-5 h-5 rounded-md border mr-3" style={{ borderColor: colors.fgTertiary }} />
-          ) : (
-            <View className="w-5 h-5 rounded-md border border-dashed border-border/60 items-center justify-center mr-3">
-              <Icon name="plus" size={11} color={colors.fgTertiary} />
-            </View>
-          )}
+          <View accessible={false} className="w-5 h-5 items-center justify-center mr-3">
+            <Icon name="plus" size={16} color={colors.fgSecondary} />
+          </View>
           <TextInput
             ref={inputRef}
             value={newItemText}
@@ -198,7 +194,7 @@ export function ChecklistEditor({
 }
 
 /** A checkbox that pops when ticked, with the tick scaling in. */
-function CheckBox({ checked, onPress }: { checked: boolean; onPress: () => void }) {
+function CheckBox({ label, checked, onPress }: { label: string; checked: boolean; onPress: () => void }) {
   const colors = useThemeColors();
   const press = usePressScale(0.85);
   const was = React.useRef(checked);
@@ -214,6 +210,7 @@ function CheckBox({ checked, onPress }: { checked: boolean; onPress: () => void 
       onPressOut={press.onPressOut}
       hitSlop={12}
       accessibilityRole="checkbox"
+      accessibilityLabel={label || "Checklist item"}
       accessibilityState={{ checked }}
       style={{ marginRight: 12 }}
     >

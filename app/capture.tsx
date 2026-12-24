@@ -91,6 +91,7 @@ function Editor({ threadId, focusId, initial }: { threadId?: string; focusId?: s
   const surface = useSurfaceStyle();
   const { height: windowHeight, width } = useWindowDimensions();
   const store = useMnemoStore();
+  const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
   const colors = useThemeColors();
   const categories = useCategories();
   const places = usePlaces();
@@ -196,6 +197,7 @@ function Editor({ threadId, focusId, initial }: { threadId?: string; focusId?: s
     setPanel(next);
   };
 
+  const checklistCount = checklistItems.length + (pendingItem.trim() ? 1 : 0);
   const canSave = !busy && !speech.listening && !!(text.trim() || title.trim() || checklistItems.length || pendingItem.trim() || photos.length);
   const handleSave = async () => {
     if (!canSave) return;
@@ -225,7 +227,7 @@ function Editor({ threadId, focusId, initial }: { threadId?: string; focusId?: s
       return;
     }
     const cleared = await finish(true, saved.entry.id);
-    openSaved(saved);
+    openSaved(saved, returnTo === 'thread' ? threadId : undefined);
     if (!cleared) showToast({ message: 'Couldn’t confirm the save. Check the draft before closing Mnemo.' });
   };
 
@@ -361,6 +363,16 @@ function Editor({ threadId, focusId, initial }: { threadId?: string; focusId?: s
             </View>
           )}
 
+          {!showChecklist && checklistCount > 0 && (
+            <Pressable onPress={() => setShowChecklist(true)} accessibilityRole="button"
+              className="mt-4 flex-row items-center self-start rounded-full px-4 h-11 gap-2"
+              style={{ backgroundColor: colors.step }}>
+              <ListTodo color={colors.accent} size={18} />
+              <Text className="font-sans-medium text-sm" style={{ color: colors.accent }}>
+                {checklistCount} checklist {checklistCount === 1 ? 'item' : 'items'} · Show
+              </Text>
+            </Pressable>
+          )}
           {showChecklist && (
             <View className="mt-4">
               <ChecklistEditor items={checklistItems} onChange={setChecklistItems} pendingText={pendingItem} onPendingChange={setPendingItem} editable />
