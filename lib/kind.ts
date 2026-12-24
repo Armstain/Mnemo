@@ -10,9 +10,8 @@ import { KINDS, type Category, type MnemoItem, type ThreadKind } from '@/types/m
 // - After that, nothing calls the AI about it. The thread's own shape moves
 //   it on: an untyped note or an idea that keeps getting notes and a next
 //   step has become a project.
-// - It isn't shown or picked any more: an idea is filed under the Ideas
-//   category (lib/capture.ts), and Home uses kind only to sort what's next.
-//   A kind set by hand before that (`pinned.kind`) is still kept.
+// - The thread header and Library filters use this same classification.
+//   A kind explicitly set by the user (`pinned.kind`) is still kept.
 
 /** A kind as stored or as Gemini said it; anything else (including "note") is no kind. */
 export function asKind(raw: unknown): ThreadKind | undefined {

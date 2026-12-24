@@ -1,4 +1,5 @@
-export const threadHref = (id: string) => `/(tabs)/context?id=${id}` as const;
+export const threadHref = (id: string, from?: 'library' | 'review') =>
+  from ? (`/(tabs)/context?id=${id}&from=${from}` as const) : (`/(tabs)/context?id=${id}` as const);
 
 export const wrapupHref = (id: string, from?: 'review') => (from ? (`/wrapup?id=${id}&from=${from}` as const) : (`/wrapup?id=${id}` as const));
 
@@ -8,10 +9,10 @@ export const libraryHref = (category?: string) =>
   category ? (`/(tabs)/library?category=${category}` as const) : ('/(tabs)/library' as const);
 
 export const captureHref = (threadId?: string) =>
-  threadId ? (`/capture?threadId=${threadId}` as const) : ('/capture' as const);
+  threadId ? (`/capture?threadId=${threadId}&returnTo=thread` as const) : ('/capture' as const);
 
 export const dumpHref = (threadId?: string) =>
-  threadId ? (`/dump?threadId=${threadId}` as const) : ('/dump' as const);
+  threadId ? (`/dump?threadId=${threadId}&returnTo=thread` as const) : ('/dump' as const);
 
 export const reviewHref = '/review' as const;
 

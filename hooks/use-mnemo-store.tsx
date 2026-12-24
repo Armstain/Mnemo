@@ -20,13 +20,13 @@ import {
   saveThreadsAndEntries,
 } from '@/lib/db';
 import { mergeBackup, type BackupPayload, type MergeResult } from '@/lib/backup';
-import { deriveThreadCache, newestFirst } from '@/lib/threads';
+import { deriveThreadCache, editNextStep, newestFirst } from '@/lib/threads';
 import { generateId } from '@/lib/ids';
 import { logError } from '@/lib/errors';
 import { syncReminderForItem, cancelReminder, cancelAllReminders, REMINDER_FIELDS } from '@/lib/reminders';
 import { removeAllCalendarEvents, removeCalendarEvent, syncCalendarForItem } from '@/lib/calendar';
 import { removeAllPlaces } from '@/lib/place-store';
-import { afterReminder, nextOccurrence } from '@/lib/when';
+import { afterReminder, nextOccurrence, rescheduled } from '@/lib/when';
 import { completeOccurrence } from '@/lib/places';
 import { finishModel } from '@/lib/done';
 import { foldReminders } from '@/lib/reminder-ownership';
@@ -62,6 +62,10 @@ function persist(work: Promise<unknown>, what: string): void {
   });
 }
 
+export type ThreadFields = Partial<Pick<MnemoItem,
+  'category' | 'tags' | 'dueDate' | 'laterSteps' | 'repeat' | 'leads' | 'inCalendar' | 'place' | 'status' | 'completedAt'
+>>;
+
 interface MnemoStoreType extends CaptureStore {
   items: MnemoItem[];
   /** Every entry of every thread. Use `getEntries` for one thread's timeline. */
@@ -72,6 +76,8 @@ interface MnemoStoreType extends CaptureStore {
   /** Undoable removal; the thread goes too if this was its last entry. Returns whether it did. */
   deleteEntry: (id: string) => { threadRemoved: boolean };
   undoDeleteEntry: (id: string) => void;
+  /** Save an explicit edit from the step sheet or the full thread editor. */
+  saveThreadEdit: (id: string, step: string, details?: { title: string; whereLeftOff: string; changes?: ThreadFields }) => void;
   /** Ticks off the next step (a one-off reminder for it goes too). Returns an undo. */
   completeNextStep: (threadId: string) => () => void;
   /** One thread's entries, newest first. */
@@ -278,10 +284,47 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     }
   }, [setFocusThread]);
 
-  const saveEntry = (next: Entry, what: string) => {
+  const saveEntry = useCallback((next: Entry, what: string) => {
     commitEntries(entriesRef.current.map((e) => (e.id === next.id ? next : e)));
     persist(insertEntry(next), what);
-  };
+  }, []);
+
+  const saveThreadEdit = useCallback<MnemoStoreType['saveThreadEdit']>((id, draft, details) => {
+    const thread = itemsRef.current.find((item) => item.id === id);
+    if (!thread) return;
+    const entries = newestFirst(entriesRef.current.filter((entry) => entry.threadId === id));
+    const step = editNextStep(thread, entries, draft);
+    // Completion matches open entries by step text. Rename those matches too,
+    // or completing the edited step brings its old wording back. Never rewrite
+    // the note or a finished step. Clearing a pin still restores the suggestion.
+    if (thread.nextStep && draft.trim() && step.nextStep !== thread.nextStep) {
+      for (const entry of entries) {
+        if (!entry.stepDone && entry.nextStep === thread.nextStep) {
+          saveEntry({ ...entry, nextStep: step.nextStep, updatedAt: Date.now() }, 'persist step edit');
+        }
+      }
+    }
+    if (!details) return updateItem(id, step);
+    const title = details.title.trim() || thread.title;
+    const whereLeftOff = details.whereLeftOff.trim();
+    // Reorder queued reminders once, after the final step and time are known.
+    const schedule = details.changes?.dueDate
+      ? rescheduled({ ...thread, ...details.changes, ...step }, details.changes.dueDate)
+      : {};
+    updateItem(id, {
+      ...details.changes,
+      title,
+      nextStep: step.nextStep,
+      ...schedule,
+      whereLeftOff: whereLeftOff || entries.find((e) => e.leftOff)?.leftOff,
+      pinned: {
+        ...step.pinned,
+        ...schedule.pinned,
+        title: title !== thread.title || !!thread.pinned?.title,
+        whereLeftOff: !!whereLeftOff && (whereLeftOff !== thread.whereLeftOff || !!thread.pinned?.whereLeftOff),
+      },
+    });
+  }, [saveEntry, updateItem]);
 
   // Derived text, left-off and next step follow entries unless pinned.
   const syncThreadFromEntries = useCallback(
@@ -329,7 +372,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       saveEntry({ ...current, ...updates, updatedAt: Date.now() }, 'persist entry update');
       syncThreadFromEntries(current.threadId);
     },
-    [syncThreadFromEntries],
+    [saveEntry, syncThreadFromEntries],
   );
 
   // Deleted but still undoable: out of view and out of every read at once, only dropped from disk when the
@@ -420,7 +463,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
         updateItem(threadId, before);
       };
     },
-    [updateItem, syncThreadFromEntries],
+    [saveEntry, updateItem, syncThreadFromEntries],
   );
 
   const createThread = useCallback(
@@ -478,7 +521,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       syncThreadFromEntries(current.threadId);
       syncThreadFromEntries(toThreadId);
     },
-    [syncThreadFromEntries],
+    [saveEntry, syncThreadFromEntries],
   );
 
   const removeThreadNow = useCallback(
@@ -664,6 +707,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       undoDelete,
       undoDeleteEntry,
       completeNextStep,
+      saveThreadEdit,
       clearAllData,
       exportBackup,
       importBackup,
@@ -698,6 +742,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       undoDelete,
       undoDeleteEntry,
       completeNextStep,
+      saveThreadEdit,
       clearAllData,
       exportBackup,
       importBackup,

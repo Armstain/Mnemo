@@ -123,6 +123,22 @@ export async function turnOffAutoBackup(): Promise<void> {
   setState({ folderUri: undefined, folderName: undefined, failingSince: undefined, lastError: undefined });
 }
 
+export async function writeVerifiedBackup(folder: Directory, name: string, text: string) {
+  const file = folder.createFile(name, 'application/octet-stream');
+  try {
+    file.write(text);
+    // Read it back: a backup that can't be read is worse than none, because it looks fine.
+    if ((await file.text()) !== text) throw new Error('The backup file did not save completely.');
+  } catch (e) {
+    try {
+      file.delete();
+    } catch {
+      // Leave it; it isn't counted as a backup.
+    }
+    throw e;
+  }
+}
+
 export type AutoBackupResult = 'written' | 'skipped' | 'failed';
 
 let running: Promise<AutoBackupResult> | null = null;
@@ -144,19 +160,7 @@ export function runAutoBackup(payload: BackupPayload, opts: { force?: boolean } 
     const text = await sealWithImages(payload, passphrase);
 
     const folder = new Directory(state.folderUri!);
-    const file = folder.createFile(autoBackupName(), 'application/octet-stream');
-    try {
-      file.write(text);
-      // Read it back: a backup that can't be read is worse than none, because it looks fine.
-      if ((await file.text()) !== text) throw new Error('The backup file did not save completely.');
-    } catch (e) {
-      try {
-        file.delete();
-      } catch {
-        // Leave it; it isn't counted as a backup.
-      }
-      throw e;
-    }
+    await writeVerifiedBackup(folder, autoBackupName(), text);
 
     // The backup is safe; tidying older ones is best effort (an extra file is harmless).
     try {

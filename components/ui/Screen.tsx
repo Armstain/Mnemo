@@ -41,6 +41,7 @@ export function KeyboardAvoid({
 export function ScreenHeader({
   onClose,
   title,
+  editor = false,
   trailing,
   icon = 'x',
   label = 'Close',
@@ -48,6 +49,7 @@ export function ScreenHeader({
 }: {
   onClose: () => void;
   title?: string;
+  editor?: boolean;
   trailing?: React.ReactNode;
   icon?: IconName;
   label?: string;
@@ -55,9 +57,16 @@ export function ScreenHeader({
 }) {
   return (
     <View className={`flex-row items-center justify-between ${className}`}>
-      <IconButton icon={icon} label={label} variant="bare" onPress={onClose} />
+      <View style={editor ? { width: 68, alignItems: 'flex-start' } : undefined}>
+        <IconButton icon={icon} label={label} variant="bare" onPress={onClose} />
+      </View>
       {title ? (
-        <Text className="flex-1 text-center font-sans-medium text-sm text-fg-secondary mx-3" numberOfLines={1}>
+        <Text
+          className={editor
+            ? 'flex-1 text-center font-sans-semi text-body text-fg mx-2'
+            : 'flex-1 text-center font-sans-medium text-sm text-fg-secondary mx-3'}
+          numberOfLines={1}
+        >
           {title}
         </Text>
       ) : null}

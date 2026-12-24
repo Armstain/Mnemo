@@ -17,7 +17,7 @@ import { useThemeColors } from '@/hooks/use-theme';
 import { rememberPreview, saveNote } from '@/lib/capture';
 import { imageUri, keepImage, type ImageBlock } from '@/lib/images';
 import { fetchLinkPreview, type LinkPreview } from '@/lib/link-preview';
-import { takeIncomingShare, type IncomingShare } from '@/lib/shared';
+import { copySharedPhotos, takeIncomingShare, type IncomingShare } from '@/lib/shared';
 import { resumeOrder } from '@/lib/when';
 import { useEnter } from '@/hooks/use-enter';
 import { noFocusRing } from '@/utils/web';
@@ -44,7 +44,8 @@ export default function ShareScreen() {
   const [share] = useState<IncomingShare | null>(() => takeIncomingShare());
   const [note, setNote] = useState('');
   const [text, setText] = useState(() => textBesides(share?.text, share?.url));
-  const [photos, setPhotos] = useState<ImageBlock[]>([]);
+  const [copies, setCopies] = useState<(ImageBlock | undefined)[]>([]);
+  const photos = copies.filter((photo): photo is ImageBlock => !!photo);
   const [keeping, setKeeping] = useState((share?.photos.length ?? 0) > 0);
   const [preview, setPreview] = useState<LinkPreview | null>(null);
 
@@ -61,20 +62,13 @@ export default function ShareScreen() {
       return;
     }
     let cancelled = false;
-    (async () => {
-      const kept: ImageBlock[] = [];
-      for (const p of share.photos) {
-        try {
-          kept.push(await keepImage(p.uri));
-        } catch {
-          // A photo the phone can't read is skipped.
-        }
-      }
-      if (!cancelled) {
-        setPhotos(kept);
+    if (share.photos.length) {
+      copySharedPhotos(share.photos, [], keepImage).then((next) => {
+        if (cancelled) return;
+        setCopies(next);
         setKeeping(false);
-      }
-    })();
+      });
+    }
     if (share.url) {
       fetchLinkPreview(share.url).then((p) => {
         if (cancelled || !p) return;
@@ -89,7 +83,15 @@ export default function ShareScreen() {
 
   if (!share) return null;
 
+  const retryPhotos = async () => {
+    if (keeping) return;
+    setKeeping(true);
+    setCopies(await copySharedPhotos(share.photos, copies, keepImage));
+    setKeeping(false);
+  };
+  const canSave = !keeping && !!(photos.length || text.trim() || note.trim() || share.url);
   const save = () => {
+    if (!canSave) return;
     const words = [note.trim(), text.trim()].filter(Boolean).join('\n\n');
     const saved = saveNote('share', {
       text: words,
@@ -116,7 +118,7 @@ export default function ShareScreen() {
             title="Save to Mnemo"
             className="px-6 mb-4"
             trailing={
-              <Button onPress={save} disabled={keeping} variant="primary" size="sm" icon="check">
+              <Button onPress={save} disabled={!canSave} variant="primary" size="sm" icon="check">
                 Save
               </Button>
             }
@@ -148,6 +150,14 @@ export default function ShareScreen() {
             </Surface>
           ) : null}
 
+          {!keeping && photos.length < share.photos.length && (
+            <View className="gap-2">
+              <Text accessibilityRole="alert" className="font-sans-medium text-body" style={{ color: colors.error }}>
+                Imported {photos.length} of {share.photos.length} photos. Only the photos shown will be saved.
+              </Text>
+              <Button variant="quiet" size="sm" onPress={retryPhotos}>Retry missing photos</Button>
+            </View>
+          )}
           {keeping ? (
             <View className="flex-row items-center">
               <ActivityIndicator color={colors.accent} />

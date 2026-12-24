@@ -17,10 +17,10 @@
  */
 :root {
   --bg: #faf8f3;
-  --fg: #1c1a15;
-  --fg-secondary: #4d4940;
-  --fg-tertiary: #635f54;
-  --fg-muted: #635f54; /* alias for fg-tertiary */
+  --fg: #201f19;
+  --fg-secondary: #655f54;
+  --fg-tertiary: #655f54;
+  --fg-muted: #655f54; /* alias for fg-tertiary */
   --accent: #0d6b4a;
   --accent-ink: #ffffff;
   --accent-warm: #944c2a; /* == hue-clay */
@@ -28,7 +28,7 @@
   --error: #a52b25;
   --error-ink: #ffffff;
   --error-soft: rgba(165, 43, 37, 0.09);
-  --surface: #f1ede4;
+  --surface: #f0ede5;
   --surface-warm: #eae5da;
   --border: #d3cdc0;
 
@@ -42,11 +42,11 @@
   --outline: #b3ac9c;
 
   /* Category hues — share a lightness so no category shouts louder. */
-  --hue-sage: #36694d;
+  --hue-sage: #4c744d;
   --hue-clay: #944c2a;
   --hue-indigo: #4a5c9e;
-  --hue-amber: #7c5912;
-  --hue-plum: #8a4a6e;
+  --hue-amber: #976619;
+  --hue-plum: #796092;
   --hue-teal: #1d686f;
 
   /* Hero — the one inverted surface (resume card). */
@@ -76,14 +76,14 @@
   --fg-secondary: #bdbab0;
   --fg-tertiary: #9e9b91;
   --fg-muted: #9e9b91;
-  --accent: #5ddba0;
-  --accent-ink: #00301c;
+  --accent: #76dfad;
+  --accent-ink: #103423;
   --accent-warm: #e0a17c; /* == hue-clay */
   --accent-soft: rgba(93, 219, 160, 0.12);
   --error: #ff9d92;
   --error-ink: #4a0b07;
   --error-soft: rgba(255, 157, 146, 0.12);
-  --surface: #1d1f1a;
+  --surface: #22241e;
   --surface-warm: #262822;
   --border: #3F423C;
 
@@ -96,18 +96,18 @@
   --surface-highest: #31332c;
   --outline: #6e6b62;
 
-  --hue-sage: #7fc79c;
+  --hue-sage: #96c299;
   --hue-clay: #e0a17c;
   --hue-indigo: #9aa9e8;
-  --hue-amber: #d7b263;
-  --hue-plum: #d99ec0;
+  --hue-amber: #ebc175;
+  --hue-plum: #c9acdf;
   --hue-teal: #77c3c9;
 
-  --hero: #163126;
+  --hero: #163e2e;
   --on-hero: #ece9e0;
   --on-hero-muted: rgba(236, 233, 224, 0.66);
   --hero-soft: rgba(236, 233, 224, 0.08);
-  --hero-accent: #5ddba0;
+  --hero-accent: #76dfad;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -117,14 +117,14 @@
     --fg-secondary: #bdbab0;
     --fg-tertiary: #9e9b91;
     --fg-muted: #9e9b91;
-    --accent: #5ddba0;
-    --accent-ink: #00301c;
+    --accent: #76dfad;
+    --accent-ink: #103423;
     --accent-warm: #e0a17c;
     --accent-soft: rgba(93, 219, 160, 0.12);
     --error: #ff9d92;
     --error-ink: #4a0b07;
     --error-soft: rgba(255, 157, 146, 0.12);
-    --surface: #1d1f1a;
+    --surface: #22241e;
     --surface-warm: #262822;
     --border: #3F423C;
 
@@ -137,18 +137,18 @@
     --surface-highest: #31332c;
     --outline: #6e6b62;
 
-    --hue-sage: #7fc79c;
+    --hue-sage: #96c299;
     --hue-clay: #e0a17c;
     --hue-indigo: #9aa9e8;
-    --hue-amber: #d7b263;
-    --hue-plum: #d99ec0;
+    --hue-amber: #ebc175;
+    --hue-plum: #c9acdf;
     --hue-teal: #77c3c9;
 
-    --hero: #163126;
+    --hero: #163e2e;
     --on-hero: #ece9e0;
     --on-hero-muted: rgba(236, 233, 224, 0.66);
     --hero-soft: rgba(236, 233, 224, 0.08);
-    --hero-accent: #5ddba0;
+    --hero-accent: #76dfad;
   }
 }
 

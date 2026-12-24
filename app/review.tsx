@@ -32,6 +32,8 @@ import { capitalize } from '@/utils/text';
  * up, keep or pause), and what the numbers came to. All worked out on the
  * phone from the notes.
  */
+const openFromWeek = (id: string) => openThread(id, 'review');
+
 export default function ReviewScreen() {
   const top = useSafeTop();
   const bottom = useSafeBottom();
@@ -105,7 +107,7 @@ export default function ReviewScreen() {
                   trailing={formatReminder(at)}
                   trailingTone={missed ? colors.error : colors.accent}
                   last={i === r.due.length - 1}
-                  onPress={() => openThread(item.id)}
+                  onPress={() => openFromWeek(item.id)}
                 />
               ))}
             </ThreadList>
@@ -117,7 +119,7 @@ export default function ReviewScreen() {
             <Eyebrow {...more.eyebrow('steps', r.steps.length)}>Next steps</Eyebrow>
             <StepList
               steps={steps.map((t) => ({ id: t.id, text: t.nextStep ?? '', title: t.title }))}
-              onOpen={openThread}
+              onOpen={openFromWeek}
               onDone={stepDone}
             />
           </MotiView>
@@ -130,7 +132,7 @@ export default function ReviewScreen() {
               {quiet.map(({ item, days }, i) => (
                 <MotiView key={item.id} {...enter.row(i)}>
                   <Surface className="rounded-lg p-4">
-                    <Pressable onPress={() => openThread(item.id)} accessibilityRole="button" className="flex-row items-start active:opacity-70">
+                    <Pressable onPress={() => openFromWeek(item.id)} accessibilityRole="button" className="flex-row items-start active:opacity-70">
                       <View className="flex-1 mr-3">
                         <Text className="font-sans-semi text-body" style={{ color: colors.fg }} numberOfLines={2}>
                           {item.title}
@@ -167,7 +169,7 @@ export default function ReviewScreen() {
                   detail="Done"
                   trailing={new Date(t.completedAt ?? t.updatedAt).toLocaleDateString(undefined, { weekday: 'short' })}
                   last={i === r.finished.length - 1}
-                  onPress={() => openThread(t.id)}
+                  onPress={() => openFromWeek(t.id)}
                 />
               ))}
             </ThreadList>

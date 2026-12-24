@@ -113,3 +113,13 @@ export function toggleHeading(value: string, selection: TextSelection, level: 1 
     },
   };
 }
+
+/** Remove a separate closing clause only when it repeats the displayed step. */
+export function withoutStep(text: string, step?: string): string {
+  if (!step?.trim()) return text;
+  if (sameWords(text, step)) return '';
+  const match = /[,;.!?।\n—]\s*([^,;.!?।\n—]+)[.!?।]*$/u.exec(text);
+  if (!match || !sameWords(match[1], step)) return text;
+  const stop = /[.!?।]/u.test(text[match.index]) ? 1 : 0;
+  return text.slice(0, match.index + stop).trimEnd();
+}

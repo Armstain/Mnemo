@@ -156,25 +156,37 @@ async function notifyDue(item: ReminderItem & { dueDate: number }, now: number):
   }
 }
 
-/**
- * The notification's identifier is the item's own id, so calling this again
- * replaces the previous reminder. Best-effort: a reminder is a convenience on
- * top of a saved note, so denial and scheduling failures never reach the caller.
- */
-export async function syncReminderForItem(item: ReminderItem, scheduled?: NotificationRequest[]): Promise<void> {
+// A note can update the thread text and its time in the same tick. Serialize
+// replacements so a slower earlier write cannot put back a stale notification.
+const scheduling = new Map<string, Promise<boolean>>();
+
+export function reminderScheduled(id: string): Promise<boolean> {
+  return scheduling.get(id) ?? Promise.resolve(false);
+}
+
+export function syncReminderForItem(item: ReminderItem, scheduled?: NotificationRequest[]) {
+  const task = reminderScheduled(item.id).then(() => schedule(item, scheduled));
+  scheduling.set(item.id, task);
+  void task.then(() => {
+    if (scheduling.get(item.id) === task) scheduling.delete(item.id);
+  });
+  return task;
+}
+
+async function schedule(item: ReminderItem, scheduled?: NotificationRequest[]): Promise<boolean> {
   try {
     await Notifications.cancelScheduledNotificationAsync(item.id);
     await cancelLaterSteps(item.id, scheduled);
 
-    if (!isOpenStatus(item.status) || !item.dueDate) return;
+    if (!isOpenStatus(item.status) || !item.dueDate) return false;
     const now = Date.now();
-    if (!hasLiveTime(item, now)) return;
+    if (!hasLiveTime(item, now)) return false;
     const later = (item.laterSteps ?? []).filter((s) => s.at > now);
     const current = !!item.repeat || item.dueDate > now;
 
     await ensureChannel('reminders');
     const granted = await ensurePermission();
-    if (!granted) return;
+    if (!granted) return false;
 
     await ensureReminderCategory();
 
@@ -187,8 +199,9 @@ export async function syncReminderForItem(item: ReminderItem, scheduled?: Notifi
     for (const s of later) {
       await notify(`${stepPrefix(item.id)}${s.at}`, item, onceAt(s.at), s.step ? `Next: ${s.step}` : undefined, { itemId: item.id, at: s.at });
     }
+    return current;
   } catch {
-    // Best-effort, see above.
+    return false;
   }
 }
 
@@ -236,6 +249,7 @@ export async function rearmReminders(items: ReminderItem[]): Promise<void> {
 }
 
 export async function cancelReminder(id: string): Promise<void> {
+  await reminderScheduled(id);
   try {
     await Notifications.cancelScheduledNotificationAsync(id);
     await cancelLaterSteps(id);
@@ -246,6 +260,7 @@ export async function cancelReminder(id: string): Promise<void> {
 
 export async function cancelAllReminders(): Promise<void> {
   try {
+    await Promise.all(scheduling.values());
     await Notifications.cancelAllScheduledNotificationsAsync();
   } catch {
     // Best-effort.

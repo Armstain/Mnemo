@@ -10,12 +10,14 @@ import {
 import { TextInput } from '@/components/ui/TextInput';
 import { Text } from '@/components/ui/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useFocusEffect, useIsFocused } from 'expo-router';
 import { haptic } from '@/lib/haptics';
 import { AnimatePresence, MotiView } from 'moti';
-import { formatDistanceToNow } from 'date-fns';
+import { CheckCheck, Headphones } from 'lucide-react-native';
+import { ActionCluster } from '@/components/ui/ActionCluster';
+import { kindOf } from '@/lib/kind';
+import { capitalize, sameWords, withoutStep } from '@/utils/text';
 
-import { NAV_CLEARANCE } from '@/components/ui/nav-layout';
 import { Button, IconButton } from '@/components/ui/Button';
 import { useSurfaceStyle } from '@/components/ui/Card';
 import { FocusPill } from '@/components/ui/FocusPill';
@@ -24,7 +26,8 @@ import { QuietActions } from '@/components/thread/QuietActions';
 import { useDeleteThread } from '@/hooks/use-thread-actions';
 import { Eyebrow } from '@/components/ui/Eyebrow';
 import { Icon } from '@/components/ui/Icon';
-import { DoneCheck } from '@/components/ui/DoneCheck';
+import { MarkDoneButton } from '@/components/ui/MarkDoneButton';
+import { StepEditor } from '@/components/thread/StepEditor';
 import { ThreadList, ThreadRow } from '@/components/ui/ThreadRow';
 import { CategoryPicker } from '@/components/ui/CategoryPicker';
 import { TagEditor } from '@/components/ui/TagEditor';
@@ -34,13 +37,12 @@ import { DetailSkeleton } from '@/components/ui/NoteListSkeleton';
 import { DueDatePicker, DueDateLabel } from '@/components/ui/DueDatePicker';
 import { requestCalendarPermission } from '@/lib/calendar';
 import { PlaceReminderField, PlaceReminderLabel } from '@/components/thread/PlaceReminderField';
-import { ThreadRing } from '@/components/ui/ThreadRing';
 import { EntryCard } from '@/components/thread/EntryCard';
 import { ThreadMenu, type ThreadMenuItem } from '@/components/thread/ThreadMenu';
 import { OrganiseOffer, OverviewCard } from '@/components/thread/OverviewCard';
 import { NumbersSection } from '@/components/thread/Measures';
 import { applyMetricFix, type MetricFix } from '@/lib/measure-fix';
-import { useMnemoStore } from '@/hooks/use-mnemo-store';
+import { useMnemoStore, type ThreadFields } from '@/hooks/use-mnemo-store';
 import { useRebrief } from '@/hooks/use-rebrief';
 import { useUndoToast } from '@/hooks/use-undo-toast';
 import { useThemeColors } from '@/hooks/use-theme';
@@ -52,7 +54,7 @@ import { aiErrorText, retryProblemText } from '@/lib/ai-error';
 import { usePreferences } from '@/lib/preferences';
 import { retryEntryNow } from '@/lib/capture';
 import { relatedThreads, type RelatedThread } from '@/lib/search';
-import { entryText, editNextStep as stepEdit } from '@/lib/threads';
+import { entryText } from '@/lib/threads';
 import { matchEntries } from '@/lib/find';
 import { quietDays as quietFor } from '@/lib/review';
 import { openStepsOf } from '@/lib/wrapup';
@@ -66,17 +68,24 @@ import { numbersToShow, summarizeMeasures, worthSummarizing, type MetricSummary 
 import { useCategories, useStatusConfig } from '@/hooks/use-categories';
 import { useEnter } from '@/hooks/use-enter';
 import { DUR_BASE, EASE_IN_OUT } from '@/utils/motion';
-import { freshness } from '@/utils/time';
 import { reportFlightTarget } from '@/lib/card-flight';
-import { captureHref, dumpHref, threadHref, wrapupHref } from '@/lib/routes';
-import { isOpenStatus } from '@/types/mnemo';
+import { threadHref, wrapupHref } from '@/lib/routes';
+import { isOpenStatus, type Entry } from '@/types/mnemo';
 
 /** Route stays `context` so existing links and notifications work. */
 export default function ThreadScreen() {
   const enter = useEnter();
   const insets = useSafeAreaInsets();
   // `edit=reminder`: opened from "Change" on a "Reminder set" notification, straight into editing.
-  const { id, edit } = useLocalSearchParams<{ id: string; edit?: string }>();
+  const { id, edit, from } = useLocalSearchParams<{ id: string; edit?: string; from?: 'library' | 'review' }>();
+  const focused = useIsFocused();
+  const goBack = () => {
+    if (from === 'review') {
+      if (router.canGoBack()) router.back();
+      else router.replace('/review');
+    } else if (from === 'library') router.navigate('/(tabs)/library');
+    else router.navigate('/');
+  };
   const store = useMnemoStore();
   const {
     items,
@@ -95,6 +104,9 @@ export default function ThreadScreen() {
   const surface = useSurfaceStyle();
   const stepDone = useStepDone();
   const rebrief = useRebrief();
+  const stopSpeech = rebrief.stop;
+  const [expandedId, setExpandedId] = React.useState<string>();
+  const showUnfinished = expandedId === id;
   const colors = useThemeColors();
   const statusColors = useStatusConfig();
   const categories = useCategories();
@@ -112,7 +124,7 @@ export default function ThreadScreen() {
   );
   const ai = aiEnabled();
   const smart = anyAiEnabled();
-  const openSteps = React.useMemo(() => openStepsOf(entries).slice(0, 5), [entries]);
+  const openSteps = React.useMemo(() => openStepsOf(entries, thread), [entries, thread]);
   const threadOpen = !!thread && isOpenStatus(thread.status);
   // Only what adds to the notes: one amount is already in its entry (lib/measures.ts worthSummarizing).
   const numbers = React.useMemo(
@@ -128,7 +140,8 @@ export default function ThreadScreen() {
       ? items.find((i) => i.id === (suggestion.filing as { threadId: string }).threadId)
       : undefined;
 
-  const [isEditing, setIsEditing] = React.useState(false);
+  const [editingAt, setEditingAt] = React.useState<string | null>(null);
+  const isEditing = focused && editingAt === id && !!id;
   const [menuOpen, setMenuOpen] = React.useState(false);
   const titleRef = React.useRef<React.ComponentRef<typeof Text>>(null);
   const reportTitlePlace = () => {
@@ -140,32 +153,42 @@ export default function ThreadScreen() {
   const [navBottom, setNavBottom] = React.useState(64);
   const [isGenerating, setIsGenerating] = React.useState(false);
   const [organising, setOrganising] = React.useState(false);
+  const [changes, setChanges] = React.useState<ThreadFields>({});
+  const stage = (patch: ThreadFields) => setChanges((current) => ({ ...current, ...patch }));
   const [editTitle, setEditTitle] = React.useState('');
   const [editNextStep, setEditNextStep] = React.useState('');
   const [editWhereLeftOff, setEditWhereLeftOff] = React.useState('');
 
+  // Tabs stay mounted when Android Back returns to Home. Never resume an
+  // abandoned edit when a card opens this thread again.
+  useFocusEffect(React.useCallback(() => () => {
+    stopSpeech();
+    setEditingAt(null);
+    setMenuOpen(false);
+    setFinding(false);
+    setFindQuery('');
+  }, [stopSpeech]));
+
   const startEditing = () => {
     if (!thread) return;
+    setChanges({});
     setEditTitle(thread.title);
     setEditNextStep(thread.nextStep ?? '');
     setEditWhereLeftOff(thread.whereLeftOff ?? '');
-    setIsEditing(true);
+    setEditingAt(thread.id);
   };
 
   const openedToEdit = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (edit !== 'reminder' || !thread || openedToEdit.current === thread.id) return;
+    if (!focused || edit !== 'reminder' || !thread || openedToEdit.current === thread.id) return;
     openedToEdit.current = thread.id;
     startEditing();
     router.setParams({ edit: undefined });
-  }, [edit, thread?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [focused, edit, thread?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [related, setRelated] = React.useState<RelatedThread[]>([]);
   React.useEffect(() => {
-    if (!thread) {
-      setRelated([]);
-      return;
-    }
+    if (!thread) return;
     let cancelled = false;
     relatedThreads(thread.id, items, { entries: store.entries, places: savedPlaces }).then((found) => {
       if (!cancelled) setRelated(found);
@@ -203,30 +226,26 @@ export default function ThreadScreen() {
     );
   }
 
-  const category = categories[thread.category];
+  const edited = isEditing ? { ...thread, ...changes } : thread;
+  const category = categories[edited.category];
   const CategoryIcon = category.icon;
   const status = statusColors[thread.status];
-  const pendingEntries = entries.filter((e) => e.pending);
 
   const handleSaveEdit = () => {
-    const step = stepEdit(thread, entries, editNextStep);
-    const whereLeftOff = editWhereLeftOff.trim();
-    // Pinned values aren't overwritten by new entries; clearing one hands it back.
-    const latestLeftOff = entries.find((e) => e.leftOff)?.leftOff;
-    const title = editTitle.trim() || thread.title;
-    updateItem(thread.id, {
-      title,
-      nextStep: step.nextStep,
-      whereLeftOff: whereLeftOff || latestLeftOff,
-      pinned: {
-        ...step.pinned,
-        title: title !== thread.title || !!thread.pinned?.title,
-        whereLeftOff: whereLeftOff
-          ? whereLeftOff !== thread.whereLeftOff || !!thread.pinned?.whereLeftOff
-          : false,
-      },
-    });
-    setIsEditing(false);
+    const commit = (reopen = false) => {
+      store.saveThreadEdit(thread.id, editNextStep, {
+        title: editTitle, whereLeftOff: editWhereLeftOff,
+        changes: reopen ? { ...changes, status: 'active', completedAt: undefined } : changes,
+      });
+      setEditingAt(null);
+    };
+    if (!threadOpen && (changes.dueDate || changes.place || changes.repeat || changes.inCalendar)) {
+      confirmAction({
+        title: 'Reopen this thread?',
+        message: 'Reminders only run on open threads. Reopen to save these changes.',
+        confirmLabel: 'Reopen and save', cancelLabel: 'Keep editing', onConfirm: () => commit(true),
+      });
+    } else commit();
   };
 
   const fixMetric = (summary: MetricSummary, fix: MetricFix) => {
@@ -266,9 +285,10 @@ export default function ThreadScreen() {
   const missed = showDue && !thread.repeat && thread.dueDate! < Date.now();
   const waiting = (thread.laterSteps ?? []).filter((l) => !thread.repeat || l.at > Date.now());
   const asReminder = isReminder(thread, model);
-  const leftOff = asReminder ? undefined : thread.whereLeftOff;
-  const step = thread.nextStep && !(asReminder && (missed || restates(thread.nextStep, thread.title))) ? thread.nextStep : undefined;
+  const leftOff = asReminder ? undefined : withoutStep(thread.whereLeftOff ?? '', thread.nextStep);
+  const step = threadOpen && thread.nextStep && !(asReminder && (missed || restates(thread.nextStep, thread.title))) ? thread.nextStep : undefined;
 
+  const canAddStep = threadOpen && !thread.nextStep && !asReminder;
   const handleReminderDismiss = () => {
     haptic.select();
     const { dueDate, laterSteps, nextStep, pinned } = thread;
@@ -281,24 +301,12 @@ export default function ThreadScreen() {
     updateItem(thread.id, rescheduled(thread, quickTimes().find((q) => q.key === 'tomorrow')!.at));
   };
 
-  const handleDelete = () => {
-    const remove = () => {
-      deleteThread(thread);
-      router.back();
-    };
-    if (entries.length <= 1) return remove();
-    confirmAction({
-      title: 'Delete thread?',
-      message: `All ${entries.length} entries in "${thread.title}" will be deleted.`,
-      confirmLabel: 'Delete',
-      onConfirm: remove,
-    });
-  };
+  const handleDelete = () => deleteThread(thread, goBack);
 
-  const handleRetryProcessing = async () => {
+  const handleRetryProcessing = async (entry: Entry) => {
     setIsGenerating(true);
     try {
-      for (const entry of pendingEntries) await retryEntryNow(entry, store);
+      await retryEntryNow(entry, store);
     } catch (e) {
       const { title, message } = retryProblemText(e);
       Alert.alert(title, message);
@@ -359,12 +367,18 @@ export default function ThreadScreen() {
     followMove(suggestedThread.id);
   };
 
-  const addUpdate = (mode: 'write' | 'record') =>
-    router.push(mode === 'write' ? captureHref(thread.id) : dumpHref(thread.id));
-
+  const kind = kindOf(thread, entries.length);
+  // The timeline already renders the editable checklist. Repeat outstanding
+  // checklist rows only in the closed thread's expandable summary.
   const open = isOpenStatus(thread.status);
+  const checklist = open ? entries.flatMap((entry) =>
+    entry.blocks.flatMap((block) => block.kind === 'checklist' ? block.items : []),
+  ) : [];
+  const extraSteps = openSteps.filter((s) =>
+    (!step || !sameWords(s, step)) && !checklist.some((row) => sameWords(row.text, s)),
+  );
   const menuItems: ThreadMenuItem[] = [
-    { icon: 'pencil', label: 'Edit thread', onPress: startEditing },
+    { icon: 'pencil', label: 'Edit thread', onPress: () => startEditing() },
     ...(shareText
       ? [{ icon: 'share' as const, label: thread.overview ? 'Share overview' : "Share what's still open", onPress: onShare }]
       : []),
@@ -392,11 +406,14 @@ export default function ThreadScreen() {
           style={{ paddingTop: Math.max(insets.top, 12) + 4 }}
           onLayout={(e) => setNavBottom(e.nativeEvent.layout.height)}
         >
-          <IconButton
-            icon={isEditing ? 'x' : 'chevronLeft'}
-            label={isEditing ? 'Cancel editing' : 'Back'}
-            onPress={isEditing ? () => setIsEditing(false) : () => router.back()}
-          />
+          {isEditing ? (
+            <IconButton icon="x" label="Cancel editing" variant="bare" onPress={() => setEditingAt(null)} />
+          ) : (
+            <Pressable className="flex-row items-center gap-1 h-11" onPress={goBack} accessibilityRole="button">
+              <Icon name="chevronLeft" size={22} color={colors.accent} />
+              <Text className="font-sans-medium text-body" style={{ color: colors.accent }}>{from === 'review' ? 'Your week' : from === 'library' ? 'Library' : 'Home'}</Text>
+            </Pressable>
+          )}
           {isEditing ? (
             <Button onPress={handleSaveEdit} variant="primary" size="sm" icon="check">
               Save
@@ -431,31 +448,15 @@ export default function ThreadScreen() {
           className="flex-1"
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + NAV_CLEARANCE }}
+          style={{ marginBottom: isEditing || finding ? 0 : Math.max(insets.bottom + 10, 31) + 61 }}
+          contentContainerStyle={{ paddingBottom: 28 }}
         >
           <MotiView {...enter.rise(0)} className="px-6 pt-3">
-            <View className="flex-row items-center mb-4">
-              <ThreadRing
-                size={40}
-                progress={freshness(thread.updatedAt)}
-                color={category.color}
-                trackColor={category.bgTint}
-              >
-                <CategoryIcon size={15} color={category.color} strokeWidth={2} />
-              </ThreadRing>
-              <View className="ml-3 flex-1">
-                <Text className="font-sans-semi text-sm" style={{ color: colors.fg }}>
-                  {category.label}
-                  <Text className="font-sans-medium" style={{ color: status.color }}>
-                    {'  ·  '}
-                    {status.label}
-                  </Text>
-                </Text>
-                <Text className="font-sans text-sm" style={{ color: colors.fgTertiary }}>
-                  {entries.length} {entries.length === 1 ? 'entry' : 'entries'} · updated{' '}
-                  {formatDistanceToNow(thread.updatedAt)} ago
-                </Text>
-              </View>
+            <View className="flex-row items-center mb-2 gap-2">
+              <CategoryIcon size={16} color={colors.accent} strokeWidth={1.8} />
+              <Text className="font-sans-medium flex-1" style={{ fontSize: 14, color: colors.accent }}>
+                {category.label} · {thread.status === 'active' && kind ? capitalize(kind) : status.label}
+              </Text>
             </View>
 
             {isEditing ? (
@@ -472,35 +473,35 @@ export default function ThreadScreen() {
                 />
                 <View>
                   <Eyebrow className="mb-2">Category</Eyebrow>
-                  <CategoryPicker value={thread.category} onChange={(cat) => updateItem(thread.id, { category: cat })} />
+                  <CategoryPicker value={edited.category} onChange={(cat) => stage({ category: cat })} />
                 </View>
                 <View>
                   <Eyebrow className="mb-2">Tags</Eyebrow>
-                  <TagEditor tags={thread.tags} onChange={(tags) => updateItem(thread.id, { tags })} />
+                  <TagEditor tags={edited.tags} onChange={(tags) => stage({ tags })} />
                 </View>
                 <View>
                   <Eyebrow className="mb-2">Remind me</Eyebrow>
                   <DueDatePicker
-                    value={thread.dueDate}
-                    onChange={(d) => updateItem(thread.id, d ? rescheduled(thread, d) : { dueDate: undefined, laterSteps: undefined })}
-                    repeat={thread.repeat}
-                    onRepeatChange={(r) => updateItem(thread.id, { repeat: r })}
-                    leads={thread.leads}
-                    onLeadsChange={(leads) => updateItem(thread.id, { leads })}
-                    inCalendar={thread.inCalendar}
+                    value={edited.dueDate}
+                    onChange={(d) => stage(d ? { dueDate: d } : { dueDate: undefined, laterSteps: undefined })}
+                    repeat={edited.repeat}
+                    onRepeatChange={(r) => stage({ repeat: r })}
+                    leads={edited.leads}
+                    onLeadsChange={(leads) => stage({ leads })}
+                    inCalendar={edited.inCalendar}
                     onCalendarChange={async (on) => {
                       if (on && !(await requestCalendarPermission())) {
                         showToast({ message: 'Mnemo isn\'t allowed to add to your calendar. You can allow it in the phone\'s settings.' });
                         return;
                       }
-                      updateItem(thread.id, { inCalendar: on || undefined });
+                      stage({ inCalendar: on || undefined });
                     }}
                   />
                 </View>
                 {placesOn ? (
                   <View>
                     <Eyebrow className="mb-2">Remind me at a place</Eyebrow>
-                    <PlaceReminderField thread={thread} onChange={(place) => updateItem(thread.id, { place })} />
+                    <PlaceReminderField thread={edited} onChange={(place) => stage({ place })} />
                   </View>
                 ) : null}
                 <LabeledInput
@@ -517,7 +518,7 @@ export default function ThreadScreen() {
                   ref={titleRef}
                   onLayout={reportTitlePlace}
                   className="font-display text-fg leading-tight"
-                  style={{ fontSize: 32, letterSpacing: -0.4 }}
+                  style={{ fontSize: 31, letterSpacing: -1.15 }}
                 >
                   {thread.title}
                 </Text>
@@ -592,33 +593,36 @@ export default function ThreadScreen() {
 
           {!isEditing && (
             <>
-              {leftOff || step ? (
-                <MotiView {...enter.rise(1)} className="px-6 mt-6 gap-4">
+              {leftOff || step || canAddStep ? (
+                <MotiView {...enter.rise(1)} className="px-6 mt-6 gap-5">
                   {leftOff ? (
-                    <View className="pl-4" style={{ borderLeftWidth: 2, borderLeftColor: category.color }}>
+                    <View className="pl-4" style={{ borderLeftWidth: 2, borderLeftColor: colors.accent + '73' }}>
                       <Eyebrow className="mb-1.5">Where you left off</Eyebrow>
-                      <Text className="font-quote text-heading leading-relaxed" style={{ color: colors.fgSecondary }}>
+                      <Text className="font-quote" style={{ fontSize: 18, lineHeight: 27, color: colors.fg, letterSpacing: -0.27 }}>
                         “{leftOff}”
                       </Text>
                     </View>
                   ) : null}
                   {step ? (
-                    <View className="flex-row items-center rounded-md p-4" style={{ backgroundColor: colors.accentSoft }}>
-                      <View className="w-9 h-9 rounded-full items-center justify-center" style={{ backgroundColor: colors.accent }}>
-                        <Icon name="arrowRight" size={16} stroke={2.2} color={colors.accentInk} />
+                    <View className="pl-4 pr-2 py-3" style={{ backgroundColor: colors.step, borderRadius: 17 }}>
+                      <View className="flex-row items-center gap-2">
+                        <View className="flex-1">
+                          <Eyebrow tone={colors.accent} className="mb-0.5">{asReminder ? 'Remember to' : 'Next step'}</Eyebrow>
+                          <Text className="font-sans-semi" style={{ fontSize: 17, letterSpacing: -0.3, color: colors.fg }}>
+                            {step}
+                          </Text>
+                        </View>
+                        {focused && <StepEditor key={thread.id} thread={thread} />}
                       </View>
-                      <View className="flex-1 ml-3">
-                        <Eyebrow tone={colors.accent} className="mb-0.5">{asReminder ? 'Remember to' : 'Next step'}</Eyebrow>
-                        <Text className="font-sans-medium text-body leading-snug" style={{ color: colors.fg }}>
-                          {step}
-                        </Text>
-                      </View>
-                      {/* One thing to do is finished by Done; a repeating one's step stays for next time. */}
                       {model === 'steps' ? (
-                        <View className="ml-2">
-                          <DoneCheck onDone={handleStepDone} label="Mark next step done" restColor={colors.surfaceLowest} />
+                        <View className="self-start mt-3">
+                          <MarkDoneButton step={step} onDone={handleStepDone} />
                         </View>
                       ) : null}
+                    </View>
+                  ) : canAddStep && focused ? (
+                    <View className="self-start">
+                      <StepEditor key={thread.id} thread={thread} />
                     </View>
                   ) : null}
                 </MotiView>
@@ -636,16 +640,16 @@ export default function ThreadScreen() {
                 </MotiView>
               ) : null}
 
-              <MotiView {...enter.fade(1)} className="px-6 mt-5 flex-row gap-2">
+              <MotiView {...enter.fade(1)} className="mx-6 py-2 flex-row items-center gap-2"
+                style={{ borderBottomWidth: 1, borderBottomColor: colors.divider }}>
                 {thread.status === 'active' && asReminder ? null : thread.status === 'active' ? (
-                  <Button
-                    variant="quiet"
-                    icon={rebrief.state === 'idle' ? 'volume' : 'x'}
-                    className="flex-1"
-                    onPress={() => (rebrief.state === 'idle' ? rebrief.start(thread) : rebrief.stop())}
-                  >
-                    {rebrief.state === 'idle' ? 'Listen back' : 'Stop'}
-                  </Button>
+                  <Pressable accessibilityRole="button" className="flex-row flex-1 items-center pl-3 h-11 gap-2"
+                    onPress={() => rebrief.state === 'idle' || rebrief.transcriptId ? rebrief.start(thread) : rebrief.stop()}>
+                    <Headphones size={18} color={colors.fgSecondary} />
+                    <Text className="font-sans-medium text-fg-secondary" style={{ fontSize: 14 }}>
+                      {rebrief.state === 'idle' || rebrief.transcriptId ? 'Listen back' : 'Stop'}
+                    </Text>
+                  </Pressable>
                 ) : thread.status === 'paused' ? (
                   <Button
                     variant="tonal"
@@ -667,10 +671,13 @@ export default function ThreadScreen() {
                 )}
                 {thread.status !== 'completed' ? (
                   placeRepeats ? null : (
-                    // The primary action: full height (44), filled, the completion feedback is its own.
-                    <Button variant="primary" icon="check" className="flex-1" haptic={false} onPress={handleDone}>
-                      Done
-                    </Button>
+                    <Pressable accessibilityRole="button" onPress={handleDone}
+                      className="flex-row flex-1 items-center justify-end pr-3 gap-2" style={{ minHeight: 44 }}>
+                      <CheckCheck size={19} color={colors.fgSecondary} />
+                      <Text className="font-sans-medium text-fg-secondary shrink" style={{ fontSize: 14 }}>
+                        {recurring ? 'Done for now' : model === 'steps' ? 'Finish thread' : 'Mark as done'}
+                      </Text>
+                    </Pressable>
                   )
                 ) : hasHistory ? (
                   <Button variant="quiet" icon="share" className="flex-1" onPress={() => router.push(wrapupHref(thread.id))}>
@@ -679,7 +686,7 @@ export default function ThreadScreen() {
                 ) : null}
               </MotiView>
 
-              {rebrief.state !== 'idle' && (
+              {rebrief.state !== 'idle' && !rebrief.transcriptId && (
                 <View className="px-6 mt-3">
                   <Pressable
                     onPress={rebrief.stop}
@@ -720,10 +727,10 @@ export default function ThreadScreen() {
                   <OrganiseOffer count={entries.length} spanDays={noteSpanDays} busy={organising} onOrganise={handleOrganise} />
                 </MotiView>
               )}
-              <MotiView {...enter.rise(2)} className="px-6 mt-9">
+              <MotiView {...enter.rise(2)} className="px-6 mt-5">
                 <View className="flex-row items-center justify-between">
-                  <Eyebrow>Timeline</Eyebrow>
-                  {entries.length > 3 ? (
+                  <Text className="font-display text-fg mb-3" style={{ fontSize: 22, letterSpacing: -0.65 }}>Timeline</Text>
+                  {entries.length > 0 ? (
                     <Pressable
                       onPress={() => {
                         setFinding((v) => !v);
@@ -734,7 +741,7 @@ export default function ThreadScreen() {
                       accessibilityLabel={finding ? 'Stop searching this thread' : 'Search this thread'}
                       className="mb-3 active:opacity-60"
                     >
-                      <Icon name={finding ? 'x' : 'search'} size={16} color={colors.fgTertiary} />
+                      <Icon name={finding ? 'x' : 'search'} size={19} color={colors.fgTertiary} />
                     </Pressable>
                   ) : null}
                 </View>
@@ -763,31 +770,9 @@ export default function ThreadScreen() {
                   </View>
                 ) : null}
 
-                <View
-                  className="flex-row items-center rounded-full mb-4 pl-5 pr-1.5 h-14"
-                  style={{ backgroundColor: colors.surfaceLowest, borderWidth: 1, borderColor: colors.border }}
-                >
-                  <Pressable
-                    onPress={() => addUpdate('write')}
-                    accessibilityRole="button"
-                    accessibilityLabel="Write an update to this thread"
-                    className="flex-1 h-full justify-center active:opacity-60"
-                  >
-                    <Text className="font-sans text-body" style={{ color: colors.fgTertiary }}>
-                      Add to this thread…
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => addUpdate('record')}
-                    accessibilityRole="button"
-                    accessibilityLabel="Record an update to this thread"
-                    className="w-11 h-11 rounded-full items-center justify-center active:opacity-80"
-                    style={{ backgroundColor: colors.accent }}
-                  >
-                    <Icon name="mic" size={18} color={colors.accentInk} stroke={2.2} />
-                  </Pressable>
-                </View>
-
+                {finding && !shownEntries.length ? (
+                  <Text className="font-sans text-body text-fg-secondary">No entries match your search.</Text>
+                ) : null}
                 <View className="gap-3">
                   {thread.overview && !finding ? (
                     <OverviewCard
@@ -802,7 +787,10 @@ export default function ThreadScreen() {
                       <MotiView key={entry.id} {...enter.row(i)} {...enter.rowExit()}>
                         <EntryCard
                           entry={entry}
-                          onRetry={entry.pending && !isGenerating ? () => handleRetryProcessing() : undefined}
+                          last={i === shownEntries.length - 1}
+                          playing={rebrief.transcriptId === entry.id}
+                          onRead={(words) => rebrief.transcriptId === entry.id ? rebrief.stop() : rebrief.read(entry.id, words)}
+                          onRetry={entry.pending && !isGenerating ? () => handleRetryProcessing(entry) : undefined}
                           onMoved={followMove}
                           onDeleted={(threadRemoved) => threadRemoved && router.back()}
                         />
@@ -812,11 +800,19 @@ export default function ThreadScreen() {
                 </View>
               </MotiView>
 
-              {!ai && !thread.aiSummary && openSteps.length > 0 && (
+              {extraSteps.length > 0 && (!open || (!ai && !thread.aiSummary)) && (
                 <View className="px-6 mt-9">
-                  <Eyebrow>Still open</Eyebrow>
+                  {open ? <Eyebrow>Still open</Eyebrow> : (
+                    <Pressable className="flex-row items-center gap-2 h-11" accessibilityRole="button"
+                      accessibilityState={{ expanded: showUnfinished }} onPress={() => setExpandedId(showUnfinished ? undefined : thread.id)}>
+                      <Text className="font-sans-medium text-body text-fg-secondary">
+                        {thread.status === 'completed' ? 'Unfinished at close' : 'Archived steps'} ({extraSteps.length})
+                      </Text>
+                      <Icon name={showUnfinished ? 'chevronUp' : 'chevronDown'} color={colors.fgTertiary} />
+                    </Pressable>
+                  )}
                   <View className="gap-3">
-                    {openSteps.map((step, i) => (
+                    {(open ? extraSteps.slice(0, 5) : showUnfinished ? extraSteps : []).map((step, i) => (
                       <View key={i} className="flex-row items-start">
                         <View
                           className="w-1.5 h-1.5 rounded-full mr-3 mt-2.5"
@@ -851,6 +847,7 @@ export default function ThreadScreen() {
           )}
         </ScrollView>
 
+        {focused && !isEditing && !menuOpen && !finding ? <ActionCluster threadId={thread.id} onRecord={stopSpeech} /> : null}
         <ThreadMenu open={menuOpen && !isEditing} onClose={() => setMenuOpen(false)} items={menuItems} top={navBottom} />
       </View>
     </KeyboardAvoid>

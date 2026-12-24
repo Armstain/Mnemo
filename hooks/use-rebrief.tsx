@@ -8,6 +8,7 @@ import { bn } from 'date-fns/locale/bn';
 import { generateRebriefScript, generateSpeech } from '@/lib/gemini';
 import { eitherAi, rebriefLocally } from '@/lib/local-ai';
 import { base64ToBytes, pcmToWav } from '@/lib/pcm';
+import { useUndoToast } from '@/hooks/use-undo-toast';
 import { languageOf } from '@/lib/language';
 import type { MnemoItem } from '@/types/mnemo';
 
@@ -50,6 +51,8 @@ export type RebriefState = 'idle' | 'preparing' | 'playing';
  */
 export function useRebrief() {
   const [state, setState] = useState<RebriefState>('idle');
+  const { showToast } = useUndoToast();
+  const [transcriptId, setTranscriptId] = useState<string | null>(null);
   const playerRef = useRef<AudioPlayer | null>(null);
   // Bumped on every start/stop so stale async work knows to bail out.
   const requestRef = useRef(0);
@@ -64,7 +67,8 @@ export function useRebrief() {
       }
       playerRef.current = null;
     }
-    Speech.stop();
+    void Speech.stop().catch(() => {});
+    setTranscriptId(null);
     setState('idle');
   }, []);
 
@@ -142,7 +146,40 @@ export function useRebrief() {
     [stop],
   );
 
-  return { state, start, stop };
+  // Original recordings are removed after transcription. Reuse the device
+  // reader and cancel any running briefing before reading a timeline entry.
+  const read = (entryId: string, words: string) => {
+    stop();
+    const requestId = ++requestRef.current;
+    setTranscriptId(entryId);
+    setState('playing');
+    const finish = (failed = false) => {
+      if (requestRef.current !== requestId) return;
+      setTranscriptId(null);
+      setState('idle');
+      if (failed) showToast({ message: 'Couldn’t read this transcript aloud on this device.' });
+    };
+    const speakPart = (from: number) => {
+      if (requestRef.current !== requestId) return;
+      const limit = Math.min(2000, Speech.maxSpeechInputLength || 2000);
+      const end = from + limit;
+      const space = words.lastIndexOf(' ', end);
+      const to = end < words.length && space > from ? space : end;
+      try {
+        Speech.speak(words.slice(from, to), {
+          language: languageOf(words) ?? undefined,
+          onDone: () => to < words.length ? speakPart(to) : finish(),
+          onStopped: () => finish(),
+          onError: () => finish(true),
+        });
+      } catch {
+        finish(true);
+      }
+    };
+    speakPart(0);
+  };
+
+  return { state, start, stop, read, transcriptId };
 }
 
 /** Offline fallback script, built from the item's own fields, in the note's language. */

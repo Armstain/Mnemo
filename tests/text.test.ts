@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sameWords, withoutLead } from '@/utils/text';
+import { sameWords, withoutLead, withoutStep } from '@/utils/text';
 
 describe('saying the same thing twice', () => {
   it('ignores case and punctuation', () => {
@@ -21,5 +21,20 @@ describe('saying the same thing twice', () => {
   it('works for Bangla', () => {
     expect(withoutLead('বাজার: ডিম, দুধ', 'বাজার')).toBe('ডিম, দুধ');
     expect(sameWords('কাল মিটিং', 'কাল মিটিং।')).toBe(true);
+  });
+});
+
+describe('next step in a resume preview', () => {
+  it('removes a repeated closing clause or sentence across languages', () => {
+    expect(withoutStep('Draft ready, test on mobile.', 'Test on mobile')).toBe('Draft ready');
+    expect(withoutStep('Ready. Call Sam!', 'Call Sam')).toBe('Ready.');
+    expect(withoutStep('শেষ। বাজার করো।', 'বাজার করো')).toBe('শেষ।');
+    expect(withoutStep('Test on mobile.', 'Test on mobile')).toBe('');
+  });
+
+  it('keeps context that only partially overlaps a step', () => {
+    expect(withoutStep('Remember to call Sam', 'Call Sam')).toBe('Remember to call Sam');
+    expect(withoutStep('Call Sam tomorrow.', 'Call Sam')).toBe('Call Sam tomorrow.');
+    expect(withoutStep('Call Sam.')).toBe('Call Sam.');
   });
 });

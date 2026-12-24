@@ -19,6 +19,8 @@ interface ChecklistEditorProps {
   editable?: boolean;
   /** Compact mode for inline display in cards. */
   compact?: boolean;
+  pendingText?: string;
+  onPendingChange?: (text: string) => void;
 }
 
 function generateItemId(): string {
@@ -30,8 +32,13 @@ export function ChecklistEditor({
   onChange,
   editable = true,
   compact = false,
+  pendingText,
+  onPendingChange,
 }: ChecklistEditorProps) {
-  const [newItemText, setNewItemText] = useState('');
+  const [localText, setLocalText] = useState('');
+  const newItemText = pendingText ?? localText;
+  const setNewItemText = onPendingChange ?? setLocalText;
+  const writing = pendingText !== undefined;
   const inputRef = useRef<RNTextInput>(null);
   const colors = useThemeColors();
   const statusColors = useStatusConfig();
@@ -69,7 +76,7 @@ export function ChecklistEditor({
 
   return (
     <View>
-      {totalCount > 0 && (
+      {!writing && totalCount > 0 && (
         <View className={`mb-3 ${compact ? 'mb-2' : 'mb-4'}`}>
           <View className="flex-row justify-between items-center mb-1.5">
             <Text className="font-sans-medium text-sm text-fg-muted">
@@ -104,7 +111,7 @@ export function ChecklistEditor({
               compact ? 'py-1' : 'py-2'
             }`}
           >
-            <CheckBox checked={item.checked} onPress={() => toggleItem(item.id)} />
+            <CheckBox label={item.text} checked={item.checked} onPress={() => toggleItem(item.id)} />
 
             <MotiView
               className="flex-1"
@@ -122,7 +129,7 @@ export function ChecklistEditor({
                   accessibilityLabel="Checklist item"
                   selectionColor={colors.accent}
                   className="font-sans text-sm py-0"
-                  style={[{ color: colors.fg }, noFocusRing]}
+                  style={[{ color: colors.fg, fontSize: writing ? 17 : 13, textDecorationLine: item.checked ? 'line-through' : 'none' }, noFocusRing]}
                 />
               ) : (
                 <Text
@@ -150,17 +157,19 @@ export function ChecklistEditor({
       </View>
 
       {editable && (
-        <View className="flex-row items-center mt-3 border-t border-border/30 pt-3">
-          <View className="w-5 h-5 rounded-md border border-dashed border-border/60 items-center justify-center mr-3">
-            <Icon name="plus" size={11} color={colors.fgTertiary} />
+        <View className={writing ? 'flex-row items-center' : 'flex-row items-center mt-3 border-t border-border/30 pt-3'}>
+          <View accessible={false} className="w-5 h-5 items-center justify-center mr-3">
+            <Icon name="plus" size={16} color={colors.fgSecondary} />
           </View>
           <TextInput
             ref={inputRef}
             value={newItemText}
             onChangeText={setNewItemText}
-            placeholder="Add item..."
+            accessibilityLabel="Add checklist item"
+            placeholder="Add item…"
             placeholderTextColor={colors.fgTertiary}
-            className="flex-1 font-sans text-sm text-fg py-0"
+            className="flex-1 font-sans text-fg py-0"
+            style={[{ minWidth: 0, fontSize: writing ? 17 : 13, minHeight: 44 }, noFocusRing]}
             selectionColor={colors.accent}
             onSubmitEditing={addItem}
             returnKeyType="done"
@@ -168,11 +177,14 @@ export function ChecklistEditor({
           />
           {newItemText.trim().length > 0 && (
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add to checklist"
+              hitSlop={8}
               onPress={addItem}
-              className="ml-2 w-7 h-7 rounded-full bg-accent items-center justify-center active:opacity-70"
+              className="ml-2 h-9 rounded-full px-3.5 items-center justify-center active:opacity-70"
               style={{ backgroundColor: colors.accent }}
             >
-              <Icon name="plus" size={14} color={colors.accentInk} stroke={2.5} />
+              <Text className="font-sans-semi text-sm" style={{ color: colors.accentInk }}>Add</Text>
             </Pressable>
           )}
         </View>
@@ -182,7 +194,7 @@ export function ChecklistEditor({
 }
 
 /** A checkbox that pops when ticked, with the tick scaling in. */
-function CheckBox({ checked, onPress }: { checked: boolean; onPress: () => void }) {
+function CheckBox({ label, checked, onPress }: { label: string; checked: boolean; onPress: () => void }) {
   const colors = useThemeColors();
   const press = usePressScale(0.85);
   const was = React.useRef(checked);
@@ -196,8 +208,9 @@ function CheckBox({ checked, onPress }: { checked: boolean; onPress: () => void 
       onPress={onPress}
       onPressIn={press.onPressIn}
       onPressOut={press.onPressOut}
-      hitSlop={8}
+      hitSlop={12}
       accessibilityRole="checkbox"
+      accessibilityLabel={label || "Checklist item"}
       accessibilityState={{ checked }}
       style={{ marginRight: 12 }}
     >

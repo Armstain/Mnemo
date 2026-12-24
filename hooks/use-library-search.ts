@@ -1,14 +1,15 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
+import { kindOf } from '@/lib/kind';
 import { bm25Search } from '@/lib/bm25';
 import { readPeriod, threadsInPeriod, totalsFor } from '@/lib/find';
 import { hybridSearch } from '@/lib/search';
-import { isOpenStatus, type Category, type Entry, type ItemStatus, type MnemoItem } from '@/types/mnemo';
+import { isOpenStatus, type Category, type Entry, type ItemStatus, type MnemoItem, type ThreadKind } from '@/types/mnemo';
 
 const SEMANTIC_DEBOUNCE_MS = 300;
 
 /** Open is active and paused together (a paused thread says so on its row). */
-export type FilterStatus = 'open' | 'completed' | 'archived';
+export type FilterStatus = 'all' | 'open' | 'completed' | 'archived';
 
 export const STATUS_FILTERS: { key: FilterStatus; label: string }[] = [
   { key: 'open', label: 'Open' },
@@ -17,13 +18,14 @@ export const STATUS_FILTERS: { key: FilterStatus; label: string }[] = [
 ];
 
 const inStatus = (status: ItemStatus, filter: FilterStatus) =>
-  filter === 'open' ? isOpenStatus(status) : status === filter;
+  filter === 'all' || (filter === 'open' ? isOpenStatus(status) : status === filter);
 
 export function useLibrarySearch({
   items,
   entries,
   query,
   category,
+  kind,
   status,
   ai,
 }: {
@@ -31,13 +33,19 @@ export function useLibrarySearch({
   entries: Entry[];
   query: string;
   category: Category | 'all';
+  kind?: ThreadKind;
   status: FilterStatus;
   ai: boolean;
 }) {
-  const scopedItems = useMemo(
-    () => items.filter((i) => (category === 'all' || i.category === category) && inStatus(i.status, status)),
-    [items, category, status],
-  );
+  const scopedItems = useMemo(() => {
+    const notes = new Map<string, number>();
+    if (kind) for (const e of entries) notes.set(e.threadId, (notes.get(e.threadId) ?? 0) + 1);
+    return items.filter((item) =>
+      (category === 'all' || item.category === category) &&
+      inStatus(item.status, status) &&
+      (!kind || kindOf(item, notes.get(item.id) ?? 0) === kind),
+    );
+  }, [items, category, status, kind, entries]);
 
   const deferredQuery = useDeferredValue(query);
   const { period, rest: words } = useMemo(() => readPeriod(deferredQuery), [deferredQuery]);
@@ -54,7 +62,11 @@ export function useLibrarySearch({
     () => (words ? bm25Search(words, inPeriod) : [...inPeriod].sort((a, b) => b.updatedAt - a.updatedAt)),
     [words, inPeriod],
   );
-  const totals = useMemo(() => (words ? totalsFor(words, entries, period) : []), [words, entries, periodKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const totals = useMemo(() => {
+    if (!words) return [];
+    const ids = new Set(inPeriod.map((i) => i.id));
+    return totalsFor(words, entries.filter((e) => ids.has(e.threadId)), period);
+  }, [words, entries, period, inPeriod]);
 
   const [hybridResults, setHybridResults] = useState<MnemoItem[] | null>(null);
   const scopeKey = useMemo(() => inPeriod.map((i) => i.id).join(','), [inPeriod]);

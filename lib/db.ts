@@ -20,6 +20,11 @@ let initPromise: Promise<void> | null = null;
 export function initDb(): Promise<void> {
   if (!initPromise) {
     initPromise = getDb().then((db) => db.execAsync(`
+      CREATE TABLE IF NOT EXISTS write_drafts (
+        destination TEXT PRIMARY KEY NOT NULL,
+        payload TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS items (
         id TEXT PRIMARY KEY NOT NULL,
         type TEXT NOT NULL,
@@ -354,16 +359,45 @@ export async function updatePartialItem(id: string, updates: Partial<MnemoItem>)
   await db.runAsync(`UPDATE items SET ${setClause} WHERE id = $id`, params);
 }
 
+export async function readDraft(destination: string): Promise<string | null> {
+  await initDb();
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ payload: string }>(
+    'SELECT payload FROM write_drafts WHERE destination = ?', destination,
+  );
+  return row?.payload ?? null;
+}
+
+/** The normal capture path updates the store optimistically. Keep the draft
+ * until both the new entry and its owning thread are present on disk. */
+export async function entryOnDisk(id: string): Promise<boolean> {
+  const db = await getDb();
+  return !!(await db.getFirstAsync(
+    'SELECT 1 FROM entries e JOIN items i ON i.id = e.threadId WHERE e.id = ?', id,
+  ));
+}
+
+export async function writeDraft(destination: string, payload: string | null): Promise<void> {
+  await initDb();
+  const db = await getDb();
+  if (payload === null) {
+    await db.runAsync('DELETE FROM write_drafts WHERE destination = ?', destination);
+  } else {
+    await db.runAsync('INSERT OR REPLACE INTO write_drafts (destination, payload) VALUES (?, ?)', destination, payload);
+  }
+}
+
 export async function deleteItemRow(id: string): Promise<void> {
   const db = await getDb();
   await db.runAsync('DELETE FROM items WHERE id = $id', { $id: id });
   await db.runAsync('DELETE FROM entries WHERE threadId = $id', { $id: id });
+  await writeDraft(id, null);
   await deleteEmbedding(id);
 }
 
 export async function deleteAllItems(): Promise<void> {
   const db = await getDb();
-  await db.execAsync('DELETE FROM items; DELETE FROM entries; DELETE FROM embeddings; DELETE FROM chunk_embeddings;');
+  await db.execAsync('DELETE FROM write_drafts; DELETE FROM items; DELETE FROM entries; DELETE FROM embeddings; DELETE FROM chunk_embeddings;');
   vectorCache = new Map();
   chunkVectorCache = new Map();
 }

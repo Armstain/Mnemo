@@ -6,7 +6,7 @@ import { Text } from '@/components/ui/Text';
 import { haptic } from '@/lib/haptics';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { formatDistanceToNowStrict } from 'date-fns';
 
 import { Button } from '@/components/ui/Button';
@@ -17,6 +17,7 @@ import {
   autoBackupAvailable,
   autoBackupOn,
   noteManualBackup,
+  writeVerifiedBackup,
   runAutoBackup,
   sealWithImages,
   turnOffAutoBackup,
@@ -35,8 +36,18 @@ type Step =
   | { kind: 'done'; message: string }
   | { kind: 'error'; message: string };
 
-/** Saves the backup: the share sheet on a phone (Drive, Files, email…), a download on web. */
-async function deliver(fileName: string, text: string): Promise<void> {
+// Share sheets and browser downloads cannot confirm that a file reached storage.
+async function deliver(fileName: string, text: string): Promise<'verified' | 'prepared' | 'cancelled'> {
+  if (Platform.OS === 'android') {
+    let folder: Directory;
+    try {
+      folder = await Directory.pickDirectoryAsync();
+    } catch {
+      return 'cancelled';
+    }
+    await writeVerifiedBackup(folder, fileName, text);
+    return 'verified';
+  }
   if (Platform.OS === 'web') {
     const url = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
     const a = document.createElement('a');
@@ -44,7 +55,7 @@ async function deliver(fileName: string, text: string): Promise<void> {
     a.download = fileName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return;
+    return 'prepared';
   }
   const file = new File(Paths.cache, fileName);
   file.create({ overwrite: true });
@@ -54,6 +65,7 @@ async function deliver(fileName: string, text: string): Promise<void> {
     dialogTitle: 'Save your Mnemo backup',
     UTI: 'public.data',
   });
+  return 'prepared';
 }
 
 async function readPicked(asset: DocumentPicker.DocumentPickerAsset): Promise<string> {
@@ -107,18 +119,28 @@ export function BackupCard() {
   };
 
   const runExport = async () => {
+    setPassError('');
     const payload = exportBackup();
     setStep({ kind: 'working', label: 'Encrypting…' });
     try {
       const text = await sealWithImages(payload, pass);
-      await deliver(backupFileName(), text);
-      noteManualBackup();
-      haptic.success();
+      const result = await deliver(backupFileName(), text);
+      if (result === 'cancelled') {
+        setStep({ kind: 'export' });
+        setPassError('No folder selected. No backup was saved.');
+        return;
+      }
+      if (result === 'verified') {
+        noteManualBackup();
+        haptic.success();
+      }
       setPass('');
       setConfirm('');
       setStep({
         kind: 'done',
-        message: `Backup made: ${payload.items.length} threads, ${payload.entries.length} entries. Keep the passphrase safe; Mnemo can't recover it.`,
+        message: result === 'verified'
+          ? `Backup saved and verified. ${payload.items.length} threads, ${payload.entries.length} entries. Keep your passphrase safe.`
+          : 'Backup prepared. Check that the file was saved before relying on it. Keep your passphrase safe.',
       });
     } catch (e) {
       fail(e instanceof Error ? e.message : 'The backup could not be made.');
@@ -181,7 +203,7 @@ export function BackupCard() {
         <Text className="font-sans-semi text-sm text-fg ml-2">Encrypted backup</Text>
       </View>
       <Text className="font-sans text-sm text-fg-secondary leading-relaxed mb-4">
-        All your notes in one file, locked with a passphrase.
+        All saved threads in one encrypted file. Unsaved drafts stay on this device.
       </Text>
 
       {step.kind === 'idle' && (
@@ -203,6 +225,7 @@ export function BackupCard() {
             You'll need this passphrase to open the file. If you forget it, the backup can't be opened by
             anyone, including us.
           </Text>
+          {passError ? <Text accessibilityRole="alert" style={{ color: colors.error }}>{passError}</Text> : null}
           <View className="flex-row gap-2 mt-1">
             <Button variant="ghost" size="sm" onPress={reset}>
               Cancel
@@ -215,7 +238,7 @@ export function BackupCard() {
               disabled={pass.length < MIN_PASSPHRASE || pass !== confirm}
               onPress={runExport}
             >
-              {pass && confirm && pass !== confirm ? "Passphrases don't match" : 'Create backup'}
+              {pass && confirm && pass !== confirm ? "Passphrases don't match" : Platform.OS === 'android' ? 'Choose folder' : 'Create backup'}
             </Button>
           </View>
         </View>

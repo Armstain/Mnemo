@@ -1,3 +1,4 @@
+import { confirmAction } from '@/utils/confirm';
 import { useCallback } from 'react';
 
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
@@ -6,15 +7,26 @@ import { DAY_MS } from '@/utils/time';
 import { STILL_ON_IT_DAYS } from '@/lib/review';
 import type { MnemoItem } from '@/types/mnemo';
 
-export function useDeleteThread(): (item: Pick<MnemoItem, 'id' | 'title'>) => void {
-  const { deleteItem, undoDelete } = useMnemoStore();
+export function useDeleteThread() {
+  const { deleteItem, undoDelete, getEntries } = useMnemoStore();
   const { showUndoToast } = useUndoToast();
   return useCallback(
-    (item) => {
-      deleteItem(item.id);
-      showUndoToast(`"${item.title}" deleted`, () => undoDelete(item.id));
+    (item: Pick<MnemoItem, 'id' | 'title'>, onDeleted?: () => void) => {
+      const count = getEntries(item.id).length;
+      const remove = () => {
+        deleteItem(item.id);
+        showUndoToast(`"${item.title}" deleted`, () => undoDelete(item.id));
+        onDeleted?.();
+      };
+      if (count <= 1) return remove();
+      confirmAction({
+        title: 'Delete thread?',
+        message: `All ${count} entries in "${item.title}" will be deleted.`,
+        confirmLabel: 'Delete',
+        onConfirm: remove,
+      });
     },
-    [deleteItem, undoDelete, showUndoToast],
+    [deleteItem, getEntries, undoDelete, showUndoToast],
   );
 }
 

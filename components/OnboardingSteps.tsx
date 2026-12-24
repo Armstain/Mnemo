@@ -379,7 +379,7 @@ export function FirstCaptureStep({
         <MotiView {...enter.rise(0)}>
           <Headline
             title="What's on your mind?"
-            body={typing ? undefined : 'Speech depends on your phone and installed languages. Mixed languages may be missed.'}
+            body={typing ? undefined : 'Say it naturally. You can check the words before saving.'}
           />
         </MotiView>
         {typing ? (
@@ -452,8 +452,8 @@ export function RevealStep({ itemId, onSetup, onContinue }: {
       <Text className="font-sans text-sm text-fg-secondary mb-3">
         Optional AI can organize new notes with Gemini. Opening setup won’t send this note to Google.
       </Text>
-      <Button variant="primary" size="lg" fullWidth onPress={onSetup}>Set up AI</Button>
-      <Button variant="ghost" size="md" fullWidth onPress={onContinue}>Not now</Button>
+      <Button variant="primary" size="lg" fullWidth onPress={onContinue}>See my thread</Button>
+      <Button variant="ghost" size="md" fullWidth onPress={onSetup}>Set up AI</Button>
     </StepFrame>
   );
 }

@@ -8,7 +8,7 @@ import {
   Inbox,
   Lightbulb,
   MapPin,
-  ShoppingCart,
+  ShoppingBasket,
 } from "lucide-react-native";
 
 export interface CategoryConfig {
@@ -37,10 +37,10 @@ const CATEGORY_META: Record<
   Category,
   { label: string; icon: typeof Briefcase; swatch: Swatch }
 > = {
-  work: { label: "Work", icon: Briefcase, swatch: "hueIndigo" },
-  personal: { label: "Personal", icon: Heart, swatch: "hueClay" },
+  work: { label: "Work", icon: Briefcase, swatch: "accent" },
+  personal: { label: "Personal", icon: Heart, swatch: "huePlum" },
   study: { label: "Study", icon: BookOpen, swatch: "huePlum" },
-  shopping: { label: "Shopping", icon: ShoppingCart, swatch: "hueSage" },
+  shopping: { label: "Shopping", icon: ShoppingBasket, swatch: "hueClay" },
   health: { label: "Health", icon: Activity, swatch: "hueClay" },
   ideas: { label: "Ideas", icon: Lightbulb, swatch: "hueAmber" },
   errands: { label: "Errands", icon: MapPin, swatch: "hueTeal" },

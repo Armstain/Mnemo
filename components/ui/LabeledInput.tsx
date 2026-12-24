@@ -13,16 +13,19 @@ interface LabeledInputProps {
   onChangeText: (value: string) => void;
   placeholder: string;
   multiline?: boolean;
+  autoFocus?: boolean;
 }
 
 /** A labelled single field — the same look on every form in the app. */
-export function LabeledInput({ label, value, onChangeText, placeholder, multiline = true }: LabeledInputProps) {
+export function LabeledInput({ label, value, onChangeText, placeholder, autoFocus, multiline = true }: LabeledInputProps) {
   const colors = useThemeColors();
   const surface = useSurfaceStyle();
   return (
     <View>
       <Eyebrow className="mb-2">{label}</Eyebrow>
       <TextInput
+        accessibilityLabel={label}
+        autoFocus={autoFocus}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}

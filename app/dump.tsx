@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View, Alert, ScrollView } from 'react-native';
 import { TextInput } from '@/components/ui/TextInput';
 import { Text } from '@/components/ui/Text';
-import { router, useLocalSearchParams } from 'expo-router';
+import { confirmAction } from '@/utils/confirm';
+import { usePreventRemove } from 'expo-router/react-navigation';
+import { router, useNavigation, useLocalSearchParams } from 'expo-router';
 import { MotiView } from 'moti';
 import { haptic } from '@/lib/haptics';
 import { Easing } from 'react-native-reanimated';
@@ -45,13 +47,15 @@ export default function DumpScreen() {
   const store = useMnemoStore();
   const colors = useThemeColors();
 
-  const { autostart, key, threadId } = useLocalSearchParams<{ autostart?: string; key?: string; threadId?: string }>();
+  const { autostart, key, threadId, returnTo } = useLocalSearchParams<{ returnTo?: string; autostart?: string; key?: string; threadId?: string }>();
   const target = useCaptureTarget(threadId);
   const targetThread = target.destination;
 
   const [phase, setPhase] = useState<Phase>('ready');
   const [category, setCategory] = useState<Category>('general');
   const [draft, setDraft] = useState('');
+  const navigation = useNavigation();
+  const savedVoice = useRef(false);
   const levelNow = useRef(0);
   const speech = useSpeechCapture({ onLevel: (v) => (levelNow.current = v) });
 
@@ -102,7 +106,8 @@ export default function DumpScreen() {
     // written out on the thread.
     if (audio.length > 0) {
       const saved = saveNote('voice', { text: '', audio, category, threadId: targetThread?.id, filing: target.filing, store });
-      openSaved(saved);
+      savedVoice.current = true;
+      openSaved(saved, returnTo === 'thread' ? threadId : undefined);
       return;
     }
     // "Record more" appends to what's already there.
@@ -119,10 +124,29 @@ export default function DumpScreen() {
     const text = draft.trim();
     if (!text) return;
     const saved = saveNote('voice', { text, category, threadId: targetThread?.id, filing: target.filing, store });
-    openSaved(saved);
+    savedVoice.current = true;
+    openSaved(saved, returnTo === 'thread' ? threadId : undefined);
   }
 
+  const cancelTake = () => {
+    speech.cancel();
+    setPhase('review');
+  };
+
+  // The header, Android Back and the system swipe all use the same draft guard.
+  usePreventRemove(!!draft.trim(), ({ data }) => {
+    if (savedVoice.current) return navigation.dispatch(data.action);
+    if (phase === 'listening') return cancelTake();
+    confirmAction({
+      title: 'Discard voice note?',
+      message: 'This transcript has not been saved.',
+      confirmLabel: 'Discard',
+      onConfirm: () => navigation.dispatch(data.action),
+    });
+  });
+
   function close() {
+    if (phase === 'listening' && draft.trim()) return cancelTake();
     speech.cancel();
     router.back();
   }

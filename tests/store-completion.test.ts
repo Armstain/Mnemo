@@ -103,3 +103,49 @@ describe('finishing a thread in the real store', () => {
     expect(JSON.stringify([s.getThread(b), s.snapshot().entries.filter((e) => e.threadId === b)])).toBe(other);
   });
 });
+
+describe('editing a step before marking it done', () => {
+  it('keeps a task a single task and restores the edited words on Undo', () => {
+    const s = mountStore();
+    const id = shopThread(s);
+    const original = s.snapshot().entries[0];
+    s.saveThreadEdit(id, 'Pay the shopkeeper');
+    expect(s.snapshot().entries[0].blocks).toEqual(original.blocks);
+    const done = s.completeItem(id)!;
+    expect(s.snapshot().entries[0]).toMatchObject({ nextStep: 'Pay the shopkeeper', stepDone: true });
+    done.undo();
+    expect(s.getThread(id)).toMatchObject({ status: 'active', nextStep: 'Pay the shopkeeper' });
+    expect(s.snapshot().entries[0].stepDone).toBeFalsy();
+  });
+
+  it('advances to the next distinct step, preserving old notes and completed history', () => {
+    const s = mountStore();
+    const id = shopThread(s, { kind: 'project' });
+    const original = s.getThread(id)!.nextStep!;
+    s.addEntry(id, { ...text('Another note'), nextStep: 'Send receipt' });
+    s.addEntry(id, { ...text('History'), nextStep: original, stepDone: true });
+    s.updateItem(id, { nextStep: original });
+    s.saveThreadEdit(id, 'Pay today', { title: 'Shopping', whereLeftOff: 'At the shop' });
+    const undo = s.completeNextStep(id);
+    expect(s.getThread(id)).toMatchObject({ status: 'active', nextStep: 'Send receipt' });
+    expect(s.snapshot().entries[2]).toMatchObject({ nextStep: original, stepDone: true });
+    expect(s.snapshot().entries[0]).toMatchObject({ nextStep: 'Pay today', stepDone: true });
+    undo();
+    expect(s.getThread(id)?.nextStep).toBe('Pay today');
+    expect(s.snapshot().entries[0].stepDone).toBeFalsy();
+    expect(s.snapshot().entries[1].stepDone).toBeFalsy();
+  });
+});
+
+it('saves the full editor in one thread update, including tags and reminder changes', () => {
+  const store = mountStore();
+  const id = shopThread(store);
+  const dueDate = Date.now() + 3 * DAY;
+  const before = reminders.length;
+  store.saveThreadEdit(id, 'Check receipt', {
+    title: 'Shopping', whereLeftOff: 'At the shop',
+    changes: { category: 'work', tags: ['shop'], dueDate },
+  });
+  expect(store.getThread(id)).toMatchObject({ title: 'Shopping', nextStep: 'Check receipt', category: 'work', tags: ['shop'], dueDate });
+  expect(reminders.length).toBe(before + 1);
+});

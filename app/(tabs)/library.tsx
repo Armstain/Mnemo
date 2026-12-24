@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { SlidersHorizontal } from 'lucide-react-native';
+import { useLocalDay } from '@/hooks/use-local-day';
+import { addDays } from '@/utils/time';
 import { FlatList, Pressable, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useLocalSearchParams } from 'expo-router';
@@ -11,7 +14,7 @@ import { CategoryPicker } from '@/components/ui/CategoryPicker';
 import { NoteListSkeleton } from '@/components/ui/NoteListSkeleton';
 import { SearchBar } from '@/components/SearchBar';
 import { Icon } from '@/components/ui/Icon';
-import { NAV_CLEARANCE } from '@/components/ui/nav-layout';
+import { navBottom, NAV_BAR_HEIGHT, CENTER_BUTTON_RISE } from '@/components/ui/nav-layout';
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { useDeleteThread } from '@/hooks/use-thread-actions';
 import { STATUS_FILTERS, useLibrarySearch, type FilterStatus } from '@/hooks/use-library-search';
@@ -22,9 +25,11 @@ import { anyAiEnabled } from '@/lib/local-ai';
 import { usePreferences } from '@/lib/preferences';
 import { AskCard, isQuestion } from '@/components/AskCard';
 import { useEnter } from '@/hooks/use-enter';
-import { CATEGORIES, type Category, type MnemoItem } from '@/types/mnemo';
+import { KINDS, type ThreadKind, CATEGORIES, type Category, type MnemoItem } from '@/types/mnemo';
 import { openThread } from '@/lib/navigation';
 import { capitalize } from '@/utils/text';
+
+const SEARCH_FILTERS = [{ key: 'all' as const, label: 'All' }, ...STATUS_FILTERS];
 
 export default function LibraryScreen() {
   const enter = useEnter();
@@ -36,6 +41,21 @@ export default function LibraryScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<Category | 'all'>('all');
   const [selectedStatus, setSelectedStatus] = useState<FilterStatus>('open');
+  const [showFilters, setShowFilters] = useState(false);
+  const [kind, setKind] = useState<ThreadKind>();
+  const [searchStatus, setSearchStatus] = useState<FilterStatus>('all');
+  const searching = !!searchQuery.trim();
+  const status = searching ? searchStatus : selectedStatus;
+  function changeQuery(query: string) {
+    if (!query.trim()) setSearchStatus('all');
+    setSearchQuery(query);
+  }
+  function clearFilters() {
+    setSelectedCategory('all');
+    setKind(undefined);
+    setSearchStatus('all');
+    setSelectedStatus('open');
+  }
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
 
@@ -53,7 +73,8 @@ export default function LibraryScreen() {
     entries,
     query: searchQuery,
     category: selectedCategory,
-    status: selectedStatus,
+    status,
+    kind,
     ai,
   });
 
@@ -65,129 +86,147 @@ export default function LibraryScreen() {
     return () => clearTimeout(t);
   }, []);
 
+  const today = useLocalDay();
+  const yesterday = addDays(new Date(today), -1).getTime();
   const renderRow = useCallback(
-    ({ item, index }: { item: MnemoItem; index: number }) => (
-      <ThreadRow
-        item={item}
-        index={index}
-        last={index === filteredItems.length - 1}
-        // Only the first screenful plays the entrance; rows scrolled in just appear.
-        cell={{ first: index === 0, animate: !entered && index < 10 }}
-        onPress={() => openThread(item.id)}
-        onSwipeDelete={() => deleteThread(item)}
-      />
-    ),
-    [filteredItems.length, entered, deleteThread],
+    ({ item, index }: { item: MnemoItem; index: number }) => {
+      const group = (t?: MnemoItem) => !t || deferredQuery.trim() ? null :
+        t.updatedAt >= today ? 'Today' : t.updatedAt >= yesterday ? 'Yesterday' : 'Earlier';
+      const label = group(item);
+      const first = index === 0 || label !== group(filteredItems[index - 1]);
+      return (
+        <View>
+          {first && label ? (
+            <Text accessibilityRole="header" className="font-display text-fg"
+              style={{ fontSize: 19, letterSpacing: -0.45, marginTop: index ? 16 : 6, marginBottom: 4 }}>
+              {label}
+            </Text>
+          ) : null}
+          <ThreadRow
+            item={item}
+            highlight={words}
+            index={index}
+            last={index === filteredItems.length - 1 || label !== group(filteredItems[index + 1])}
+            cell={{ first, animate: !entered && index < 10 }}
+            onPress={() => openThread(item.id, 'library')}
+            onSwipeDelete={() => deleteThread(item)}
+          />
+        </View>
+      );
+    },
+    [today, yesterday, deferredQuery, filteredItems, entered, deleteThread, words],
   );
 
   if (!isLoaded) {
     return (
-      <View className="flex-1 px-5" style={{ paddingTop: insets.top + 16 }}>
+      <View className="flex-1" style={{ paddingHorizontal: 23, paddingTop: insets.top + 16 }}>
         <NoteListSkeleton />
       </View>
     );
   }
 
   return (
-    <View className="flex-1 px-5" style={{ paddingTop: insets.top + 16 }}>
-      <MotiView {...enter.rise(0)}
-        className="mb-4 flex-row items-end justify-between"
-      >
-        <Text className="text-display font-display text-fg">Library</Text>
-        <Text className="font-sans text-sm text-fg-tertiary mb-2">
-          {filteredItems.length} item{filteredItems.length !== 1 ? 's' : ''}
-        </Text>
+    <View className="flex-1" style={{ paddingHorizontal: 23, paddingTop: insets.top + 16 }}>
+      <MotiView {...enter.rise(0)} className="mb-5 flex-row items-center justify-between">
+        <Text className="font-display text-fg" style={{ fontSize: 35, letterSpacing: -1.32 }}>Library</Text>
+        <Pressable
+          accessibilityRole="button" accessibilityLabel={kind && !showFilters ? `Filter by thread type, ${kind} selected` : 'Filter by thread type'}
+          accessibilityState={{ expanded: showFilters, selected: !!kind }}
+          onPress={() => setShowFilters((v) => !v)}
+          hitSlop={4} className="rounded-full items-center justify-center"
+          style={{ width: 38, height: 38, backgroundColor: showFilters || kind ? colors.step : colors.surface }}>
+          <SlidersHorizontal size={21} color={kind ? colors.accent : colors.fg} strokeWidth={1.8} />
+          {kind && !showFilters && <View className="absolute top-0 right-0 rounded-full h-2.5 w-2.5" style={{ backgroundColor: colors.accent }} />}
+        </Pressable>
       </MotiView>
 
-      <MotiView {...enter.pop(1)}
-        className="mb-4"
-      >
-        <SearchBar
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          placeholder="Search your notes"
-        />
+      <MotiView {...enter.pop(1)} className="mb-2">
+        <SearchBar value={searchQuery} onChangeText={changeQuery} placeholder="Search all threads" />
       </MotiView>
-
-      {period || totals.length > 0 || isQuestion(deferredQuery) ? (
-        <View className="mb-3">
-          {period ? (
-            <View className="flex-row mb-2">
-              <Pressable
-                onPress={() => setSearchQuery(words)}
-                accessibilityRole="button"
-                accessibilityLabel={`Remove the time filter: ${period.label}`}
-                className="flex-row items-center rounded-full pl-3 pr-2 h-8 active:opacity-70"
-                style={{ backgroundColor: colors.accentSoft }}
-              >
-                <Icon name="calendar" size={13} color={colors.accent} />
-                <Text className="font-sans-medium text-sm mx-1.5" style={{ color: colors.accent }}>
-                  {period.label}
-                </Text>
-                <Icon name="x" size={12} color={colors.accent} />
-              </Pressable>
-            </View>
-          ) : null}
-          {totals.map((t) => (
-            <Surface key={`${t.label}|${t.unit}`} className="flex-row items-center rounded-lg px-4 py-3 mb-2">
-              <View className="flex-1">
-                <Text className="font-sans-semi text-body" style={{ color: colors.fg }}>
-                  {capitalize(t.label)}
-                  {period ? ` · ${period.label.toLowerCase()}` : ''}
-                </Text>
-                <Text className="font-sans text-sm" style={{ color: colors.fgTertiary }}>
-                  {t.count} {t.count === 1 ? 'entry' : 'entries'}
-                  {t.threads > 1 ? ` in ${t.threads} threads` : ''}
-                </Text>
-              </View>
-              <Text className="font-display" style={{ color: colors.fg, fontSize: 22, fontVariant: ['tabular-nums'] }}>
-                {formatValue(t.total, t.unit)}
-              </Text>
-            </Surface>
-          ))}
-          {isQuestion(deferredQuery) ? (
-            <AskCard question={deferredQuery} ranked={ranked} scope={inPeriod} canAsk={meaningSearch === true && anyAiEnabled()} />
-          ) : null}
-        </View>
-      ) : null}
-
-      <MotiView {...enter.fade(2)} className="mb-3">
-        <Surface className="flex-row rounded-full p-1">
-          {STATUS_FILTERS.map(({ key, label }) => {
-            const selected = selectedStatus === key;
-            return (
-              <Pressable
-                key={key}
-                onPress={() => setSelectedStatus(key)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected }}
-                className="flex-1 items-center justify-center rounded-full h-9"
-                style={{ backgroundColor: selected ? colors.surfaceRaised : 'transparent' }}
-              >
-                <Text
-                  className="font-sans-semi text-sm"
-                  style={{ color: selected ? colors.fg : colors.fgTertiary }}
-                  numberOfLines={1}
-                >
-                  {label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </Surface>
-      </MotiView>
-
-      <MotiView {...enter.fade(2)} className="mb-4">
-        <CategoryPicker
-          value={selectedCategory}
-          onChange={(cat) => setSelectedCategory(cat === selectedCategory ? 'all' : cat)}
-          includeAll
-          inset={20}
-        />
-      </MotiView>
-
       <FlatList
         className="flex-1"
+        keyboardDismissMode="on-drag"
+        ListHeaderComponent={
+          <>
+            {showFilters ? (
+              <View className="flex-row items-center justify-between">
+                {KINDS.map((k) => (
+                  <Pressable key={k} accessibilityRole="button" accessibilityState={{ selected: kind === k }}
+                    onPress={() => setKind(kind === k ? undefined : k)} className="h-11 justify-center">
+                    <Text className="font-sans-semi text-sm" style={{ color: kind === k ? colors.accent : colors.fgSecondary }}>
+                      {kind === k ? '✓ ' : ''}{capitalize(k)}s
+                    </Text>
+                  </Pressable>
+                ))}
+                <Pressable accessibilityRole="button" onPress={clearFilters} className="h-11 justify-center">
+                  <Text className="font-sans-semi text-sm" style={{ color: colors.accent }}>Reset</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            <MotiView {...enter.fade(2)} className="flex-row items-center mb-2"
+              style={{ borderBottomWidth: 1, borderBottomColor: colors.divider, gap: searching ? 20 : 30 }}>
+              {(searching ? SEARCH_FILTERS : STATUS_FILTERS).map(({ key, label }) => {
+                const selected = status === key;
+                return (
+                  <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected }}
+                    onPress={() => searching ? setSearchStatus(key) : setSelectedStatus(key)}
+                    className="items-center justify-center"
+                    style={{ minHeight: 51, minWidth: 44, borderBottomWidth: 2.5, borderBottomColor: selected ? colors.accent : 'transparent' }}>
+                    <Text className={selected ? 'font-sans-semi' : 'font-sans-medium'}
+                      style={{ fontSize: 15, color: selected ? colors.accent : colors.fgSecondary }}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </MotiView>
+            <MotiView {...enter.fade(2)} className="mb-3">
+              <CategoryPicker value={selectedCategory}
+                onChange={(cat) => setSelectedCategory(cat === selectedCategory ? 'all' : cat)} includeAll inset={23} />
+            </MotiView>
+
+            {period || totals.length > 0 || isQuestion(deferredQuery) ? (
+              <View className="mb-3">
+                {period ? (
+                  <View className="flex-row mb-2">
+                    <Pressable
+                      onPress={() => changeQuery(words)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove the time filter: ${period.label}`}
+                      className="flex-row items-center rounded-full pl-3 pr-2 h-8 active:opacity-70"
+                      style={{ backgroundColor: colors.accentSoft }}
+                    >
+                      <Icon name="calendar" size={13} color={colors.accent} />
+                      <Text className="font-sans-medium text-sm mx-1.5" style={{ color: colors.accent }}>
+                        {period.label}
+                      </Text>
+                      <Icon name="x" size={12} color={colors.accent} />
+                    </Pressable>
+                  </View>
+                ) : null}
+                {totals.map((t) => (
+                  <Surface key={`${t.label}|${t.unit}`} className="flex-row items-center rounded-lg px-4 py-3 mb-2">
+                    <View className="flex-1">
+                      <Text className="font-sans-semi text-body" style={{ color: colors.fg }}>
+                        {capitalize(t.label)}
+                        {period ? ` · ${period.label.toLowerCase()}` : ''}
+                      </Text>
+                      <Text className="font-sans text-sm" style={{ color: colors.fgTertiary }}>
+                        {t.count} {t.count === 1 ? 'entry' : 'entries'}
+                        {t.threads > 1 ? ` in ${t.threads} threads` : ''}
+                      </Text>
+                    </View>
+                    <Text className="font-display" style={{ color: colors.fg, fontSize: 22, fontVariant: ['tabular-nums'] }}>
+                      {formatValue(t.total, t.unit)}
+                    </Text>
+                  </Surface>
+                ))}
+                {isQuestion(deferredQuery) ? (
+                  <AskCard question={deferredQuery} ranked={ranked} scope={inPeriod} canAsk={meaningSearch === true && anyAiEnabled()} />
+                ) : null}
+              </View>
+            ) : null}
+          </>
+        }
         data={filteredItems}
         keyExtractor={(item) => item.id}
         renderItem={renderRow}
@@ -196,16 +235,23 @@ export default function LibraryScreen() {
         initialNumToRender={14}
         windowSize={7}
         removeClippedSubviews
-        contentContainerStyle={{ paddingBottom: insets.bottom + NAV_CLEARANCE }}
+        style={{ marginBottom: navBottom(insets.bottom) + NAV_BAR_HEIGHT + CENTER_BUTTON_RISE }}
+        contentContainerStyle={{ paddingBottom: 16 }}
         ListEmptyComponent={
           <MotiView {...enter.fade(0)} className="py-20 items-center px-6">
             <Icon name="layers" size={28} color={colors.fgTertiary} stroke={1.6} />
             <Text className="font-sans-medium text-body mt-4" style={{ color: colors.fg }}>
               {searchQuery ? 'Nothing matches that' : 'Nothing here yet'}
             </Text>
-            <Text className="font-sans text-sm mt-1 text-center" style={{ color: colors.fgTertiary }}>
-              {searchQuery ? 'Try other words, or clear the filters.' : 'Threads you capture show up here.'}
-            </Text>
+            {selectedCategory !== 'all' || kind || (searching ? status !== 'all' : status !== 'open') ? (
+              <Pressable accessibilityRole="button" onPress={clearFilters} className="h-11 justify-center">
+                <Text className="font-sans-semi text-body" style={{ color: colors.accent }}>Clear filters</Text>
+              </Pressable>
+            ) : (
+              <Text className="font-sans text-sm mt-1 text-center" style={{ color: colors.fgTertiary }}>
+                {searching ? 'Try another word from the note.' : 'Threads you capture show up here.'}
+              </Text>
+            )}
           </MotiView>
         }
       />

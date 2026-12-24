@@ -66,7 +66,7 @@ vi.mock('@/lib/voice-log', () => ({ noteVoice: vi.fn(), seconds: String }));
 vi.mock('@/lib/trace', () => ({ trace: vi.fn(), gist: String }));
 const platform = vi.hoisted(() => ({ OS: 'android', Version: 34 }));
 vi.mock('react-native', () => ({
-  View: 'View', ScrollView: 'ScrollView', KeyboardAvoidingView: 'KeyboardAvoidingView', Pressable: 'Pressable',
+  Modal: 'Modal', View: 'View', ScrollView: 'ScrollView', KeyboardAvoidingView: 'KeyboardAvoidingView', Pressable: 'Pressable',
   Platform: platform, useWindowDimensions: () => ({ width: 360, height: 700 }),
   AppState: { addEventListener: () => ({ remove: vi.fn() }) },
 }));
@@ -74,11 +74,12 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 vi.mock('moti', () => ({ MotiView: 'View' }));
 vi.mock('@/components/ui/Text', () => ({ Text: 'Text' }));
 vi.mock('@/components/ui/TextInput', () => ({ TextInput: 'Input' }));
-vi.mock('@/components/ui/Button', () => ({ Button: 'Button' }));
+vi.mock('@/components/ui/Button', () => ({ Button: 'Button', IconButton: 'IconButton' }));
 vi.mock('@/components/ui/Icon', () => ({ Icon: 'Icon' }));
 vi.mock('@/components/ui/Card', () => ({ Card: 'Card' }));
 vi.mock('@/components/ui/RecordButton', () => ({ RecordButton: 'RecordButton' }));
 vi.mock('@/components/ui/ThreadRing', () => ({ OpenRing: 'Ring' }));
+vi.mock('@/hooks/use-keyboard-inset', () => ({ useKeyboardInset: () => ({ inset: 0, open: false }) }));
 vi.mock('@/hooks/use-theme', () => ({ useThemeColors: () => ({}) }));
 vi.mock('@/hooks/use-enter', () => ({ useEnter: () => ({ rise: vi.fn(), fade: vi.fn() }) }));
 vi.mock('@/hooks/use-accessibility-motion', () => ({ useReduceMotion: () => true }));
@@ -87,6 +88,7 @@ vi.mock('@/utils/web', () => ({ noFocusRing: {} }));
 
 const { default: Onboarding } = await import('@/app/onboarding');
 const { MnemoStoreProvider, useMnemoStore } = await import('@/hooks/use-mnemo-store');
+const { StepEditor } = await import('@/components/thread/StepEditor');
 const { ResumeStep } = await import('@/components/ui/ResumeStep');
 const { isOnboarded } = await import('@/lib/onboarding');
 const { initDb, deleteAllItems, countItems, getAllEntries, getAllItems } = await import('@/lib/db');
@@ -98,7 +100,12 @@ function Home() {
   const item = resumeOrder(store.items)[0];
   return item ? createElement(ResumeStep, { item, note: item.content }) : null;
 }
-async function mount(screen: typeof Home | typeof Onboarding) {
+function Thread() {
+  const store = useMnemoStore();
+  const thread = resumeOrder(store.items)[0];
+  return thread ? createElement(StepEditor, { thread }) : null;
+}
+async function mount(screen: typeof Home | typeof Thread | typeof Onboarding) {
   await act(async () => {
     tree = create(createElement(MnemoStoreProvider, null, createElement(screen)));
   });
@@ -165,17 +172,29 @@ it('falls back to typing on permission denial, then adds and edits the missing n
   expect(JSON.stringify(tree.toJSON())).toContain('Microphone access denied');
   await act(async () => input().props.onChangeText('The sky was purple.'));
   await tap('Save note');
-  await tap('Not now');
+  await tap('See my thread');
   expect(await isOnboarded()).toBe(true);
   await act(async () => tree.unmount());
   await mount(Home);
+  expect(tree.root.findAll((node) => !!node.props.onPress)).toHaveLength(0);
+  await act(async () => tree.unmount());
+  await mount(Thread);
   await tap('Add next step');
   await act(async () => input('Next step').props.onChangeText('Paint it'));
   await tap('Save step');
-  await tap('Edit next step. Paint it');
+  await tap('Edit next step');
+  await act(async () => input('Next step').props.onChangeText('Discard me'));
+  await tap('Cancel');
+  expect((await getAllItems())[0].nextStep).toBe('Paint it');
+  await tap('Edit next step');
+  expect(input('Next step').props.value).toBe('Paint it');
   await act(async () => input('Next step').props.onChangeText('Sketch it'));
   await tap('Save step');
   expect((await getAllItems())[0]).toMatchObject({ nextStep: 'Sketch it', pinned: { nextStep: true } });
+  await act(async () => tree.unmount());
+  await mount(Home);
+  expect(JSON.stringify(tree.toJSON())).toContain('Sketch it');
+  expect(tree.root.findAll((node) => !!node.props.onPress || !!node.props.onChangeText)).toHaveLength(0);
 });
 
 it('does not ask for permission when on-device recognition is unsupported', async () => {
