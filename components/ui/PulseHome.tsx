@@ -142,46 +142,47 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
         shadowOpacity: 0.13, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }, elevation: 4,
       }}
     >
-      <View style={{ backgroundColor: colors.hero, borderRadius: 24, overflow: 'hidden' }}>
+      <Pressable
+        onPress={open}
+        accessibilityRole="button"
+        accessibilityLabel={`Resume ${item.title}`}
+        accessibilityHint={[preview, item.nextStep].filter(Boolean).join('. ')}
+        className="active:opacity-95"
+        style={{ backgroundColor: colors.hero, borderRadius: 24, overflow: 'hidden', padding: 22 }}
+      >
         <ResumeLines />
-        <View style={{ padding: 22 }}>
-          <Pressable onPress={open} accessibilityRole="button" className="active:opacity-95">
-            <View className="flex-row items-center gap-2">
-              {chip && reason?.kind !== 'recent' ? (
-                <Icon name={chip.icon} size={16} color="#c3e2d1" />
-              ) : <CategoryIcon size={16} color="#c3e2d1" strokeWidth={1.8} />}
-              <Text className="font-sans-medium text-sm flex-1" style={{ color: '#c3e2d1', lineHeight: 20 }}>
-                {chip && reason?.kind !== 'recent' ? chip.label + ' · ' : ''}{aside}
-              </Text>
-            </View>
-            <View ref={titleRef} className="mt-4" collapsable={false}>
-              <Text className="font-display leading-tight" style={{ color: colors.onHero, fontSize: 25.5, letterSpacing: -0.85 }} numberOfLines={2}>
-                {item.title}
-              </Text>
-            </View>
-            {preview ? (
-              <Text className="font-sans text-body leading-snug mt-1.5" style={{ color: '#dde9dd' }} numberOfLines={3}>
-                {preview}
-              </Text>
-            ) : null}
-          </Pressable>
+        <View>
+          <View className="flex-row items-center gap-2">
+            {chip && reason?.kind !== 'recent' ? (
+              <Icon name={chip.icon} size={16} color="#c3e2d1" />
+            ) : <CategoryIcon size={16} color="#c3e2d1" strokeWidth={1.8} />}
+            <Text className="font-sans-medium text-sm flex-1" style={{ color: '#c3e2d1', lineHeight: 20 }}>
+              {chip && reason?.kind !== 'recent' ? chip.label + ' · ' : ''}{aside}
+            </Text>
+          </View>
+          <View ref={titleRef} className="mt-4" collapsable={false}>
+            <Text className="font-display leading-tight" style={{ color: colors.onHero, fontSize: 25.5, letterSpacing: -0.85 }} numberOfLines={2}>
+              {item.title}
+            </Text>
+          </View>
+          {preview ? (
+            <Text className="font-sans text-body leading-snug mt-1.5" style={{ color: '#dde9dd' }} numberOfLines={3}>
+              {preview}
+            </Text>
+          ) : null}
+        </View>
 
-          <View className="flex-row items-center pt-3.5 mt-5" style={{ borderTopWidth: 1, borderTopColor: '#ffffff34', gap: 6 }}>
-            <ResumeStep key={item.id} item={item} note={preview} />
-            <Pressable
-              onPress={open}
-              accessibilityRole="button"
-              accessibilityLabel={`Resume ${item.title}`}
-              hitSlop={4}
-              className="flex-row gap-1.5 rounded-full items-center justify-center px-3"
-              style={{ backgroundColor: '#f7f5e9', minHeight: 39 }}
-            >
-              <Text className="font-sans-semi" style={{ fontSize: 14, color: '#113a2a' }}>Resume</Text>
-              <Icon name="arrowRight" size={16} stroke={2} color="#113a2a" />
-            </Pressable>
+        <View className="flex-row items-center justify-end pt-3.5 mt-5" style={{ borderTopWidth: 1, borderTopColor: '#ffffff34', gap: 6 }}>
+          <ResumeStep item={item} note={preview} />
+          <View
+            className="flex-row gap-1.5 rounded-full items-center justify-center px-3"
+            style={{ backgroundColor: '#f7f5e9', minHeight: 39 }}
+          >
+            <Text className="font-sans-semi" style={{ fontSize: 14, color: '#113a2a' }}>Resume</Text>
+            <Icon name="arrowRight" size={16} stroke={2} color="#113a2a" />
           </View>
         </View>
-      </View>
+      </Pressable>
     </View>
   );
 }

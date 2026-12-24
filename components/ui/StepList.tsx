@@ -3,7 +3,7 @@ import { Pressable } from 'react-native';
 import { MotiView } from 'moti';
 
 import { Surface } from '@/components/ui/Card';
-import { DoneCheck } from '@/components/ui/DoneCheck';
+import { MarkDoneButton } from '@/components/ui/MarkDoneButton';
 import { Text } from '@/components/ui/Text';
 import { useEnter } from '@/hooks/use-enter';
 import { useThemeColors } from '@/hooks/use-theme';
@@ -42,7 +42,7 @@ export function StepList({
               {s.title}
             </Text>
           </Pressable>
-          <DoneCheck onDone={() => onDone(s.id)} label={`Mark done: ${s.text}`} restColor={colors.accentSoft} />
+          <MarkDoneButton step={s.text} onDone={() => onDone(s.id)} />
         </MotiView>
       ))}
     </Surface>

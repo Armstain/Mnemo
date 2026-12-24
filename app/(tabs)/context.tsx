@@ -26,7 +26,8 @@ import { QuietActions } from '@/components/thread/QuietActions';
 import { useDeleteThread } from '@/hooks/use-thread-actions';
 import { Eyebrow } from '@/components/ui/Eyebrow';
 import { Icon } from '@/components/ui/Icon';
-import { DoneCheck } from '@/components/ui/DoneCheck';
+import { MarkDoneButton } from '@/components/ui/MarkDoneButton';
+import { StepEditor } from '@/components/thread/StepEditor';
 import { ThreadList, ThreadRow } from '@/components/ui/ThreadRow';
 import { CategoryPicker } from '@/components/ui/CategoryPicker';
 import { TagEditor } from '@/components/ui/TagEditor';
@@ -53,7 +54,7 @@ import { aiErrorText, retryProblemText } from '@/lib/ai-error';
 import { usePreferences } from '@/lib/preferences';
 import { retryEntryNow } from '@/lib/capture';
 import { relatedThreads, type RelatedThread } from '@/lib/search';
-import { entryText, editNextStep as stepEdit } from '@/lib/threads';
+import { entryText } from '@/lib/threads';
 import { matchEntries } from '@/lib/find';
 import { quietDays as quietFor } from '@/lib/review';
 import { openStepsOf } from '@/lib/wrapup';
@@ -101,7 +102,6 @@ export default function ThreadScreen() {
   const stepDone = useStepDone();
   const rebrief = useRebrief();
   const stopSpeech = rebrief.stop;
-  useFocusEffect(React.useCallback(() => () => stopSpeech(), [stopSpeech]));
   const [expandedId, setExpandedId] = React.useState<string>();
   const showUnfinished = expandedId === id;
   const colors = useThemeColors();
@@ -137,8 +137,8 @@ export default function ThreadScreen() {
       ? items.find((i) => i.id === (suggestion.filing as { threadId: string }).threadId)
       : undefined;
 
-  const [editingAt, setEditingAt] = React.useState<{ id: string; stepOnly: boolean } | null>(null);
-  const isEditing = editingAt?.id === id && !!id;
+  const [editingAt, setEditingAt] = React.useState<string | null>(null);
+  const isEditing = focused && editingAt === id && !!id;
   const [menuOpen, setMenuOpen] = React.useState(false);
   const titleRef = React.useRef<React.ComponentRef<typeof Text>>(null);
   const reportTitlePlace = () => {
@@ -154,21 +154,31 @@ export default function ThreadScreen() {
   const [editNextStep, setEditNextStep] = React.useState('');
   const [editWhereLeftOff, setEditWhereLeftOff] = React.useState('');
 
-  const startEditing = (stepOnly = false) => {
+  // Tabs stay mounted when Android Back returns to Home. Never resume an
+  // abandoned edit when a card opens this thread again.
+  useFocusEffect(React.useCallback(() => () => {
+    stopSpeech();
+    setEditingAt(null);
+    setMenuOpen(false);
+    setFinding(false);
+    setFindQuery('');
+  }, [stopSpeech]));
+
+  const startEditing = () => {
     if (!thread) return;
     setEditTitle(thread.title);
     setEditNextStep(thread.nextStep ?? '');
     setEditWhereLeftOff(thread.whereLeftOff ?? '');
-    setEditingAt({ id: thread.id, stepOnly });
+    setEditingAt(thread.id);
   };
 
   const openedToEdit = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (edit !== 'reminder' || !thread || openedToEdit.current === thread.id) return;
+    if (!focused || edit !== 'reminder' || !thread || openedToEdit.current === thread.id) return;
     openedToEdit.current = thread.id;
     startEditing();
     router.setParams({ edit: undefined });
-  }, [edit, thread?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [focused, edit, thread?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [related, setRelated] = React.useState<RelatedThread[]>([]);
   React.useEffect(() => {
@@ -216,28 +226,7 @@ export default function ThreadScreen() {
   const pendingEntries = entries.filter((e) => e.pending);
 
   const handleSaveEdit = () => {
-    const step = stepEdit(thread, entries, editNextStep);
-    if (editingAt?.stepOnly) {
-      updateItem(thread.id, step);
-      setEditingAt(null);
-      return;
-    }
-    const whereLeftOff = editWhereLeftOff.trim();
-    // Pinned values aren't overwritten by new entries; clearing one hands it back.
-    const latestLeftOff = entries.find((e) => e.leftOff)?.leftOff;
-    const title = editTitle.trim() || thread.title;
-    updateItem(thread.id, {
-      title,
-      nextStep: step.nextStep,
-      whereLeftOff: whereLeftOff || latestLeftOff,
-      pinned: {
-        ...step.pinned,
-        title: title !== thread.title || !!thread.pinned?.title,
-        whereLeftOff: whereLeftOff
-          ? whereLeftOff !== thread.whereLeftOff || !!thread.pinned?.whereLeftOff
-          : false,
-      },
-    });
+    store.saveThreadEdit(thread.id, editNextStep, { title: editTitle, whereLeftOff: editWhereLeftOff });
     setEditingAt(null);
   };
 
@@ -281,6 +270,7 @@ export default function ThreadScreen() {
   const leftOff = asReminder ? undefined : withoutStep(thread.whereLeftOff ?? '', thread.nextStep);
   const step = threadOpen && thread.nextStep && !(asReminder && (missed || restates(thread.nextStep, thread.title))) ? thread.nextStep : undefined;
 
+  const canAddStep = threadOpen && !thread.nextStep && !asReminder;
   const handleReminderDismiss = () => {
     haptic.select();
     const { dueDate, laterSteps, nextStep, pinned } = thread;
@@ -463,18 +453,7 @@ export default function ThreadScreen() {
               </Text>
             </View>
 
-            {isEditing && editingAt?.stepOnly ? (
-              <View className="gap-5 mb-2">
-                <Text className="font-display text-fg" style={{ fontSize: 30, lineHeight: 36 }}>{thread.title}</Text>
-                <LabeledInput
-                  label="Next step"
-                  value={editNextStep}
-                  onChangeText={setEditNextStep}
-                  placeholder="Call the plumber…"
-                  autoFocus
-                />
-              </View>
-            ) : isEditing ? (
+            {isEditing ? (
               <View className="gap-5 mb-2">
                 <TextInput
                   value={editTitle}
@@ -608,7 +587,7 @@ export default function ThreadScreen() {
 
           {!isEditing && (
             <>
-              {leftOff || step ? (
+              {leftOff || step || canAddStep ? (
                 <MotiView {...enter.rise(1)} className="px-6 mt-6 gap-5">
                   {leftOff ? (
                     <View className="pl-4" style={{ borderLeftWidth: 2, borderLeftColor: colors.accent + '73' }}>
@@ -619,22 +598,25 @@ export default function ThreadScreen() {
                     </View>
                   ) : null}
                   {step ? (
-                    <View className="flex-row items-center p-4 gap-3" style={{ backgroundColor: colors.step, borderRadius: 17 }}>
-                      {model === 'steps' ? (
-                        <View className="py-2">
-                          <DoneCheck empty size={28} onDone={handleStepDone} label="Mark next step done" restColor={colors.bg} />
-                        </View>
-                      ) : null}
-                      <Pressable className="flex-1 flex-row items-center gap-2" accessibilityRole="button"
-                        accessibilityLabel={`Edit next step. ${step}`} onPress={() => startEditing(true)} style={{ minHeight: 46 }}>
+                    <View className="pl-4 pr-2 py-3" style={{ backgroundColor: colors.step, borderRadius: 17 }}>
+                      <View className="flex-row items-center gap-2">
                         <View className="flex-1">
                           <Eyebrow tone={colors.accent} className="mb-0.5">{asReminder ? 'Remember to' : 'Next step'}</Eyebrow>
                           <Text className="font-sans-semi" style={{ fontSize: 17, letterSpacing: -0.3, color: colors.fg }}>
                             {step}
                           </Text>
                         </View>
-                        <Icon name="pencil" size={17} color={colors.accent} />
-                      </Pressable>
+                        {focused && <StepEditor key={thread.id} thread={thread} />}
+                      </View>
+                      {model === 'steps' ? (
+                        <View className="self-start mt-3">
+                          <MarkDoneButton step={step} onDone={handleStepDone} />
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : canAddStep && focused ? (
+                    <View className="self-start">
+                      <StepEditor key={thread.id} thread={thread} />
                     </View>
                   ) : null}
                 </MotiView>
@@ -687,7 +669,7 @@ export default function ThreadScreen() {
                       className="flex-row flex-1 items-center justify-end pr-3 gap-2" style={{ minHeight: 44 }}>
                       <CheckCheck size={19} color={colors.fgSecondary} />
                       <Text className="font-sans-medium text-fg-secondary shrink" style={{ fontSize: 14 }}>
-                        {recurring ? 'Done for now' : model === 'steps' ? 'Finish thread' : 'Done'}
+                        {recurring ? 'Done for now' : model === 'steps' ? 'Finish thread' : 'Mark as done'}
                       </Text>
                     </Pressable>
                   )
