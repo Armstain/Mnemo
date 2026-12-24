@@ -4,7 +4,7 @@ import { Text } from '@/components/ui/Text';
 import { MotiView } from 'moti';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle } from 'react-native-svg';
 
 import { Card, useSurfaceStyle } from '@/components/ui/Card';
 import { FocusPill } from '@/components/ui/FocusPill';
@@ -18,7 +18,10 @@ import { Eyebrow } from '@/components/ui/Eyebrow';
 import { ThreadList, ThreadRow } from '@/components/ui/ThreadRow';
 import { OpenRing } from '@/components/ui/ThreadRing';
 import { formatReminder, nextOccurrence, resumeOrder, resumeReason, type ResumeReason } from '@/lib/when';
-import { NAV_CLEARANCE } from '@/components/ui/nav-layout';
+import { NAV_BAR_HEIGHT, CENTER_BUTTON_RISE, navBottom } from '@/components/ui/nav-layout';
+import { useHoldHint, retireHoldHint } from '@/hooks/use-hold-hint';
+import { useCaptureActive } from '@/hooks/use-capture-active';
+import { useLocalDay } from '@/hooks/use-local-day';
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { useThemeColors } from '@/hooks/use-theme';
 import { useAiProblem, useAiProblemDetail, type AiProblem } from '@/lib/ai-mode';
@@ -26,7 +29,7 @@ import { usePreferences } from '@/lib/preferences';
 import { formatCompactDistance, DAY_MS } from '@/utils/time';
 import { entryText } from '@/lib/threads';
 import { ResumeStep } from '@/components/ui/ResumeStep';
-import { sameWords } from '@/utils/text';
+import { withoutLead, withoutStep } from '@/utils/text';
 import { useCategories } from '@/hooks/use-categories';
 import { useEnter } from '@/hooks/use-enter';
 import { useReduceMotion } from '@/hooks/use-accessibility-motion';
@@ -92,7 +95,10 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
   const category = categories[item.category];
   const { getEntries } = useMnemoStore();
   const latest = getEntries(item.id).find((entry) => entryText(entry).trim());
-  const note = latest ? entryText(latest).trim() : item.whereLeftOff?.trim() || item.content.trim();
+  const raw = latest ? entryText(latest).trim() : item.whereLeftOff?.trim() || item.content.trim();
+  const note = withoutLead(raw, item.title);
+  const preview = withoutStep(note, item.nextStep);
+  const CategoryIcon = category.icon;
   const chip = reason ? reasonChip(reason, !!item.repeat, place) : null;
   const reduceMotion = useReduceMotion();
   const cardRef = React.useRef<View>(null);
@@ -111,13 +117,12 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
           from: { x, y, width, height },
           titleFrom: { x: tx, y: ty, width: tw, height: th },
           title: item.title,
-          chip: chip?.label,
+          chip: reason?.kind === 'recent' ? undefined : chip?.label,
         });
         openThread(item.id);
       });
     });
   };
-  const chipTone = reason?.kind === 'missed' ? colors.onHero : colors.heroAccent;
   // A reminder further off than the chip covers still shows, in place of the age.
   const dueAt = item.dueDate ? nextOccurrence(item.dueDate, item.repeat) : undefined;
   const aside =
@@ -128,84 +133,51 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
       : `${item.status === 'paused' ? 'Paused' : category.label} · ${formatCompactDistance(item.updatedAt)}`;
 
   return (
-    // Lifted off the page by a shadow in its own colour; the card inside clips.
     <View
       ref={cardRef}
       collapsable={false}
-      className="mb-7"
+      className="mb-5"
       style={{
-        borderRadius: 30,
-        // Android draws elevation only under a filled view.
-        backgroundColor: colors.hero,
-        shadowColor: colors.hero,
-        shadowOpacity: 0.35,
-        shadowRadius: 22,
-        shadowOffset: { width: 0, height: 12 },
-        elevation: 10,
+        backgroundColor: colors.hero, borderRadius: 24, shadowColor: colors.hero,
+        shadowOpacity: 0.13, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }, elevation: 4,
       }}
     >
-      <View
-        className="overflow-hidden"
-        style={{ backgroundColor: colors.hero, borderRadius: 30, borderWidth: 1, borderColor: colors.heroSoft }}
-      >
-        {/* Light in the room: a soft glow from the top left, so the card
-            reads as lit rather than as a flat slab. */}
-        <Svg pointerEvents="none" width="100%" height="100%" style={{ position: 'absolute' }}>
-          <Defs>
-            <RadialGradient id="resume-glow" cx="12%" cy="0%" rx="95%" ry="110%">
-              <Stop offset="0" stopColor={colors.heroAccent} stopOpacity={0.22} />
-              <Stop offset="0.55" stopColor={colors.heroAccent} stopOpacity={0.05} />
-              <Stop offset="1" stopColor={colors.heroAccent} stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
-          <Rect width="100%" height="100%" fill="url(#resume-glow)" />
-        </Svg>
-
-        {/* The mark, oversized and cropped off the corner. */}
-        <View pointerEvents="none" style={{ position: 'absolute', top: -40, right: -36, opacity: 0.1 }}>
-          <OpenRing size={160} color={colors.onHero} core={false} weight={0.11} />
-        </View>
-
-        <View className="p-5">
+      <View style={{ backgroundColor: colors.hero, borderRadius: 24, overflow: 'hidden' }}>
+        <ResumeLines />
+        <View style={{ padding: 22 }}>
           <Pressable onPress={open} accessibilityRole="button" className="active:opacity-95">
-            <View className="flex-row items-center justify-between" style={{ gap: 8 }}>
-              {chip ? (
-                <View className="flex-row items-center rounded-full px-3 h-7 shrink" style={{ backgroundColor: colors.heroSoft }}>
-                  <Icon name={chip.icon} size={13} color={chipTone} stroke={2} />
-                  <Text className="font-sans-semi text-sm ml-1.5" style={{ color: chipTone }} numberOfLines={1}>
-                    {chip.label}
-                  </Text>
-                </View>
-              ) : (
-                <View />
-              )}
-              <Text className="font-sans text-sm shrink" style={{ color: colors.onHeroMuted }} numberOfLines={1}>
-                {aside}
+            <View className="flex-row items-center gap-2">
+              {chip && reason?.kind !== 'recent' ? (
+                <Icon name={chip.icon} size={16} color="#c3e2d1" />
+              ) : <CategoryIcon size={16} color="#c3e2d1" strokeWidth={1.8} />}
+              <Text className="font-sans-medium text-sm flex-1" style={{ color: '#c3e2d1', lineHeight: 20 }}>
+                {chip && reason?.kind !== 'recent' ? chip.label + ' · ' : ''}{aside}
               </Text>
             </View>
-
-            <View ref={titleRef} className="mt-3.5" collapsable={false}>
-              <Text className="font-display leading-tight" style={{ color: colors.onHero, fontSize: 24 }} numberOfLines={2}>
+            <View ref={titleRef} className="mt-4" collapsable={false}>
+              <Text className="font-display leading-tight" style={{ color: colors.onHero, fontSize: 25.5, letterSpacing: -0.85 }} numberOfLines={2}>
                 {item.title}
               </Text>
             </View>
-            {note && !sameWords(note, item.title) ? (
-              <Text className="font-sans text-body leading-snug mt-2" style={{ color: colors.onHeroMuted }} numberOfLines={3}>
-                {note}
+            {preview ? (
+              <Text className="font-sans text-body leading-snug mt-1.5" style={{ color: '#dde9dd' }} numberOfLines={3}>
+                {preview}
               </Text>
             ) : null}
           </Pressable>
 
-          <View className="flex-row items-center pt-3.5 mt-4" style={{ borderTopWidth: 1, borderTopColor: colors.heroSoft, gap: 12 }}>
-            <ResumeStep key={item.id} item={item} note={note} />
+          <View className="flex-row items-center pt-3.5 mt-5" style={{ borderTopWidth: 1, borderTopColor: '#ffffff34', gap: 6 }}>
+            <ResumeStep key={item.id} item={item} note={preview} />
             <Pressable
               onPress={open}
               accessibilityRole="button"
               accessibilityLabel={`Resume ${item.title}`}
-              className="w-12 h-12 rounded-full items-center justify-center"
-              style={{ backgroundColor: colors.onHero }}
+              hitSlop={4}
+              className="flex-row gap-1.5 rounded-full items-center justify-center px-3"
+              style={{ backgroundColor: '#f7f5e9', minHeight: 39 }}
             >
-              <Icon name="play" size={18} stroke={2.2} color={colors.hero} />
+              <Text className="font-sans-semi" style={{ fontSize: 14, color: '#113a2a' }}>Resume</Text>
+              <Icon name="arrowRight" size={16} stroke={2} color="#113a2a" />
             </Pressable>
           </View>
         </View>
@@ -213,6 +185,22 @@ function ResumeCard({ item, reason, place }: { item: MnemoItem; reason: ResumeRe
     </View>
   );
 }
+
+const ResumeLines = React.memo(function ResumeLines() {
+  return (
+    <Svg width={196} height={150} pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0 }}>
+      {Array.from({ length: 16 }, (_, index) => {
+        const radius = 48 + index * 5.8;
+        return (
+          <Circle key={index} cx={155} cy={9} r={radius} stroke="#9de3ba" strokeWidth={0.95}
+            opacity={0.8 * (0.27 - index * 0.009)} fill="none" strokeDasharray={[radius * 2.48, 900]}
+            transform={`rotate(${9 + index * 2.6} 155 9)`} />
+        );
+      })}
+      <Circle cx={131} cy={14} r={12} fill="#abebc7" opacity={0.14} />
+    </Svg>
+  );
+});
 
 /** The right-hand word on a "while you were away" row: why it's listed. */
 function awayTrailing(row: AwayRow): { label: string; tone?: 'error' | 'accent' } {
@@ -236,6 +224,9 @@ const AI_PROBLEM_TEXT: Record<AiProblem, string> = {
 
 export function PulseHome() {
   const enter = useEnter();
+  const holdHint = useHoldHint();
+  const capturing = useCaptureActive();
+  const localDay = useLocalDay();
   const aiProblem = useAiProblem();
   const aiProblemText = useAiProblemDetail() ?? (aiProblem ? AI_PROBLEM_TEXT[aiProblem] : '');
   const reminderBanner = useReminderSetupBanner();
@@ -264,17 +255,11 @@ export function PulseHome() {
   const reason: ResumeReason = latestItem ? resumeReason(latestItem, { focusId: focusThreadId }) : null;
   const atPlaces = routines;
   // Back after days away: what came and went, and what's waiting (lib/away.ts).
-  const { since: awaySince, presented: awayPresented, markPresented, dismiss: dismissAway } = useAwaySince();
+  const { since: awaySince, dismiss: dismissAway } = useAwaySince();
   // Cheap (a pass over the threads); the React Compiler memoizes it.
   const away = awaySince !== null && items.length > 0 ? awayDigest(items, entries, awaySince, now, latestItem?.id) : null;
-  // The first time Home shows after a return, the full welcome page opens
-  // over it, once. Closing it leaves the short version here.
+  // Leave capture available on return. The recap opens only on request.
   const hasAway = away !== null;
-  React.useEffect(() => {
-    if (!hasAway || awayPresented) return;
-    markPresented();
-    router.push(welcomeHref);
-  }, [hasAway, awayPresented, markPresented]);
   // The next few of the same ranking, so the order is visible, not just its
   // winner. While "while you were away" lists what's waiting, it takes their place.
   const upNext = away ? [] : activeItems.filter((t) => t.id !== latestItem?.id).slice(0, UP_NEXT_LIMIT);
@@ -288,273 +273,257 @@ export function PulseHome() {
     .sort((a, b) => a.at - b.at);
   const dueSoon = (i: MnemoItem) => !!i.dueDate && i.dueDate < now + COMING_UP_DAYS * DAY_MS;
 
-  const openCount = activeItems.length;
-  const dueThisWeek = activeItems.filter((i) => i.dueDate && i.dueDate < now + COMING_UP_DAYS * DAY_MS).length;
-  const summary =
-    openCount === 0
-      ? ''
-      : `${openCount === 1 ? 'One thread' : numberWord(openCount)} open` +
-        (dueThisWeek > 0 ? `, ${numberWord(dueThisWeek).toLowerCase()} due this week.` : '.');
-
   const { name } = usePreferences();
-  const greeting = React.useMemo(() => {
-    if (hasAway) return name ? `Welcome back, ${name}` : 'Welcome back';
-    const hour = new Date().getHours();
-    if (hour < 5) return name ? `Still up, ${name}?` : 'Still up?';
-    const part = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-    return name ? `${part}, ${name}` : part;
-  }, [name, hasAway]);
-  const today = React.useMemo(
-    () => new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }),
-    [],
+  const hour = new Date().getHours();
+  const greeting = hasAway ? 'Welcome back' : hour < 5 ? 'Still up' :
+    hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const punctuation = !hasAway && hour < 5 ? '?' : '.';
+  const week = (
+    <Pressable onPress={() => router.push(reviewHref)} accessibilityRole="button"
+      className="flex-row items-center h-11 gap-1 active:opacity-70">
+      <Text className="font-sans-semi" style={{ color: colors.accent, fontSize: 14 }}>Your week</Text>
+      <Icon name="chevronRight" size={16} color={colors.accent} stroke={2} />
+    </Pressable>
   );
+  const today = new Date(localDay).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
   return (
-    <ScrollView
-      keyboardShouldPersistTaps="handled"
-      className="flex-1"
-      showsVerticalScrollIndicator={false}
-      // Clear the edge-to-edge nav bar plus the FAB stack floating above it.
-      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + NAV_CLEARANCE }}
-    >
-      <MotiView
-        {...enter.rise(0)}
-        className="px-6 mb-5"
-        style={{ paddingTop: Math.max(insets.top + 8, 20) }}
+    <View style={{ flex: 1, marginBottom: navBottom(insets.bottom) + NAV_BAR_HEIGHT + CENTER_BUTTON_RISE }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        className="flex-1"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 16 }}
       >
-        <View className="flex-row items-center justify-between mb-1">
-          <Text className="font-sans-medium text-sm" style={{ color: colors.fgTertiary }}>
-            {today}
-          </Text>
-          <IconButton icon="settings" label="Open settings" variant="bare" onPress={() => router.push(settingsHref)} />
-        </View>
-        <Text
-          className="font-display leading-tight"
-          style={{ color: colors.fg, fontSize: 30, letterSpacing: -0.4 }}
-          numberOfLines={2}
+        <MotiView
+          {...enter.rise(0)}
+          className="px-6 mb-6"
+          style={{ paddingTop: Math.max(insets.top + 10, 20) }}
         >
-          {greeting}
-        </Text>
-        {/* How much is open, and one tap to the week. */}
-        {summary || items.length > 0 ? (
-          <View className="flex-row items-center justify-between mt-1" style={{ gap: 12 }}>
-            <Text
-              className="font-quote text-body leading-relaxed shrink"
-              style={{ color: colors.fgSecondary }}
-              numberOfLines={away ? 3 : 1}
-            >
-              {away ? `Away ${awayFor(away.days)}. ${away.line}` : summary}
+          <View className="flex-row items-center gap-2.5 mb-1">
+            <OpenRing size={23} color={colors.accent} weight={0.15} />
+            <Text className="font-sans-medium flex-1" style={{ fontSize: 14, color: colors.fgSecondary }}>
+              {today}
             </Text>
-            {items.length > 0 ? (
-              <Pressable
-                onPress={() => router.push(reviewHref)}
-                accessibilityRole="button"
-                accessibilityLabel="Your week"
-                hitSlop={8}
-                className="flex-row items-center h-11 active:opacity-70"
-              >
-                <Text className="font-sans-semi text-sm" style={{ color: colors.accent }}>
-                  Your week
-                </Text>
-                <Icon name="chevronRight" size={14} color={colors.accent} stroke={2} />
-              </Pressable>
-            ) : null}
+            <IconButton icon="settings" label="Open settings" variant="bare" onPress={() => router.push(settingsHref)} />
           </View>
-        ) : null}
-        {focusThread ? (
-          <FocusPill
-            className="mt-4"
-            onPress={() => openThread(focusThread.id)}
-            label={`Quick captures go to ${focusThread.title}. Open it.`}
-            onStop={() => setFocusThread(null)}
-            stopLabel="Stop sending quick captures there"
-          >
-            Capturing into <Text className="font-sans-semi">{focusThread.title}</Text>
-          </FocusPill>
-        ) : null}
-        {banner ? <HomeBanner {...banner} /> : null}
-        {/* Gemini stopped answering for a reason the person can fix. */}
-        {aiProblem ? (
-          <Pressable
-            onPress={() => router.push(settingsHref)}
-            accessibilityRole="button"
-            accessibilityLabel={`${aiProblemText} Open settings.`}
-            className="flex-row items-center rounded-lg px-4 py-3 mt-4 active:opacity-80"
-            style={surface}
-          >
-            <Icon name="sparkles" size={16} color={colors.accentWarm} />
-            <Text className="flex-1 font-sans text-sm leading-snug mx-3" style={{ color: colors.fgSecondary }}>
-              {aiProblemText}
-            </Text>
-            <Text className="font-sans-semi text-sm" style={{ color: colors.accent }}>
-              Fix
-            </Text>
-          </Pressable>
-        ) : null}
-      </MotiView>
-
-      <View className="px-5">
-        {latestItem ? (
-          <MotiView {...enter.rise(1)}>
-            <ResumeCard
-              item={latestItem}
-              reason={reason}
-              place={placeOf(latestItem)}
-            />
-          </MotiView>
-        ) : (
-          <MotiView {...enter.rise(1)}>
-            <Card variant="surface" pad="lg" animated={false} className="mb-9">
-              <Text className="font-display text-title leading-tight mb-2" style={{ color: colors.fg }}>
-                Nothing in progress
+          <Text className="font-display leading-tight" style={{ color: colors.fg, fontSize: 33, letterSpacing: -1.32 }} numberOfLines={2}>
+            {greeting}{name ? ', ' : punctuation}
+            {name ? <Text className="font-quote" style={{ color: colors.accent, fontSize: 35 }}>{name}{punctuation}</Text> : null}
+          </Text>
+          {away ? (
+            <Pressable accessibilityRole="button" onPress={() => router.push(welcomeHref)} className="flex-row items-center mt-2 gap-2" style={{ minHeight: 44 }}>
+              <Text className="flex-1 font-quote text-body" style={{ color: colors.fgSecondary }}>
+                Away {awayFor(away.days)}. {away.line}
               </Text>
-              <Text className="font-sans text-sm leading-relaxed mb-5" style={{ color: colors.fgSecondary }}>
-                Capture a thought with the + button, or hold it to start recording straight away. It lands here, ready to pick back up.
-              </Text>
-              <View className="flex-row gap-2">
-                <Button variant="primary" icon="mic" className="flex-1" onPress={() => router.push(dumpHref())}>
-                  Record
-                </Button>
-                <Button variant="quiet" icon="pencil" className="flex-1" onPress={() => router.push(captureHref())}>
-                  Write
-                </Button>
-              </View>
-            </Card>
-          </MotiView>
-        )}
-
-        {/* While you were away: what's waiting, across everything */}
-        {away && (away.rows.length > 0 || away.ideas > 0) ? (
-          <MotiView {...enter.rise(2)} {...enter.reflow()} className="mb-7">
-            <Eyebrow
-              action={away.total > away.rows.length ? `All ${away.total + (away.ideas > 0 ? away.ideas : 0)}` : 'See all'}
-              onAction={() => router.push(welcomeHref)}
+              <Text className="font-sans-semi text-sm" style={{ color: colors.accent }}>Review</Text>
+              <Icon name="chevronRight" color={colors.accent} size={16} />
+            </Pressable>
+          ) : null}
+          {focusThread ? (
+            <FocusPill
+              className="mt-4"
+              onPress={() => openThread(focusThread.id)}
+              label={`Quick captures go to ${focusThread.title}. Open it.`}
+              onStop={() => setFocusThread(null)}
+              stopLabel="Stop sending quick captures there"
             >
-              While you were away
-            </Eyebrow>
-            {away.rows.length > 0 ? (
-              <ThreadList>
-                {away.rows.map((row, i, shown) => {
-                  const t = awayTrailing(row);
-                  return (
-                    <ThreadRow
-                      key={row.item.id}
-                      item={row.item}
-                      index={i}
-                      onPress={() => openThread(row.item.id)}
-                      detail={row.text}
-                      trailing={t.label}
-                      trailingTone={t.tone === 'error' ? colors.error : t.tone === 'accent' ? colors.accent : undefined}
-                      last={i === shown.length - 1}
-                    />
-                  );
-                })}
-              </ThreadList>
-            ) : null}
-            {away.ideas > 0 ? (
-              <Pressable
-                onPress={() => router.push(libraryHref('ideas'))}
-                accessibilityRole="button"
-                accessibilityLabel={`${away.ideas} ${away.ideas === 1 ? 'idea' : 'ideas'} kept. Open them.`}
-                className="flex-row items-center h-11 mt-2 active:opacity-70"
-              >
-                <Icon name="sparkles" size={15} color={colors.accentWarm} />
-                <Text className="flex-1 font-sans text-sm ml-2" style={{ color: colors.fgSecondary }}>
-                  {away.ideas === 1 ? 'One idea' : `${numberWord(away.ideas)} ideas`} kept for later
-                </Text>
-                <Icon name="chevronRight" size={14} color={colors.accent} stroke={2} />
-              </Pressable>
-            ) : null}
+              Capturing into <Text className="font-sans-semi">{focusThread.title}</Text>
+            </FocusPill>
+          ) : null}
+          {banner ? <HomeBanner {...banner} /> : null}
+          {/* Gemini stopped answering for a reason the person can fix. */}
+          {aiProblem ? (
             <Pressable
-              onPress={dismissAway}
+              onPress={() => router.push(settingsHref)}
               accessibilityRole="button"
-              accessibilityLabel="Got it. Put away what's waiting until next time."
-              hitSlop={8}
-              className="self-start flex-row items-center h-11 active:opacity-70"
+              accessibilityLabel={`${aiProblemText} Open settings.`}
+              className="flex-row items-center rounded-lg px-4 py-3 mt-4 active:opacity-80"
+              style={surface}
             >
-              <Icon name="check" size={15} color={colors.accent} stroke={2.2} />
-              <Text className="font-sans-semi text-sm ml-1.5" style={{ color: colors.accent }}>
-                Got it
+              <Icon name="sparkles" size={16} color={colors.accentWarm} />
+              <Text className="flex-1 font-sans text-sm leading-snug mx-3" style={{ color: colors.fgSecondary }}>
+                {aiProblemText}
+              </Text>
+              <Text className="font-sans-semi text-sm" style={{ color: colors.accent }}>
+                Fix
               </Text>
             </Pressable>
-          </MotiView>
-        ) : null}
+          ) : null}
+        </MotiView>
 
-        {/* Up next: the rest of the same ranking */}
-        {upNext.length > 0 && (
-          <MotiView {...enter.rise(2)} {...enter.reflow()} className="mb-7">
-            <Eyebrow
-              action={openCount > 1 + upNext.length ? `See all ${openCount}` : undefined}
-              onAction={() => router.push(libraryHref())}
-            >
-              Up next
-            </Eyebrow>
-            <ThreadList>
-              {upNext.map((item, i, shown) => (
-                <ThreadRow
-                  key={item.id}
-                  item={item}
-                  index={i}
-                  onPress={() => openThread(item.id)}
-                  trailing={dueSoon(item) ? formatReminder(item.dueDate!) : undefined}
-                  trailingTone={dueSoon(item) ? ((item.dueDate ?? 0) < now ? colors.error : colors.accent) : undefined}
-                  last={i === shown.length - 1}
-                />
-              ))}
-            </ThreadList>
-          </MotiView>
-        )}
+        <View className="px-5">
+          {latestItem ? (
+            <MotiView {...enter.rise(1)}>
+              <ResumeCard
+                item={latestItem}
+                reason={reason}
+                place={placeOf(latestItem)}
+              />
+            </MotiView>
+          ) : (
+            <MotiView {...enter.rise(1)}>
+              <Card variant="surface" pad="lg" animated={false} className="mb-9">
+                <Text className="font-display text-title leading-tight mb-2" style={{ color: colors.fg }}>
+                  Nothing in progress
+                </Text>
+                <Text className="font-sans text-sm leading-relaxed mb-5" style={{ color: colors.fgSecondary }}>
+                  Capture a thought with the + button, or hold it to start recording straight away. It lands here, ready to pick back up.
+                </Text>
+                <View className="flex-row gap-2">
+                  <Button variant="primary" icon="mic" className="flex-1" onPress={() => router.push(dumpHref())}>
+                    Record
+                  </Button>
+                  <Button variant="quiet" icon="pencil" className="flex-1" onPress={() => router.push(captureHref())}>
+                    Write
+                  </Button>
+                </View>
+              </Card>
+            </MotiView>
+          )}
 
-        {/* At places: routines waiting for their place, and today's that are done */}
-        {atPlaces.length > 0 && (
-          <MotiView {...enter.rise(2)} {...enter.reflow()} className="mb-7">
-            <Eyebrow>At places</Eyebrow>
-            <ThreadList>
-              {atPlaces.map(({ item, state }, i, shown) => {
-                const row = routineRow(state, item, placeOf(item), now);
-                return (
+          {!upNext.length && items.length > 0 ? <View className="self-end">{week}</View> : null}
+
+          {/* While you were away: what's waiting, across everything */}
+          {away && (away.rows.length > 0 || away.ideas > 0) ? (
+            <MotiView {...enter.rise(2)} {...enter.reflow()} className="mb-7">
+              <Eyebrow
+                action={away.total > away.rows.length ? `All ${away.total + (away.ideas > 0 ? away.ideas : 0)}` : 'See all'}
+                onAction={() => router.push(welcomeHref)}
+              >
+                While you were away
+              </Eyebrow>
+              {away.rows.length > 0 ? (
+                <ThreadList>
+                  {away.rows.map((row, i, shown) => {
+                    const t = awayTrailing(row);
+                    return (
+                      <ThreadRow
+                        key={row.item.id}
+                        item={row.item}
+                        index={i}
+                        onPress={() => openThread(row.item.id)}
+                        detail={row.text}
+                        trailing={t.label}
+                        trailingTone={t.tone === 'error' ? colors.error : t.tone === 'accent' ? colors.accent : undefined}
+                        last={i === shown.length - 1}
+                      />
+                    );
+                  })}
+                </ThreadList>
+              ) : null}
+              {away.ideas > 0 ? (
+                <Pressable
+                  onPress={() => router.push(libraryHref('ideas'))}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${away.ideas} ${away.ideas === 1 ? 'idea' : 'ideas'} kept. Open them.`}
+                  className="flex-row items-center h-11 mt-2 active:opacity-70"
+                >
+                  <Icon name="sparkles" size={15} color={colors.accentWarm} />
+                  <Text className="flex-1 font-sans text-sm ml-2" style={{ color: colors.fgSecondary }}>
+                    {away.ideas === 1 ? 'One idea' : `${numberWord(away.ideas)} ideas`} kept for later
+                  </Text>
+                  <Icon name="chevronRight" size={14} color={colors.accent} stroke={2} />
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={dismissAway}
+                accessibilityRole="button"
+                accessibilityLabel="Got it. Put away what's waiting until next time."
+                hitSlop={8}
+                className="self-start flex-row items-center h-11 active:opacity-70"
+              >
+                <Icon name="check" size={15} color={colors.accent} stroke={2.2} />
+                <Text className="font-sans-semi text-sm ml-1.5" style={{ color: colors.accent }}>
+                  Got it
+                </Text>
+              </Pressable>
+            </MotiView>
+          ) : null}
+
+          {/* Up next: the rest of the same ranking */}
+          {upNext.length > 0 && (
+            <MotiView {...enter.rise(2)} {...enter.reflow()} className="mb-7">
+              <View className="flex-row items-center justify-between px-1">
+                <Text className="font-display text-fg" style={{ fontSize: 22, letterSpacing: -0.65 }}>Up next</Text>
+                {week}
+              </View>
+              <ThreadList>
+                {upNext.map((item, i, shown) => (
                   <ThreadRow
                     key={item.id}
                     item={item}
                     index={i}
                     onPress={() => openThread(item.id)}
-                    detail={row.detail}
-                    trailing={row.trailing}
-                    trailingTone={row.done ? undefined : state.state === 'waiting' && state.next === 0 ? colors.accent : undefined}
+                    trailing={dueSoon(item) ? formatReminder(item.dueDate!) : undefined}
+                    trailingTone={dueSoon(item) ? ((item.dueDate ?? 0) < now ? colors.error : colors.hueClay) : undefined}
                     last={i === shown.length - 1}
                   />
-                );
-              })}
-            </ThreadList>
-          </MotiView>
-        )}
+                ))}
+              </ThreadList>
+            </MotiView>
+          )}
 
-        {/* Coming up: dates not already shown above */}
-        {comingUp.length > 0 && (
-          <MotiView {...enter.rise(3)} {...enter.reflow()} className="mb-8">
-            <Eyebrow
-              action={comingUp.length > COMING_UP_LIMIT ? `All ${comingUp.length}` : undefined}
-              onAction={() => router.push(libraryHref())}
-            >
-              Coming up
-            </Eyebrow>
-            <ThreadList>
-              {comingUp.slice(0, COMING_UP_LIMIT).map(({ item, at, step }, i, shown) => (
-                <ThreadRow
-                  key={`${item.id}:${at}`}
-                  item={item}
-                  index={i}
-                  onPress={() => openThread(item.id)}
-                  detail={step}
-                  trailing={formatReminder(at)}
-                  trailingTone={at < now ? colors.error : colors.accent}
-                  last={i === shown.length - 1}
-                />
-              ))}
-            </ThreadList>
-          </MotiView>
-        )}
-      </View>
-    </ScrollView>
+          {/* At places: routines waiting for their place, and today's that are done */}
+          {atPlaces.length > 0 && (
+            <MotiView {...enter.rise(2)} {...enter.reflow()} className="mb-7">
+              <Eyebrow>At places</Eyebrow>
+              <ThreadList>
+                {atPlaces.map(({ item, state }, i, shown) => {
+                  const row = routineRow(state, item, placeOf(item), now);
+                  return (
+                    <ThreadRow
+                      key={item.id}
+                      item={item}
+                      index={i}
+                      onPress={() => openThread(item.id)}
+                      detail={row.detail}
+                      trailing={row.trailing}
+                      trailingTone={row.done ? undefined : state.state === 'waiting' && state.next === 0 ? colors.accent : undefined}
+                      last={i === shown.length - 1}
+                    />
+                  );
+                })}
+              </ThreadList>
+            </MotiView>
+          )}
+
+          {/* Coming up: dates not already shown above */}
+          {comingUp.length > 0 && (
+            <MotiView {...enter.rise(3)} {...enter.reflow()} className="mb-8">
+              <Eyebrow
+                action={comingUp.length > COMING_UP_LIMIT ? `All ${comingUp.length}` : undefined}
+                onAction={() => router.push(libraryHref())}
+              >
+                Coming up
+              </Eyebrow>
+              <ThreadList>
+                {comingUp.slice(0, COMING_UP_LIMIT).map(({ item, at, step }, i, shown) => (
+                  <ThreadRow
+                    key={`${item.id}:${at}`}
+                    item={item}
+                    index={i}
+                    onPress={() => openThread(item.id)}
+                    detail={step}
+                    trailing={formatReminder(at)}
+                    trailingTone={at < now ? colors.error : colors.accent}
+                    last={i === shown.length - 1}
+                  />
+                ))}
+              </ThreadList>
+            </MotiView>
+          )}
+        </View>
+      </ScrollView>
+      {holdHint && (
+        <Pressable onPress={retireHoldHint} disabled={capturing} accessibilityRole="button"
+          accessibilityLabel="Hold plus to record. Dismiss hint"
+          className="self-center flex-row items-center justify-center h-11 mb-2 gap-1"
+          style={{ opacity: capturing ? 0 : 1 }}>
+          <Icon name="mic" size={15} color={colors.accent} />
+          <Text className="font-sans-medium text-sm" style={{ color: colors.accent }}>Hold + to record</Text>
+        </Pressable>
+      )}
+    </View>
   );
 }

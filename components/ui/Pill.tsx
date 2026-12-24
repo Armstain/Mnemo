@@ -9,6 +9,7 @@ import { Animated, usePressScale } from '@/hooks/use-press-scale';
 
 interface PillProps {
   children: React.ReactNode;
+  label?: string;
   /** Hex color driving fill/border/text; defaults to the theme's secondary text color. */
   tone?: string;
   size?: 'sm' | 'md' | 'lg';
@@ -29,12 +30,13 @@ interface PillProps {
 const SIZE_CLASS: Record<NonNullable<PillProps['size']>, string> = {
   sm: 'h-[22px] px-2 gap-1.5',
   md: 'h-7 px-[11px] gap-1.5',
-  lg: 'h-9 px-3.5 gap-1.5',
+  lg: 'h-8 px-2.5 gap-1.5',
 };
 
 /** The one chip: a status label or, with `selected`, a choice. Callers supply the colour (a category hue, `colors.accent`). */
 export function Pill({
   children,
+  label,
   tone,
   size = 'md',
   dot,
@@ -62,8 +64,8 @@ export function Pill({
   const softChoice = soft && isChoice;
   const bg = softChoice
     ? selected
-      ? colors.accentSoft
-      : colors.surface
+      ? colors.step
+      : 'transparent'
     : selected
       ? resolvedTone
       : isOutline
@@ -74,8 +76,8 @@ export function Pill({
   const hasOutlineBorder = isOutline && !selected;
   const borderColor = softChoice
     ? selected
-      ? `${resolvedTone}40`
-      : colors.border
+      ? 'transparent'
+      : colors.divider
     : selected
       ? 'transparent'
       : hasOutlineBorder
@@ -111,6 +113,8 @@ export function Pill({
     return (
       <Pressable
         onPress={handlePress}
+        accessibilityLabel={label}
+        hitSlop={{ top: 6, bottom: 6 }}
         onPressIn={press.onPressIn}
         onPressOut={press.onPressOut}
         accessibilityRole="button"

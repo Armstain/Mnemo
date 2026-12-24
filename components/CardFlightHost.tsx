@@ -34,10 +34,10 @@ import { EASE_OUT } from '@/utils/motion';
 /** The whole flight. Long enough to follow the title, short enough not to wait on. */
 const FLIGHT_MS = 480;
 /** The card's own size and corner, as PulseHome draws it. */
-const CARD_RADIUS = 30;
-const CARD_TITLE_SIZE = 24;
-const THREAD_TITLE_SIZE = 32;
-const THREAD_TITLE_TRACKING = -0.4;
+const CARD_RADIUS = 24;
+const CARD_TITLE_SIZE = 25.5;
+const THREAD_TITLE_SIZE = 31;
+const THREAD_TITLE_TRACKING = -1.15;
 
 export function CardFlightHost() {
   const [flight, setFlight] = React.useState<(Flight & { key: number }) | null>(null);
@@ -170,7 +170,7 @@ function FlightView({ flight, onGone }: { flight: Flight; onGone: () => void }) 
       {/* Two copies: on the card's line width as it leaves, on the thread
           title's as it lands (before the scale), crossfading on the way. */}
       <Animated.View style={[styles.title, titleStyle]}>
-        <Animated.View style={[{ width: titleFrom.width }, onHeroInk]}>{title(colors.onHero, 0)}</Animated.View>
+        <Animated.View style={[{ width: titleFrom.width }, onHeroInk]}>{title(colors.onHero, -0.85)}</Animated.View>
         {/* The thread title's width and tracking, before the scale. */}
         <Animated.View style={[styles.landing, { width: targetWidth / scale }, paperInk]}>
           {title(colors.fg, THREAD_TITLE_TRACKING / scale)}

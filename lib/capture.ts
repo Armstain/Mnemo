@@ -90,6 +90,8 @@ export interface NoteInput {
   images?: Block[];
   links?: string[];
   title?: string;
+  /** A title explicitly entered in Write, distinct from a link preview. */
+  customTitle?: string;
   audio?: string[];
   place?: Pick<PlaceReminder, 'placeId' | 'on' | 'repeat' | 'days'>;
   store: CaptureStore;
@@ -171,7 +173,8 @@ function prepareNote(source: Entry['source'], params: NoteInput, localOnly: bool
     const fallback =
       checklist.length > 0 ? 'Checklist' : images.length > 0 ? 'Photo' : source === 'voice' ? 'Voice note' : 'Quick note';
     return {
-      title: (reading.title || params.title?.trim() || fallback).slice(0, 80),
+      title: (params.customTitle?.trim() || reading.title || params.title?.trim() || fallback).slice(0, 80),
+      ...(params.customTitle?.trim() ? { pinned: { title: true } } : {}),
       category:
         category === 'general' && !ai
           ? reading.category ?? (words || !params.title ? undefined : readWords(params.title).category) ?? 'general'

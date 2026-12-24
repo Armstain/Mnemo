@@ -28,14 +28,14 @@ export function CategoryPicker<T extends Category | 'all'>({
 }: CategoryPickerProps<T>) {
   const categories = useCategories();
   const colors = useThemeColors();
-  const options = (includeAll ? ['all', ...CATEGORIES] : [...CATEGORIES]) as T[];
+  const options = (includeAll ? ['all', 'work', 'personal', 'ideas', 'study', 'general', 'shopping', 'health', 'errands'] : [...CATEGORIES]) as T[];
 
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
-      style={{ marginHorizontal: -inset }}
-      contentContainerStyle={{ gap: 8, paddingHorizontal: inset }}
+      style={{ marginHorizontal: -inset, flexGrow: 0 }}
+      contentContainerStyle={{ gap: 6, paddingHorizontal: inset, paddingVertical: 6 }}
     >
       {options.map((option) => {
         const selected = value === option;
@@ -43,7 +43,9 @@ export function CategoryPicker<T extends Category | 'all'>({
           <Pill
             key={option}
             size="lg"
-            tone={selected ? colors.fg : colors.fgSecondary}
+            soft
+            label={option === 'all' ? 'All categories' : undefined}
+            tone={selected ? colors.stepInk : colors.fgSecondary}
             dot={option !== 'all'}
             dotColor={option === 'all' ? undefined : categories[option as Category].color}
             selected={selected}

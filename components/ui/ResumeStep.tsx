@@ -2,7 +2,6 @@ import React from 'react';
 import { Pressable, View } from 'react-native';
 import { TextInput } from '@/components/ui/TextInput';
 import { Text } from '@/components/ui/Text';
-import { Icon } from '@/components/ui/Icon';
 import { useThemeColors } from '@/hooks/use-theme';
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { editNextStep } from '@/lib/threads';
@@ -55,13 +54,12 @@ export function ResumeStep({ item, note }: { item: MnemoItem; note: string }) {
       onPress={() => setDraft(useful ? step : '')}
     >
       <View className="flex-row items-center gap-2">
-        <Icon name="pencil" size={14} color={colors.heroAccent} />
-        <Text className="font-sans-semi text-sm" style={{ color: colors.heroAccent }}>
+        <Text className="font-sans-semi uppercase" style={{ color: '#afeacb', fontSize: 11, letterSpacing: 1.32, marginBottom: 4 }}>
           {useful ? 'Next step' : 'Add next step'}
         </Text>
       </View>
       {useful ? (
-        <Text className="font-sans-medium text-body leading-snug" style={{ color: colors.onHero }} numberOfLines={2}>
+        <Text className="font-sans-medium text-body leading-snug" style={{ color: colors.onHero, fontSize: 16 }} numberOfLines={2}>
           {step}
         </Text>
       ) : null}

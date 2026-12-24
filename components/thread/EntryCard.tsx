@@ -5,7 +5,6 @@ import { Text } from '@/components/ui/Text';
 import Markdown from 'react-native-markdown-display';
 
 import { Button, IconButton } from '@/components/ui/Button';
-import { useSurfaceStyle } from '@/components/ui/Card';
 import { ChecklistEditor } from '@/components/ui/ChecklistEditor';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { ExternalLink } from '@/components/ExternalLink';
@@ -149,11 +148,17 @@ const MarkdownText = React.memo(function MarkdownText({
  */
 export function EntryCard({
   entry,
+  last,
+  playing,
+  onRead,
   onRetry,
   onMoved,
   onDeleted,
 }: {
   entry: Entry;
+  last: boolean;
+  playing: boolean;
+  onRead: (text: string) => void;
   onRetry?: () => void;
   /** After a move: the thread the entry now lives in. */
   onMoved?: (threadId: string) => void;
@@ -161,7 +166,7 @@ export function EntryCard({
   onDeleted?: (threadRemoved: boolean) => void;
 }) {
   const colors = useThemeColors();
-  const surface = useSurfaceStyle();
+
   const md = useMarkdownStyles(/[\u0980-\u09FF]/.test(entryText(entry)));
   const { updateEntry, deleteEntry, undoDeleteEntry, getThread, entries: allEntries } = useMnemoStore();
   const { showUndoToast } = useUndoToast();
@@ -253,11 +258,16 @@ export function EntryCard({
   };
 
   return (
-    <View className="rounded-lg px-5 py-4" style={surface}>
-      <View className="flex-row items-center">
-        <Icon name={source.icon} size={14} color={colors.fgTertiary} />
-        <Text className="font-sans-medium text-sm ml-1.5 flex-1" style={{ color: colors.fgTertiary }}>
-          {source.label} · {formatEntryTime(entry.createdAt)}
+    <View style={{ paddingLeft: 42, paddingBottom: 4 }}>
+      {!last && <View pointerEvents="none" style={{ position: 'absolute', top: 24, bottom: -23, left: 14, width: 1, backgroundColor: colors.divider }} />}
+      <View style={{ position: 'absolute', top: 2, left: 0, width: 29, height: 29, borderRadius: 15, alignItems: 'center',
+        justifyContent: 'center', backgroundColor: entry.source === 'voice' ? colors.step : colors.surface }}>
+        <Icon name={source.icon} size={15} color={entry.source === 'voice' ? colors.accent : colors.fgSecondary} />
+      </View>
+      <View className="flex-row items-center" style={{ minHeight: 32 }}>
+        <Text accessibilityLabel={`${source.label} · ${formatEntryTime(entry.createdAt)}`}
+          className="font-sans-medium text-sm flex-1" style={{ color: colors.fgSecondary }}>
+          {formatEntryTime(entry.createdAt).replace(/^(Today|Yesterday), /, '$1 · ')}
           {entry.filing.by === 'auto' || entry.filing.by === 'focus' ? (
             <Text style={{ color: colors.accent }}>{'  ·  Filed for you'}</Text>
           ) : null}
@@ -291,7 +301,7 @@ export function EntryCard({
       </View>
 
       {menuOpen && (
-        <View className="flex-row gap-2 mt-2 mb-1">
+        <View className="flex-row flex-wrap gap-2 mt-2 mb-1">
           <Button
             variant="quiet"
             size="sm"
@@ -328,7 +338,23 @@ export function EntryCard({
         </View>
       )}
 
-      <View className="mt-2 gap-3">
+      {entry.source === 'voice' && said && !waitingForVoice && !editing ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Stop reading transcript' : 'Read transcript aloud'}
+          className="flex-row items-center gap-3 h-11" onPress={() => onRead(said)}>
+          <View className="w-8 h-8 items-center justify-center rounded-full" style={{ backgroundColor: colors.accent }}>
+            <Icon name={playing ? 'x' : 'play'} filled={!playing} size={15} color={colors.accentInk} />
+          </View>
+          <View className="flex-1 flex-row items-center justify-between" accessibilityElementsHidden>
+            {/* A text rhythm indicator. No audio recording is retained. */}
+            {Array.from({ length: 41 }, (_, n) => (
+              <View key={n} style={{ width: 2, height: 4 + said.charCodeAt(n % said.length) % 24, borderRadius: 1,
+                backgroundColor: colors.accent, opacity: playing ? 1 : 0.8 }} />
+            ))}
+          </View>
+          <Text className="font-sans-medium text-sm" style={{ color: colors.fgSecondary }}>{playing ? 'Stop' : 'Read aloud'}</Text>
+        </Pressable>
+      ) : null}
+      <View className="mt-1 gap-3">
         {waitingForVoice ? (
           <Text className="font-quote text-body" style={{ color: colors.fgSecondary }}>
             Transcribing your recording…

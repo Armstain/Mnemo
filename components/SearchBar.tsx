@@ -28,16 +28,17 @@ export const SearchBar = ({ value, onChangeText, placeholder = 'Search your thou
     <MotiView
       animate={{
         backgroundColor: isFocused ? colors.surfaceLowest : colors.surface,
-        borderColor: isFocused ? colors.accent : colors.border,
+        borderColor: isFocused ? colors.accent : colors.surface,
       }}
       transition={motion(
         { type: 'timing' as const, duration: DUR_TOGGLE, easing: EASE_OUT },
         reduceMotion,
       )}
-      className="flex-row items-center rounded-full"
+      className="flex-row items-center"
       style={{
         gap: 10,
-        height: 48,
+        borderRadius: 15,
+        minHeight: 47,
         paddingHorizontal: 16,
         borderWidth: 1,
       }}
@@ -48,6 +49,7 @@ export const SearchBar = ({ value, onChangeText, placeholder = 'Search your thou
         onChangeText={onChangeText}
         onFocus={() => setIsFocused(true)}
         onBlur={() => setIsFocused(false)}
+        accessibilityLabel={placeholder}
         placeholder={placeholder}
         placeholderTextColor={colors.fgTertiary}
         className="flex-1 font-sans text-body"
@@ -55,7 +57,7 @@ export const SearchBar = ({ value, onChangeText, placeholder = 'Search your thou
         selectionColor={colors.accent}
       />
       {value.length > 0 && (
-        <Pressable onPress={() => onChangeText('')} hitSlop={8}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onChangeText('')} hitSlop={14}>
           <Icon name="x" size={16} color={colors.fgSecondary} />
         </Pressable>
       )}

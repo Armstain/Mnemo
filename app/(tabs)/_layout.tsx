@@ -1,6 +1,6 @@
 import { BottomFade, FloatingTabBar } from '@/components/ui/FloatingTabBar';
 import { ActionCluster } from '@/components/ui/ActionCluster';
-import { Tabs } from 'expo-router';
+import { Tabs, usePathname } from 'expo-router';
 import * as QuickActions from 'expo-quick-actions';
 import { useQuickActionRouting, type RouterAction } from 'expo-quick-actions/router';
 import React, { useEffect, useState } from 'react';
@@ -69,10 +69,12 @@ export default function TabLayout() {
   const colors = useThemeColors();
 
   useCaptureShortcuts();
+  const inThread = usePathname().endsWith('/context');
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Tabs
+        backBehavior="history"
         screenOptions={{
           headerShown: false,
           tabBarStyle: { display: 'none' },
@@ -80,12 +82,6 @@ export default function TabLayout() {
           // Solid, not transparent: on the web the tab left behind stays
           // mounted, and showed through the one on top.
           sceneStyle: { backgroundColor: colors.bg },
-          // Tabs are peers, not a hierarchy — a slide implies a depth that
-          // isn't there, and the user pays for it dozens of times a session.
-          // The spatial cue this used to carry still exists, and it's the
-          // one the eye actually tracks: the pill in FloatingTabBar travels
-          // to the tapped tab on SPRING_NAV. The screen underneath doesn't
-          // need to move as well for the change to read.
           animation: 'none',
         }}>
         <Tabs.Screen name="index" options={{ title: 'Home' }} />
@@ -93,9 +89,9 @@ export default function TabLayout() {
         <Tabs.Screen name="context" options={{ title: 'Detail', href: null }} />
       </Tabs>
 
-      <BottomFade />
-      <FloatingTabBar />
-      <ActionCluster />
+      {!inThread && <BottomFade />}
+      {!inThread && <FloatingTabBar />}
+      {!inThread && <ActionCluster />}
     </View>
   );
 }

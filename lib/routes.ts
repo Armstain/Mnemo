@@ -1,4 +1,5 @@
-export const threadHref = (id: string) => `/(tabs)/context?id=${id}` as const;
+export const threadHref = (id: string, from?: 'library') =>
+  from ? (`/(tabs)/context?id=${id}&from=library` as const) : (`/(tabs)/context?id=${id}` as const);
 
 export const wrapupHref = (id: string, from?: 'review') => (from ? (`/wrapup?id=${id}&from=${from}` as const) : (`/wrapup?id=${id}` as const));
 

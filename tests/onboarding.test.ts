@@ -165,7 +165,7 @@ it('falls back to typing on permission denial, then adds and edits the missing n
   expect(JSON.stringify(tree.toJSON())).toContain('Microphone access denied');
   await act(async () => input().props.onChangeText('The sky was purple.'));
   await tap('Save note');
-  await tap('Not now');
+  await tap('See my thread');
   expect(await isOnboarded()).toBe(true);
   await act(async () => tree.unmount());
   await mount(Home);

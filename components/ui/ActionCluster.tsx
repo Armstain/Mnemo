@@ -20,9 +20,8 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { haptic } from '@/lib/haptics';
-import Svg, { Circle } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, usePathname } from 'expo-router';
+import { router } from 'expo-router';
 
 import { useThemeColors } from '@/hooks/use-theme';
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
@@ -44,7 +43,7 @@ import {
 } from '@/components/ui/nav-layout';
 import { setCaptureActive } from '@/hooks/use-capture-active';
 import { OpenRing } from '@/components/ui/ThreadRing';
-import { storage } from '@/lib/storage';
+import { retireHoldHint } from '@/hooks/use-hold-hint';
 
 const LONG_PRESS_MS = 320;
 
@@ -60,7 +59,7 @@ const FAB_SIZE = CAPTURE_BUTTON_SIZE;
 /** The tab bar's notch is shaped for this ring. */
 const ORBIT_SIZE = CAPTURE_RING_SIZE;
 const ORBIT_WEIGHT = 0.05;
-const REST_RING_STROKE = 2;
+
 const BIN_SIZE = 56;
 const FAB_CENTER = FAB_SIZE / 2;
 
@@ -82,7 +81,7 @@ type Tail =
   | null;
 
 /** Tap opens Write/Record; hold records in place, release saves, slide up to discard. */
-export function ActionCluster({ visible = true }: { visible?: boolean }) {
+export function ActionCluster({ threadId, onRecord }: { threadId?: string; onRecord?: () => void }) {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const reduceMotion = useReduceMotion();
@@ -90,8 +89,8 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
   const speech = useSpeechCapture({ onLevel: (v) => (levelNow.current = v) });
   const store = useMnemoStore();
 
-  const pathname = usePathname();
-  const viewingId = useViewingThreadId();
+  const viewing = useViewingThreadId();
+  const viewingId = threadId ?? viewing;
   const { items, focusThreadId, getFocusThreadId } = store;
   const currentThread = viewingId ? items.find((i) => i.id === viewingId) : undefined;
   const focusThread =
@@ -100,16 +99,6 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
 
   const [expanded, setExpanded] = useState(false);
 
-  const [showHoldHint, setShowHoldHint] = useState(false);
-  useEffect(() => {
-    storage.get(HOLD_HINT_KEY)
-      .then((done) => setShowHoldHint(!done))
-      .catch(() => {});
-  }, []);
-  const retireHoldHint = () => {
-    setShowHoldHint(false);
-    storage.set(HOLD_HINT_KEY, '1').catch(() => {});
-  };
   const [holdPhase, setHoldPhase] = useState<HoldPhase>('idle');
   const [tail, setTail] = useState<Tail>(null);
 
@@ -119,7 +108,7 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
   const longPressFired = useRef(false);
   const startTouchY = useRef(0);
   const detent = useRef(0);
-  const recordingSince = useRef(0);
+  const [recordingSince, setRecordingSince] = useState(0);
   const tailTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Current the instant it's written, unlike state.
@@ -139,22 +128,18 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
     setHoldPhase(phase);
   };
 
-  // Hidden rather than unmounted, so returning from a detail screen doesn't replay the entrance.
+  // Keep the controls still when Reduce Motion is enabled.
   const entrance = reduceMotion
-    ? { from: { opacity: 0 }, animate: { opacity: visible ? 1 : 0 }, transition: REDUCED }
+    ? { from: { opacity: 0 }, animate: { opacity: 1 }, transition: REDUCED }
     : {
         from: { opacity: 0, translateY: 24, scale: 0.9 },
         animate: {
-          opacity: visible ? 1 : 0,
-          translateY: visible ? 0 : 24,
-          scale: visible ? 1 : 0.9,
+          opacity: 1,
+          translateY: 0,
+          scale: 1,
         },
         transition: { type: 'timing' as const, duration: DUR_BASE, easing: EASE_OUT },
       };
-
-  useEffect(() => {
-    if (!visible) setExpanded(false);
-  }, [visible]);
 
   const closeMenu = () => {
     haptic.select();
@@ -199,9 +184,9 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
       setPhase('idle');
       return;
     }
-    recordingSince.current = Date.now();
+    setRecordingSince(Date.now());
     setPhase('recording');
-    if (showHoldHint) retireHoldHint();
+    retireHoldHint();
     haptic.firm();
   };
 
@@ -277,6 +262,7 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
     isPressed.current = true;
     detent.current = 0;
     startTouchY.current = e.nativeEvent.pageY;
+    onRecord?.();
     setPhase('charging');
     haptic.select();
     if (longPressTimer.current) clearTimeout(longPressTimer.current);
@@ -300,7 +286,10 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
     const wasLongPress = longPressFired.current;
     longPressFired.current = false;
     endHold(holdPhaseRef.current);
-    if (!wasLongPress) setExpanded((v) => !v);
+    if (!wasLongPress) {
+      if (threadId) goRecordScreen();
+      else setExpanded((v) => !v);
+    }
   };
 
   // The OS took the gesture (no release arrives): discard rather than save something nobody released.
@@ -365,13 +354,12 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
       </AnimatePresence>
 
       <View
-        pointerEvents={visible ? 'box-none' : 'none'}
-        accessibilityElementsHidden={!visible}
-        importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+        pointerEvents="box-none"
         style={[
           styles.dock,
           {
-            paddingBottom: navBottom(insets.bottom) + NAV_BAR_HEIGHT + CENTER_BUTTON_RISE - FAB_SIZE,
+            paddingBottom: threadId ? Math.max(insets.bottom + 10, 31) :
+              navBottom(insets.bottom) + NAV_BAR_HEIGHT + CENTER_BUTTON_RISE - FAB_SIZE,
           },
         ]}
       >
@@ -413,18 +401,12 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
           </AnimatePresence>
 
           <AnimatePresence>
-            {showHoldHint && !expanded && holdPhase === 'idle' && tail === null && pathname === '/' && (
-              <HoldHint key="hold-hint" reduceMotion={reduceMotion} onDismiss={retireHoldHint} />
-            )}
-          </AnimatePresence>
-
-          <AnimatePresence>
             {(live || tail !== null) && (
               <RecordingCard
                 key="card"
                 transcript={speech.text}
                 levelNow={levelNow}
-                startedAt={recordingSince.current}
+                startedAt={recordingSince}
                 level={level}
                 cancelling={cancelling}
                 tail={tail}
@@ -444,175 +426,131 @@ export function ActionCluster({ visible = true }: { visible?: boolean }) {
             )}
           </AnimatePresence>
 
-          <View pointerEvents="box-none" style={styles.fabSlot}>
-            {live && !reduceMotion && (
-              <Animated.View
-                pointerEvents="none"
-                style={[styles.halo, { backgroundColor: colors.error }, voiceHaloStyle]}
-              />
-            )}
-            <Animated.View pointerEvents="box-none" style={[styles.fabSlotInner, puckStyle]}>
-              <MotiView
-                pointerEvents="none"
-                style={styles.orbit}
-                from={{ opacity: 0, scale: reduceMotion ? 1 : 0.92 }}
-                animate={{ opacity: expanded || live || holdPhase === 'charging' ? 0 : 1, scale: 1 }}
-                transition={{ type: 'timing', duration: DUR_BASE, easing: EASE_OUT }}
-              >
-                <Svg width={ORBIT_SIZE} height={ORBIT_SIZE}>
-                  <Circle
-                    cx={ORBIT_SIZE / 2}
-                    cy={ORBIT_SIZE / 2}
-                    r={ORBIT_SIZE / 2 - REST_RING_STROKE}
-                    stroke={colors.accent}
-                    strokeOpacity={0.4}
-                    strokeWidth={REST_RING_STROKE}
-                    fill="none"
-                  />
-                </Svg>
-              </MotiView>
-              <MotiView
-                pointerEvents="none"
-                style={styles.orbit}
-                from={{ rotate: reduceMotion ? '0deg' : '-120deg', opacity: 0 }}
-                animate={{
-                  rotate: live && !reduceMotion ? '360deg' : '0deg',
-                  opacity: !expanded && (live || holdPhase === 'charging') ? 1 : 0,
-                  scale: holdPhase === 'charging' && !reduceMotion ? 1.06 : 1,
-                }}
-                // Only rotate loops: a shared looping transition would restart scale/opacity each lap.
-                transition={{
-                  type: 'spring',
-                  damping: 16,
-                  stiffness: 160,
-                  rotate:
-                    live && !reduceMotion
-                      ? { type: 'timing', duration: 3000, easing: Easing.linear, loop: true, repeatReverse: false }
-                      : { type: 'spring', damping: 16, stiffness: 160 },
-                }}
-              >
-                <OpenRing
-                  size={ORBIT_SIZE}
-                  color={live || holdPhase === 'charging' ? colors.error : colors.accent}
-                  weight={ORBIT_WEIGHT}
-                  core={false}
+          {threadId ? (
+            <View className="flex-row items-center gap-2.5 rounded-full pl-4 pr-2 mx-5"
+              style={{ alignSelf: 'stretch', minHeight: 59, borderWidth: 1, borderColor: colors.divider, backgroundColor: colors.panel,
+                shadowColor: '#311e0a', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 9, elevation: 3 }}>
+              <Pressable onPress={goNote} accessibilityRole="button" accessibilityLabel="Write an update to this thread"
+                className="flex-1 flex-row gap-2.5 items-center h-14 active:opacity-60">
+                <Icon name="plus" size={19} color={colors.fgSecondary} />
+                <Text className="font-sans text-body" style={{ color: colors.fgSecondary }}>Add an update…</Text>
+              </Pressable>
+              <Animated.View style={puckStyle}>
+                <View accessible accessibilityRole="button" accessibilityLabel="Record an update to this thread"
+                  accessibilityHint="Tap to open the recorder, or hold to record and release to save."
+                  accessibilityActions={[{ name: 'activate' }]} onAccessibilityAction={goRecordScreen}
+                  onStartShouldSetResponder={() => true} onResponderTerminationRequest={() => false}
+                  onResponderGrant={handleGrant} onResponderMove={handleDragMove}
+                  onResponderRelease={handleRelease} onResponderTerminate={handleTerminate}
+                  className="w-11 h-11 items-center justify-center rounded-full"
+                  style={{ backgroundColor: fabColor }}>
+                  <Icon name={cancelling ? 'trash' : 'mic'} size={20} color={fabInk} />
+                </View>
+              </Animated.View>
+            </View>
+          ) : (
+            <View pointerEvents="box-none" style={styles.fabSlot}>
+              {live && !reduceMotion && (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.halo, { backgroundColor: colors.error }, voiceHaloStyle]}
                 />
-              </MotiView>
-
-              <View
-                accessible
-                accessibilityRole="button"
-                accessibilityLabel={
-                  expanded ? 'Close capture options' : 'Capture. Tap for options, hold to record.'
-                }
-                accessibilityActions={[{ name: 'longpress', label: 'Record a voice note' }]}
-                onAccessibilityAction={(event) => {
-                  if (event.nativeEvent.actionName === 'longpress') goRecordScreen();
-                }}
-                onStartShouldSetResponder={() => true}
-                onResponderTerminationRequest={() => false}
-                onResponderGrant={handleGrant}
-                onResponderMove={handleDragMove}
-                onResponderRelease={handleRelease}
-                onResponderTerminate={handleTerminate}
-                style={styles.fabTouch}
-              >
+              )}
+              <Animated.View pointerEvents="box-none" style={[styles.fabSlotInner, puckStyle]}>
                 <MotiView
+                  pointerEvents="none"
+                  style={styles.orbit}
+                  from={{ rotate: reduceMotion ? '0deg' : '-120deg', opacity: 0 }}
                   animate={{
-                    backgroundColor: fabColor,
-                    scale: holdPhase === 'charging' ? 0.94 : cancelling ? 0.86 : 1,
+                    rotate: live && !reduceMotion ? '360deg' : '0deg',
+                    opacity: !expanded && (live || holdPhase === 'charging') ? 1 : 0,
+                    scale: holdPhase === 'charging' && !reduceMotion ? 1.06 : 1,
                   }}
+                  // Only rotate loops: a shared looping transition would restart scale/opacity each lap.
                   transition={{
-                    backgroundColor: { type: 'timing', duration: DUR_FAST, easing: EASE_OUT },
-                    scale: reduceMotion ? REDUCED : SPRING_NAV,
+                    type: 'spring',
+                    damping: 16,
+                    stiffness: 160,
+                    rotate:
+                      live && !reduceMotion
+                        ? { type: 'timing', duration: 3000, easing: Easing.linear, loop: true, repeatReverse: false }
+                        : { type: 'spring', damping: 16, stiffness: 160 },
                   }}
-                  style={styles.fab}
+                >
+                  <OpenRing
+                    size={ORBIT_SIZE}
+                    color={live || holdPhase === 'charging' ? colors.error : colors.accent}
+                    weight={ORBIT_WEIGHT}
+                    core={false}
+                  />
+                </MotiView>
+
+                <View
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    expanded ? 'Close capture options' : 'Capture. Tap for options, hold to record.'
+                  }
+                  accessibilityActions={[{ name: 'activate' }, { name: 'longpress', label: 'Record a voice note' }]}
+                  onAccessibilityAction={(event) => {
+                    if (event.nativeEvent.actionName === 'activate') setExpanded((v) => !v);
+                    if (event.nativeEvent.actionName === 'longpress') goRecordScreen();
+                  }}
+                  onStartShouldSetResponder={() => true}
+                  onResponderTerminationRequest={() => false}
+                  onResponderGrant={handleGrant}
+                  onResponderMove={handleDragMove}
+                  onResponderRelease={handleRelease}
+                  onResponderTerminate={handleTerminate}
+                  style={styles.fabTouch}
                 >
                   <MotiView
-                    pointerEvents="none"
-                    animate={{ scale: holdPhase === 'charging' || live ? 1 : 0 }}
-                    transition={
-                      holdPhase === 'charging'
-                        ? { type: 'timing', duration: LONG_PRESS_MS, easing: Easing.out(Easing.quad) }
-                        : { type: 'timing', duration: DUR_FAST, easing: EASE_OUT }
-                    }
-                    style={[styles.fill, { backgroundColor: colors.error }]}
-                  />
-                  <Glyph
-                    show={glyph === 'plus'}
-                    rotate={expanded ? '135deg' : '0deg'}
-                    reduceMotion={reduceMotion}
+                    animate={{
+                      backgroundColor: fabColor,
+                      scale: holdPhase === 'charging' ? 0.94 : cancelling ? 0.86 : 1,
+                    }}
+                    transition={{
+                      backgroundColor: { type: 'timing', duration: DUR_FAST, easing: EASE_OUT },
+                      scale: reduceMotion ? REDUCED : SPRING_NAV,
+                    }}
+                    style={styles.fab}
                   >
-                    <Icon
-                      name="plus"
-                      size={30}
-                      color={holdPhase === 'charging' ? colors.errorInk : fabInk}
-                      stroke={2.4}
+                    <MotiView
+                      pointerEvents="none"
+                      animate={{ scale: holdPhase === 'charging' || live ? 1 : 0 }}
+                      transition={
+                        holdPhase === 'charging'
+                          ? { type: 'timing', duration: LONG_PRESS_MS, easing: Easing.out(Easing.quad) }
+                          : { type: 'timing', duration: DUR_FAST, easing: EASE_OUT }
+                      }
+                      style={[styles.fill, { backgroundColor: colors.error }]}
                     />
-                  </Glyph>
-                  <Glyph show={glyph === 'mic'} reduceMotion={reduceMotion}>
-                    <Icon name="mic" size={26} color={fabInk} stroke={2.2} />
-                  </Glyph>
-                  <Glyph show={glyph === 'trash'} reduceMotion={reduceMotion}>
-                    <Icon name="trash" size={24} color={fabInk} stroke={2.2} />
-                  </Glyph>
-                </MotiView>
-              </View>
-            </Animated.View>
-          </View>
+                    <Glyph
+                      show={glyph === 'plus'}
+                      rotate={expanded ? '135deg' : '0deg'}
+                      reduceMotion={reduceMotion}
+                    >
+                      <Icon
+                        name="plus"
+                        size={30}
+                        color={holdPhase === 'charging' ? colors.errorInk : fabInk}
+                        stroke={2.4}
+                      />
+                    </Glyph>
+                    <Glyph show={glyph === 'mic'} reduceMotion={reduceMotion}>
+                      <Icon name="mic" size={26} color={fabInk} stroke={2.2} />
+                    </Glyph>
+                    <Glyph show={glyph === 'trash'} reduceMotion={reduceMotion}>
+                      <Icon name="trash" size={24} color={fabInk} stroke={2.2} />
+                    </Glyph>
+                  </MotiView>
+                </View>
+              </Animated.View>
+            </View>
+          )}
         </MotiView>
       </View>
     </>
-  );
-}
-
-const HOLD_HINT_KEY = 'mnemo-hint-hold-done';
-
-function HoldHint({ reduceMotion, onDismiss }: { reduceMotion: boolean; onDismiss: () => void }) {
-  const colors = useThemeColors();
-  return (
-    <MotiView
-      from={{ opacity: 0, translateY: 6 }}
-      animate={{ opacity: 1, translateY: 0 }}
-      exit={{ opacity: 0, translateY: 4 }}
-      transition={reduceMotion ? REDUCED : { type: 'timing', duration: DUR_BASE, delay: 400, easing: EASE_OUT }}
-      exitTransition={EXIT_QUICK}
-      pointerEvents="box-none"
-      style={[styles.hintWrap, { bottom: FAB_SIZE + 16 }]}
-    >
-      <MotiView
-        animate={{ translateY: reduceMotion ? 0 : -3 }}
-        transition={
-          reduceMotion
-            ? REDUCED
-            : { type: 'timing', duration: 900, loop: true, repeatReverse: true, easing: EASE_IN_OUT }
-        }
-        style={styles.hintColumn}
-      >
-        <View
-          className="flex-row items-center rounded-full pl-3.5 pr-1.5 h-10"
-          style={[styles.hintBubble, { backgroundColor: colors.fg }]}
-        >
-          <Icon name="mic" size={15} color={colors.bg} stroke={2.2} />
-          <Text className="font-sans-semi text-sm ml-2" style={{ color: colors.bg }}>
-            Hold to record
-          </Text>
-          <Text className="font-sans text-sm" style={{ color: colors.bg, opacity: 0.7 }}>
-            {'  ·  tap for more'}
-          </Text>
-          <Pressable
-            onPress={onDismiss}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss hint"
-            className="w-7 h-7 rounded-full items-center justify-center ml-1.5"
-          >
-            <Icon name="x" size={14} color={colors.bg} stroke={2.2} />
-          </Pressable>
-        </View>
-        <View style={[styles.hintArrow, { backgroundColor: colors.fg }]} />
-      </MotiView>
-    </MotiView>
   );
 }
 
@@ -1056,7 +994,7 @@ const styles = StyleSheet.create({
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 4 },
     shadowRadius: 10,
-    shadowOpacity: 0.22,
+    shadowOpacity: 0.12,
     elevation: 8,
   },
   fab: {
@@ -1074,29 +1012,6 @@ const styles = StyleSheet.create({
   center: {
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  hintWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-  },
-  hintColumn: {
-    alignItems: 'center',
-  },
-  hintBubble: {
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 10,
-    shadowOpacity: 0.18,
-    elevation: 6,
-  },
-  hintArrow: {
-    width: 12,
-    height: 12,
-    marginTop: -6,
-    transform: [{ rotate: '45deg' }],
-    borderRadius: 2,
   },
   menuHint: {
     position: 'absolute',

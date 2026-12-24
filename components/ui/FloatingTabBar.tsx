@@ -19,7 +19,7 @@ import { Icon, type IconName } from '@/components/ui/Icon';
 import { Text } from '@/components/ui/Text';
 import {
   BUTTON_CENTER_Y,
-  CAPTURE_RING_SIZE,
+  CAPTURE_BUTTON_SIZE,
   CENTER_BUTTON_RISE,
   NAV_BAR_HEIGHT,
   navBottom,
@@ -33,15 +33,15 @@ const TABS = [
 ] as const;
 
 /** Fully round ends: the bar is a capsule. */
-const CORNER = 32;
+const CORNER = 30;
 // The notch is a circle around the button, the same gap all the way round
 // the ring, eased into the top edge by two small round shoulders. Even
 // spacing is what makes it read as cradling the button rather than as a
 // dent in the bar.
 /** Space between the ring and the notch, everywhere along it. */
-const NOTCH_GAP = 6;
+const NOTCH_GAP = 8;
 /** Radius of the notch: the ring plus its gap. */
-const NOTCH_R = CAPTURE_RING_SIZE / 2 + NOTCH_GAP;
+const NOTCH_R = CAPTURE_BUTTON_SIZE / 2 + NOTCH_GAP;
 /** Radius of the shoulders where the notch meets the top edge. */
 const SHOULDER_R = 14;
 /** Shoulder centres sit SHOULDER_R below the top edge, touching the notch circle. */
@@ -100,7 +100,7 @@ function activeTabIndex(pathname: string): number {
 const DOT = 6;
 const DOT_STRETCH = 14;
 const DOT_Y = NAV_BAR_HEIGHT - 12;
-const TOUCH = 64;
+const TOUCH = 112;
 
 /**
  * BottomFade: the page dissolving into its own colour behind the bar, so
@@ -133,7 +133,7 @@ export function BottomFade() {
 
 /**
  * FloatingTabBar: a floating bar with a notch the capture button sits in.
- * Each tab is an icon over its name, in the accent colour when it's the one
+ * Each tab is an icon beside its name, in the accent colour when it's the one
  * you're on. A dot slides under the capture button while that's in use.
  */
 export function FloatingTabBar() {
@@ -192,11 +192,11 @@ export function FloatingTabBar() {
           pointerEvents="none"
         >
           {/* A soft shadow that follows the notch (a platform shadow would be a plain rectangle). */}
-          <Path d={path} fill="#000" opacity={dark ? 0.4 : 0.07} transform="translate(0 3)" />
-          <Path d={path} fill="#000" opacity={dark ? 0.25 : 0.05} transform="translate(0 1.5)" />
+          <Path d={path} fill="#000" opacity={dark ? 0.2 : 0.035} transform="translate(0 3)" />
+          <Path d={path} fill="#000" opacity={dark ? 0.15 : 0.02} transform="translate(0 1.5)" />
           {/* Light: the page's own paper, lifted by its shadow, rather than
               the one stark white surface in a warm palette. */}
-          <Path d={path} fill={dark ? colors.surfaceLowest : colors.bg} stroke={colors.border} strokeWidth={1} />
+          <Path d={path} fill={colors.panel} stroke={colors.divider} strokeWidth={1} />
         </Svg>
       )}
 
@@ -278,12 +278,12 @@ function TabButton({
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
       accessibilityLabel={name}
-      style={[styles.touch, { left: x - TOUCH / 2, top: (NAV_BAR_HEIGHT - TOUCH) / 2 }]}
+      style={[styles.touch, { left: x - TOUCH / 2, top: 0 }]}
     >
       <Animated.View style={[styles.tab, iconStyle]}>
         <Icon
           name={icon}
-          size={24}
+          size={21}
           color={active ? colors.accent : colors.fgTertiary}
           stroke={active ? 2.2 : 1.8}
         />
@@ -309,8 +309,8 @@ const styles = StyleSheet.create({
   },
   bar: {
     position: 'absolute',
-    left: 16,
-    right: 16,
+    left: 20,
+    right: 20,
     // Above the capture menu's scrim (40), so the dot can travel under the
     // button while it's open; below the button itself (50).
     zIndex: 45,
@@ -318,12 +318,12 @@ const styles = StyleSheet.create({
   touch: {
     position: 'absolute',
     width: TOUCH,
-    height: TOUCH,
+    height: NAV_BAR_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tab: { alignItems: 'center', gap: 2 },
-  label: { fontSize: 12, lineHeight: 15, letterSpacing: 0.1 },
+  tab: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  label: { fontSize: 14, lineHeight: 20, letterSpacing: -0.1 },
   dot: {
     position: 'absolute',
     left: 0,

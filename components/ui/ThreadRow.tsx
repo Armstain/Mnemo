@@ -7,7 +7,6 @@ import { Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withSprin
 import { Animated, usePressScale } from '@/hooks/use-press-scale';
 import { Icon } from '@/components/ui/Icon';
 
-import { useSurfaceStyle } from '@/components/ui/Card';
 import { ThreadRing } from '@/components/ui/ThreadRing';
 import { useThemeColors } from '@/hooks/use-theme';
 import { useCategories, useStatusConfig } from '@/hooks/use-categories';
@@ -23,6 +22,9 @@ import type { MnemoItem } from '@/types/mnemo';
  * skipped, and the note loses a leading copy of it.
  */
 function threadPreview(item: MnemoItem): string {
+  if (item.status === 'completed') {
+    return item.completedAt ? new Date(item.completedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  }
   if (item.nextStep && !sameWords(item.nextStep, item.title)) return item.nextStep;
   // Notes are markdown; a one-line preview shows the words, not the markup.
   const text = item.content
@@ -46,6 +48,7 @@ interface ThreadRowProps {
   onPress: () => void;
   /** Second line. Defaults to status (when not active) + preview. */
   detail?: string;
+  highlight?: string;
   /** Right-hand text. Defaults to how long since it was touched. */
   trailing?: string;
   trailingTone?: string;
@@ -133,7 +136,7 @@ function useSwipeDelete(onDelete?: () => void) {
  * threads: its ring (how warm it still is), title, one line of detail and
  * a timestamp. Rows sit inside a ThreadList so every list reads the same.
  */
-function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = false, index = 0, cell, onSwipeDelete }: ThreadRowProps) {
+function ThreadRowImpl({ item, onPress, detail, highlight, trailing, trailingTone, last = false, index = 0, cell, onSwipeDelete }: ThreadRowProps) {
   const colors = useThemeColors();
   const enter = useEnter();
   const categories = useCategories();
@@ -145,6 +148,16 @@ function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = f
   const press = usePressScale(0.985);
   const secondLine = detail ?? `${statusPrefix}${threadPreview(item)}`.replace(/ · $/, '');
   const swipe = useSwipeDelete(onSwipeDelete);
+  const highlighted = (value: string) => {
+    const query = highlight?.trim();
+    if (!query) return value;
+    const offset = value.toLowerCase().indexOf(query.toLowerCase());
+    if (offset < 0) return value;
+    const end = offset + query.length;
+    return <>{value.slice(0, offset)}<Text style={{ backgroundColor: colors.primaryContainer, color: colors.onPrimaryContainer }}>
+      {value.slice(offset, end)}
+    </Text>{value.slice(end)}</>;
+  };
 
   return (
     <MotiView
@@ -152,23 +165,7 @@ function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = f
       {...enter.rowExit()}
       // Virtualized rows (cell) are placed by their list, not animated.
       {...(cell ? {} : enter.reflow())}
-      style={
-        cell
-          ? {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
-              borderLeftWidth: 1,
-              borderRightWidth: 1,
-              borderTopWidth: cell.first ? 1 : 0,
-              borderBottomWidth: last ? 1 : 0,
-              borderTopLeftRadius: cell.first ? 26 : 0,
-              borderTopRightRadius: cell.first ? 26 : 0,
-              borderBottomLeftRadius: last ? 26 : 0,
-              borderBottomRightRadius: last ? 26 : 0,
-              overflow: 'hidden',
-            }
-          : undefined
-      }
+      style={{ overflow: 'hidden' }}
     >
       {onSwipeDelete ? (
         <Animated.View
@@ -184,7 +181,7 @@ function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = f
         {...(onSwipeDelete ? swipe.responder.panHandlers : {})}
         onLayout={(e) => (swipe.width.value = e.nativeEvent.layout.width)}
         // Opaque while sliding, so the bin shows only where the row has left.
-        style={[{ backgroundColor: cell ? colors.surface : undefined }, swipe.rowStyle]}
+        style={[{ backgroundColor: colors.bg }, swipe.rowStyle]}
       >
       <Pressable
         onPress={onPress}
@@ -194,34 +191,36 @@ function ThreadRowImpl({ item, onPress, detail, trailing, trailingTone, last = f
         accessibilityLabel={`${item.title}. ${secondLine}`}
         style={({ pressed }) => ({ backgroundColor: pressed ? colors.surfaceHigh : 'transparent' })}
       >
-        <Animated.View style={[{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14 }, press.style]}>
+        <Animated.View style={[{ flexDirection: 'row', alignItems: 'center', minHeight: cell ? 70 : 74, paddingVertical: 10 }, press.style]}>
           <View className="mr-3.5">
             <ThreadRing
-              size={40}
+              size={44}
               progress={freshness(item.updatedAt)}
               color={category.color}
               trackColor={category.bgTint}
               animate={!cell || cell.animate}
               delay={Math.min(index, 6) * 40 + 120}
             >
-              <CategoryIcon size={15} color={category.color} strokeWidth={2} />
+              <CategoryIcon size={19} color={category.color} strokeWidth={1.8} />
             </ThreadRing>
           </View>
           <View className="flex-1 mr-3" style={{ minWidth: 0 }}>
-            <Text className="font-sans-medium text-body" style={{ color: colors.fg }} numberOfLines={1}>
-              {item.title}
+            <Text className="font-sans-semi" style={{ color: colors.fg, fontSize: 17, letterSpacing: -0.35 }} numberOfLines={1}>
+              {highlighted(item.title)}
             </Text>
             {secondLine ? (
-              <Text className="font-sans text-sm mt-0.5" style={{ color: colors.fgTertiary }} numberOfLines={1}>
-                {secondLine}
+              <Text className="font-sans text-sm mt-0.5" style={{ color: colors.fgSecondary, fontSize: 14 }} numberOfLines={1}>
+                {highlighted(secondLine)}
               </Text>
             ) : null}
           </View>
-          <Text className="font-sans-medium text-sm" style={{ color: trailingTone ?? colors.fgTertiary }}>
-            {trailing ?? formatCompactDistance(item.updatedAt)}
-          </Text>
+          {trailing || cell ? (
+            <Text className="font-sans-medium text-sm" style={{ maxWidth: '34%', color: trailingTone ?? colors.fgTertiary }}>
+              {trailing ?? formatCompactDistance(item.updatedAt)}
+            </Text>
+          ) : <Icon name="chevronRight" size={17} color={colors.fgTertiary} />}
         </Animated.View>
-        {!last && <View style={{ marginLeft: 70, marginRight: 16, height: 1, backgroundColor: colors.border }} />}
+        {!last && <View style={{ marginLeft: 58, height: 1, backgroundColor: colors.divider }} />}
       </Pressable>
       </Animated.View>
     </MotiView>
@@ -238,6 +237,7 @@ export const ThreadRow = React.memo(
   (a, b) =>
     a.item === b.item &&
     a.detail === b.detail &&
+    a.highlight === b.highlight &&
     a.trailing === b.trailing &&
     a.trailingTone === b.trailingTone &&
     a.last === b.last &&
@@ -251,18 +251,14 @@ const styles = StyleSheet.create({
 });
 
 /**
- * The grouped surface every list of ThreadRows sits in. A row that leaves
+ * A row that leaves
  * plays its exit, and the rest slide up to close the gap.
  */
 export function ThreadList({ children }: { children: React.ReactNode }) {
-  const surface = useSurfaceStyle();
+
   const enter = useEnter();
   return (
-    <MotiView
-      {...enter.reflow()}
-      className="rounded-lg overflow-hidden"
-      style={surface}
-    >
+    <MotiView {...enter.reflow()}>
       <AnimatePresence>{children}</AnimatePresence>
     </MotiView>
   );

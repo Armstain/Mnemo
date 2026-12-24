@@ -36,12 +36,14 @@ export function DoneCheck({
   label,
   size = 40,
   restColor,
+  empty = false,
 }: {
   onDone: () => void;
   label: string;
   size?: number;
   /** The button's colour before it's tapped. */
   restColor: string;
+  empty?: boolean;
 }) {
   const colors = useThemeColors();
   const reduceMotion = useReduceMotion();
@@ -113,8 +115,8 @@ export function DoneCheck({
             />
           </Svg>
         </Animated.View>
-        <View style={[styles.disc, { width: size, height: size, backgroundColor: restColor }]}>
-          <Icon name="check" size={size * 0.45} stroke={2.2} color={colors.accent} />
+        <View style={[styles.disc, { width: size, height: size, backgroundColor: restColor, borderWidth: empty ? 1.5 : 0, borderColor: colors.accent }]}>
+          {!empty && <Icon name="check" size={size * 0.45} stroke={2.2} color={colors.accent} />}
         </View>
         <Animated.View style={[styles.disc, styles.over, { width: size, height: size, backgroundColor: colors.accent }, fillStyle]}>
           <Icon name="check" size={size * 0.45} stroke={2.6} color={colors.accentInk} />
