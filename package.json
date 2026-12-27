@@ -12,7 +12,8 @@
     "test": "vitest run",
     "corpus": "vitest run tests/money-corpus.test.ts --silent=false",
     "eval:retrieval": "vitest run --config vitest.eval.config.ts",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "sync:extension": "node scripts/build-sync-probe.mjs"
   },
   "dependencies": {
     "@expo-google-fonts/instrument-sans": "^0.4.2",

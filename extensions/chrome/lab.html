@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mnemo Sync Lab</title>
+  <link rel="stylesheet" href="lab.css">
+  <script src="lab.js" defer></script>
+</head>
+<body>
+<main>
+  <header><span aria-hidden="true"></span> Mnemo <small>Phase 0</small></header>
+  <h1>Sync Lab</h1>
+  <p>Exchange two encrypted samples with your phone. Your notebook stays on your device.</p>
+  <form autocomplete="off">
+    <fieldset hidden>
+      <legend>Choose a test</legend>
+      <label><input type="radio" name="mode" value="manual" checked> Manual</label>
+      <label><input type="radio" name="mode" value="drive"> Google Drive</label>
+    </fieldset>
+    <p id="hint">Manual exchange only. This build has no Google permissions.</p>
+    <label for="code">Private test code</label>
+    <input id="code" type="password" maxlength="64" required placeholder="32 characters from Sync Lab on Android">
+    <div id="message">
+      <label for="packet">Encrypted phone message</label>
+      <textarea id="packet" rows="3" spellcheck="false" maxlength="512" required></textarea>
+    </div>
+    <button type="submit">Verify and create reply</button>
+    <button type="reset">Clear</button>
+  </form>
+  <p id="status" role="status"></p>
+  <section hidden>
+    <label for="reply">Encrypted Chrome reply</label>
+    <textarea id="reply" rows="3" spellcheck="false" readonly></textarea>
+    <p>Copy this into Android and tap <strong>Verify manual reply</strong>. Drive was not tested.</p>
+  </section>
+</main>
+</body>
+</html>
