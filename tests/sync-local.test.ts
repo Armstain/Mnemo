@@ -113,7 +113,7 @@ it('upgrades a schema 9 notebook without changing IDs, local fields, photos, dra
   await close();
   await open();
   await store.initDb();
-  expect(await rows('PRAGMA user_version')).toEqual([{ user_version: 10 }]);
+  expect(await rows('PRAGMA user_version')).toEqual([{ user_version: 11 }]);
   expect(await store.ensureEntriesForItems(await store.getAllItems())).toEqual([]);
   expect(await store.getAllItems()).toMatchObject([thread]);
   expect(await store.getAllEntries()).toMatchObject([{ id: 'old-e0', blocks: [{ file: 'local.jpg' }] }]);
@@ -202,4 +202,85 @@ it('rolls back partial legacy imports and interrupted thread deletion', async ()
   await expect(store.deleteItemRow(thread.id)).rejects.toThrow('failed');
   expect(await store.getAllEntries()).toHaveLength(1);
   expect(await store.readDraft(thread.id)).toBe('draft');
+});
+
+it('reopens a staged thread after a kill and restores it without a sync deletion', async () => {
+  await pairedFixture();
+  await store.commitCapture(note('first'), thread);
+  await request('stopAt', 'after');
+  await expect(store.stageDelete(thread.id)).rejects.toThrow('process stopped');
+  await open();
+  const [held] = await store.pendingDeletes();
+  expect(await store.getAllItems()).toEqual([]);
+  expect(await store.getAllEntries()).toEqual([]);
+  expect(await store.expireDeletes(held.expires - 1)).toEqual([]);
+  expect(await store.restoreDelete(held.token, held.expires - 1)).toMatchObject({ thread, entries: [{ id: 'first' }] });
+  expect(await store.pendingDeletes()).toEqual([]);
+  expect(await store.restoreDelete(held.token)).toBeNull();
+  expect(await rows("SELECT * FROM pending_ops WHERE kind = 'delete'")).toEqual([]);
+});
+
+it('expires a last-entry deletion exactly once, even on failed finalization and restart', async () => {
+  await pairedFixture();
+  await store.commitCapture(note('first'), thread);
+  const { pending } = await store.stageDelete(thread.id, 'first');
+  expect(await store.restoreDelete(pending.token, pending.expires)).toBeNull();
+  await sql("CREATE TRIGGER fail BEFORE INSERT ON pending_ops BEGIN SELECT RAISE(ABORT,'failed'); END");
+  await expect(store.expireDeletes(pending.expires)).rejects.toThrow('failed');
+  expect(await store.pendingDeletes()).toEqual([pending]);
+  await sql('DROP TRIGGER fail');
+  await close();
+  await open();
+  expect(await store.expireDeletes(pending.expires)).toHaveLength(1);
+  expect(await store.expireDeletes(pending.expires)).toEqual([]);
+  expect(await rows("SELECT entity FROM pending_ops WHERE kind = 'delete' ORDER BY sequence"))
+    .toEqual([{ entity: 'entry' }, { entity: 'thread' }]);
+});
+
+it('restores a single entry alongside a newer append and purges Undo on wipe', async () => {
+  await store.commitCapture(note('first'), thread);
+  await store.commitCapture(note('second', 'Two', 2));
+  const { pending } = await store.stageDelete(thread.id, 'first');
+  expect((await store.getAllItems())[0].content).toBe('Two');
+  await store.commitCapture(note('third', 'Three', 3));
+  const restored = await store.restoreDelete(pending.token, pending.expires - 1);
+  expect(restored?.thread.content).toBe('Three\n\nTwo\n\nFirst');
+  await store.stageDelete(thread.id);
+  await store.deleteAllItems();
+  expect(await store.pendingDeletes()).toEqual([]);
+});
+
+it('rolls back both halves of a move and commits a single change group on retry', async () => {
+  await pairedFixture();
+  await store.commitCapture(note('first'), thread);
+  const target = { ...thread, id: 'target' };
+  await store.commitCapture({ ...note('other'), threadId: target.id }, target);
+  const edits: import('@/lib/db').NotebookEdit[] = [
+    { kind: 'entry', entry: { ...(await store.getAllEntries()).find(e => e.id === 'first')!, threadId: target.id } },
+    { kind: 'patch', id: target.id, fields: { content: 'First\n\nFirst' } },
+    { kind: 'empty', id: thread.id },
+  ];
+  await sql("CREATE TRIGGER fail BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'move failed'); END");
+  await expect(store.commitEdits(edits)).rejects.toThrow('move failed');
+  expect((await store.getAllEntries()).find(e => e.id === 'first')?.threadId).toBe(thread.id);
+  expect((await store.getAllItems()).find(t => t.id === 'target')?.content).toBe('First');
+  await sql('DROP TRIGGER fail');
+  await store.commitEdits(edits);
+  expect(await store.countItems()).toBe(1);
+  expect((await store.getAllEntries()).every(e => e.threadId === target.id)).toBe(true);
+  expect(await rows('SELECT count(*) AS n, count(DISTINCT transaction_id) AS groupsCount FROM pending_ops WHERE sequence > 4'))
+    .toEqual([{ n: 3, groupsCount: 1 }]);
+});
+
+it('keeps step and thread completion together on a rejected queue write', async () => {
+  await pairedFixture();
+  await store.commitCapture(note('first'), thread);
+  await sql("CREATE TRIGGER fail BEFORE INSERT ON pending_ops WHEN NEW.entity='thread' BEGIN SELECT RAISE(ABORT, 'queue failed'); END");
+  await expect(store.commitEdits([
+    { kind: 'entry', entry: { ...(await store.getAllEntries())[0], stepDone: true } },
+    { kind: 'patch', id: thread.id, fields: { status: 'completed' } },
+  ])).rejects.toThrow('queue failed');
+  expect((await store.getAllEntries())[0].stepDone).toBeFalsy();
+  expect((await store.getAllItems())[0].status).toBe('active');
+  expect(await rows('SELECT sequence FROM vault_state')).toEqual([{ sequence: 2 }]);
 });

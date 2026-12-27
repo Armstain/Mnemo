@@ -1,4 +1,5 @@
 import React from 'react';
+import Constants from 'expo-constants';
 import { FlexWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
 
 import { recordNowHref } from '@/lib/launch-key';
@@ -10,7 +11,10 @@ import { captureHref, dumpHref } from '@/lib/routes';
 
 export const WIDGET_NAME = 'Capture';
 
-const appLink = (href: string) => `mnemo://${href}`;
+const appLink = (href: string) => {
+  const scheme = Constants.expoConfig?.scheme;
+  return `${typeof scheme === 'string' ? scheme : 'mnemo'}://${href}`;
+};
 
 export interface WidgetSnapshot {
   id?: string;

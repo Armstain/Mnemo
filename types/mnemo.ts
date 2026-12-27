@@ -219,7 +219,7 @@ export interface Measure {
   rollup: Rollup;
 }
 
-export type Block =
+export type Block = { blockId?: string } & (
   | { kind: 'text'; markdown: string }
   | { kind: 'checklist'; items: ChecklistItem[] }
   | {
@@ -249,7 +249,8 @@ export type Block =
       description?: string;
       summary?: string;
       why?: string;
-    };
+    }
+);
 
 /**
  * How an entry got into its thread. `new` is a quick capture that started

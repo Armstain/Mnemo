@@ -12,7 +12,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 vi.mock('expo-secure-store', () => ({}));
 vi.mock('expo-constants', () => ({ default: {} }));
 vi.mock('expo-file-system', () => ({ Directory: class {}, File: class {}, Paths: {} }));
-vi.mock('@/lib/db', () => ({ initDb: async () => [], countItems: async () => 0, getAllItems: async () => [], insertItem: async () => [], insertItems: async () => [], updatePartialItem: async () => [], deleteItemRow: async () => [], deleteAllItems: async () => [], ensureEntriesForItems: async () => [], getAllEntries: async () => [], insertEntry: async () => [], deleteEntryRow: async () => [], saveThreadsAndEntries: async () => [] }));
+vi.mock('@/lib/db', () => ({ commitEdits: async () => {}, initDb: async () => [], countItems: async () => 0, getAllItems: async () => [], insertItem: async () => [], insertItems: async () => [], updatePartialItem: async () => [], deleteItemRow: async () => [], deleteAllItems: async () => [], ensureEntriesForItems: async () => [], getAllEntries: async () => [], insertEntry: async () => [], deleteEntryRow: async () => [], saveThreadsAndEntries: async () => [] }));
 vi.mock('@/lib/reminders', () => ({
   REMINDER_FIELDS: ['dueDate', 'status', 'title', 'repeat', 'nextStep', 'whereLeftOff', 'laterSteps'],
   syncReminderForItem: async (i: { id: string; status: string; dueDate?: number }) => void reminders.push({ id: i.id, status: i.status, dueDate: i.dueDate }),
@@ -53,7 +53,7 @@ beforeEach(() => {
 });
 
 describe('finishing a thread in the real store', () => {
-  it('one thing to do: Done ticks its step and finishes it, in one change', () => {
+  it('one thing to do: Done ticks its step and finishes it, in one change', async () => {
     const s = mountStore();
     const id = shopThread(s);
     const done = s.completeItem(id)!;
@@ -61,6 +61,7 @@ describe('finishing a thread in the real store', () => {
     expect(s.getThread(id)?.status).toBe('completed');
     expect(s.snapshot().entries.find((e) => e.threadId === id)?.stepDone).toBe(true);
     // Its reminder was cancelled with it (synced with the finished status).
+    await new Promise(resolve => setImmediate(resolve));
     expect(reminders.at(-1)).toMatchObject({ id, status: 'completed' });
   });
 
@@ -73,7 +74,7 @@ describe('finishing a thread in the real store', () => {
     expect(JSON.stringify(s.snapshot())).toBe(before);
   });
 
-  it('Undo puts back all of it: status, the step, the reminder', () => {
+  it('Undo puts back all of it: status, the step, the reminder', async () => {
     const s = mountStore();
     const id = shopThread(s);
     const was = s.getThread(id)!;
@@ -83,6 +84,7 @@ describe('finishing a thread in the real store', () => {
     expect(now.nextStep).toBe(was.nextStep);
     expect(now.dueDate).toBe(was.dueDate);
     expect(s.snapshot().entries.find((e) => e.threadId === id)?.stepDone).toBeFalsy();
+    await new Promise(resolve => setImmediate(resolve));
     expect(reminders.at(-1)).toMatchObject({ id, status: 'active', dueDate: was.dueDate });
   });
 
@@ -137,15 +139,17 @@ describe('editing a step before marking it done', () => {
   });
 });
 
-it('saves the full editor in one thread update, including tags and reminder changes', () => {
+it('saves the full editor in one thread update, including tags and reminder changes', async () => {
   const store = mountStore();
   const id = shopThread(store);
   const dueDate = Date.now() + 3 * DAY;
+  await new Promise(resolve => setImmediate(resolve));
   const before = reminders.length;
   store.saveThreadEdit(id, 'Check receipt', {
     title: 'Shopping', whereLeftOff: 'At the shop',
     changes: { category: 'work', tags: ['shop'], dueDate },
   });
   expect(store.getThread(id)).toMatchObject({ title: 'Shopping', nextStep: 'Check receipt', category: 'work', tags: ['shop'], dueDate });
+  await new Promise(resolve => setImmediate(resolve));
   expect(reminders.length).toBe(before + 1);
 });

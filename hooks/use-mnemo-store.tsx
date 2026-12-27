@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { AppState, Pressable, Text, View } from 'react-native';
+import { Alert, AppState, Pressable, Text, View } from 'react-native';
 import { isOpenStatus, type MnemoItem, type Entry } from '@/types/mnemo';
 import { UNDO_WINDOW_MS, type CaptureStore, type FileResult, type NewEntry, type NewThread } from '@/types/store';
 import { deleteAllAudio } from '@/lib/voice-audio';
@@ -9,19 +9,21 @@ import {
   commitCapture,
   countItems,
   getAllItems,
-  insertItem,
   insertItems,
-  updatePartialItem,
-  deleteItemRow,
   deleteAllItems,
   ensureEntriesForItems,
   getAllEntries,
-  insertEntry,
-  deleteEntryRow,
+  stageDelete,
+  pendingDeletes,
+  expireDeletes,
+  restoreDelete,
+  type PendingDelete,
   saveThreadsAndEntries,
 } from '@/lib/db';
 import { mergeBackup, type BackupPayload, type MergeResult } from '@/lib/backup';
 import { deriveThreadCache, editNextStep, newestFirst, threadFromEntries } from '@/lib/threads';
+import { notebookActions } from '@/lib/notebook-actions';
+import { identifyBlocks } from '@/lib/sync/blocks';
 import { generateId } from '@/lib/ids';
 import { logError } from '@/lib/errors';
 import { syncReminderForItem, cancelReminder, cancelAllReminders, REMINDER_FIELDS } from '@/lib/reminders';
@@ -56,13 +58,6 @@ function parseFocus(raw: string | null): Focus | null {
   return { id: raw, since: Date.now() };
 }
 
-function persist(work: Promise<unknown>, what: string): void {
-  work.catch((e) => {
-    console.error(`Failed to ${what}`, e);
-    logError(what, e);
-  });
-}
-
 export type ThreadFields = Partial<Pick<MnemoItem,
   'category' | 'tags' | 'dueDate' | 'laterSteps' | 'repeat' | 'leads' | 'inCalendar' | 'place' | 'status' | 'completedAt'
 >>;
@@ -74,9 +69,9 @@ interface MnemoStoreType extends CaptureStore {
   isLoaded: boolean;
   saveLocalThread: (thread: NewThread, input: NewEntry) => Promise<MnemoItem>;
 
-  /** Undoable removal; the thread goes too if this was its last entry. Returns whether it did. */
-  deleteEntry: (id: string) => { threadRemoved: boolean };
-  undoDeleteEntry: (id: string) => void;
+  pendingDelete?: PendingDelete;
+  deleteItem: (threadId: string, entryId?: string) => Promise<boolean>;
+  undoDelete: (token: string) => Promise<boolean>;
   /** Save an explicit edit from the step sheet or the full thread editor. */
   saveThreadEdit: (id: string, step: string, details?: { title: string; whereLeftOff: string; changes?: ThreadFields }) => void;
   /** Ticks off the next step (a one-off reminder for it goes too). Returns an undo. */
@@ -89,10 +84,6 @@ interface MnemoStoreType extends CaptureStore {
   setFocusThread: (id: string | null) => void;
 
   addItem: (item: Omit<MnemoItem, 'id' | 'createdAt' | 'updatedAt'>) => MnemoItem;
-  /** Removes from view immediately; only persisted as gone after UNDO_WINDOW_MS unless undoDelete() is called first. */
-  deleteItem: (id: string) => void;
-  /** Restores an item removed by deleteItem, as long as its grace window hasn't lapsed. */
-  undoDelete: (id: string) => void;
   /** Irreversibly wipes every thread, entry, embedding, photo and reminder on this phone. */
   clearAllData: () => Promise<void>;
   /** Everything to put in an encrypted backup. */
@@ -120,35 +111,11 @@ interface MnemoStoreType extends CaptureStore {
 
 const StoreContext = createContext<MnemoStoreType | undefined>(undefined);
 
-function createHeld<T>(onExpire: (id: string, value: T) => void) {
-  const values = new Map<string, T>();
-  const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  return {
-    hold(id: string, value: T) {
-      if (values.has(id)) return;
-      values.set(id, value);
-      timers.set(
-        id,
-        setTimeout(() => {
-          values.delete(id);
-          timers.delete(id);
-          onExpire(id, value);
-        }, UNDO_WINDOW_MS),
-      );
-    },
-    take(id: string): T | undefined {
-      clearTimeout(timers.get(id));
-      timers.delete(id);
-      const value = values.get(id);
-      values.delete(id);
-      return value;
-    },
-    clear() {
-      timers.forEach(clearTimeout);
-      timers.clear();
-      values.clear();
-    },
-  };
+async function cleanupDeletes(now: number) {
+  for (const { threadId, entries } of await expireDeletes(now)) {
+    forgetImages(entries);
+    if (threadId) void removeCalendarEvent(threadId);
+  }
 }
 
 export function MnemoStoreProvider({ children }: { children: React.ReactNode }) {
@@ -157,9 +124,17 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
   const entriesRef = useRef<Entry[]>([]);
   const [items, setItems] = useState<MnemoItem[]>([]);
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [deletes, setDeletes] = useState<PendingDelete[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [actions] = useState(() => notebookActions(error => {
+    logError('save notebook edit', error);
+    // Existing commands publish optimistic state. Reload committed rows on
+    // failure, keeping the editor mounted so unsaved text can be recovered.
+    setAttempt(n => n + 1);
+    Alert.alert('Couldn’t save this change', 'Mnemo will reload your saved notes. Check free space and try again.');
+  }));
   const focusRef = useRef<Focus | null>(null);
   const [focusThreadId, setFocusState] = useState<string | null>(null);
 
@@ -199,9 +174,11 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     async function load() {
       try {
         await initDb();
+        const pending = await pendingDeletes();
+        setDeletes(pending);
 
         let loaded: MnemoItem[];
-        if ((await countItems()) > 0) {
+        if (pending.length || (await countItems()) > 0) {
           loaded = await getAllItems();
         } else {
           loaded = await readLegacyItems();
@@ -259,12 +236,12 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
         updatedAt: now,
       };
       commitItems([newItem, ...itemsRef.current]);
-      persist(insertItem(newItem), 'persist new item');
-      syncReminderForItem(newItem);
-      if (newItem.inCalendar) syncCalendarForItem(newItem);
+      actions.write({ kind: 'create', item: newItem });
+      actions.after('reminder/' + newItem.id, () => syncReminderForItem(newItem));
+      if (newItem.inCalendar) actions.after('calendar/' + newItem.id, () => syncCalendarForItem(newItem));
       return newItem;
     },
-    [],
+    [actions],
   );
 
   const updateItem = useCallback((id: string, updates: Partial<MnemoItem>, opts?: { touch?: boolean }) => {
@@ -273,25 +250,25 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     commitItems(
       itemsRef.current.map((item) => (item.id === id ? { ...item, ...updates, updatedAt } : item)),
     );
-    persist(updatePartialItem(id, { ...updates, updatedAt }), 'persist item update');
+    actions.write({ kind: 'patch', id, fields: { ...updates, updatedAt } });
 
     if (id === focusRef.current?.id && updates.status && !isOpenStatus(updates.status)) {
       setFocusThread(null);
     }
 
     if (REMINDER_FIELDS.some((k) => k in updates)) {
-      if (current) syncReminderForItem({ ...current, ...updates });
+      if (current) actions.after('reminder/' + id, () => syncReminderForItem({ ...current, ...updates }));
     }
     // Its calendar event follows it (lib/calendar.ts), when it has or had one.
     if (current && (current.inCalendar || updates.inCalendar !== undefined) && ['dueDate', 'status', 'title', 'repeat', 'nextStep', 'inCalendar'].some((k) => k in updates)) {
-      syncCalendarForItem({ ...current, ...updates });
+      actions.after('calendar/' + id, () => syncCalendarForItem({ ...current, ...updates }));
     }
-  }, [setFocusThread]);
+  }, [actions, setFocusThread]);
 
-  const saveEntry = useCallback((next: Entry, what: string) => {
+  const saveEntry = useCallback((next: Entry) => {
     commitEntries(entriesRef.current.map((e) => (e.id === next.id ? next : e)));
-    persist(insertEntry(next), what);
-  }, []);
+    actions.write({ kind: 'entry', entry: next });
+  }, [actions]);
 
   const saveThreadEdit = useCallback<MnemoStoreType['saveThreadEdit']>((id, draft, details) => {
     const thread = itemsRef.current.find((item) => item.id === id);
@@ -304,7 +281,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     if (thread.nextStep && draft.trim() && step.nextStep !== thread.nextStep) {
       for (const entry of entries) {
         if (!entry.stepDone && entry.nextStep === thread.nextStep) {
-          saveEntry({ ...entry, nextStep: step.nextStep, updatedAt: Date.now() }, 'persist step edit');
+          saveEntry({ ...entry, nextStep: step.nextStep, updatedAt: Date.now() });
         }
       }
     }
@@ -347,97 +324,90 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       const entry: Entry = {
         filing: { by: 'user' },
         ...input,
+        blocks: identifyBlocks(input.blocks),
         id: generateId('e'),
         threadId,
         createdAt: now,
         updatedAt: now,
       };
       commitEntries([...entriesRef.current, entry]);
-      persist(insertEntry(entry), 'persist new entry');
+      actions.write({ kind: 'entry', entry, insert: true });
       syncThreadFromEntries(threadId);
       return entry;
     },
-    [syncThreadFromEntries],
+    [actions, syncThreadFromEntries],
   );
 
   const updateEntry = useCallback(
     (id: string, updates: Partial<Omit<Entry, 'id' | 'threadId'>>) => {
       const current = entriesRef.current.find((e) => e.id === id);
       if (!current) return;
-      saveEntry({ ...current, ...updates, updatedAt: Date.now() }, 'persist entry update');
+      saveEntry({ ...current, ...updates, blocks: identifyBlocks(updates.blocks ?? current.blocks, current.blocks), updatedAt: Date.now() });
       syncThreadFromEntries(current.threadId);
     },
     [saveEntry, syncThreadFromEntries],
   );
 
-  // Deleted but still undoable: out of view and out of every read at once, only dropped from disk when the
-  // window lapses. If the app dies mid-window the row survives and the next load restores it (a safe failure).
-  const [heldThreads] = useState(() =>
-    createHeld<{ item?: MnemoItem; entries: Entry[] }>((id, { entries: gone }) => {
-      persist(deleteItemRow(id).then(() => {
-        forgetImages(gone);
-        return removeCalendarEvent(id);
-      }), 'delete thread');
-    }),
-  );
-  const [heldEntries] = useState(() =>
-    createHeld<{ entry: Entry; threadRemoved: boolean }>((id, { entry, threadRemoved }) => {
-      if (threadRemoved) return; // The thread transaction owns its last entry.
-      persist(deleteEntryRow(id).then(() => forgetImages([entry])), 'delete entry');
-    }),
-  );
+  const deleteItem = useCallback(async (threadId: string, entryId?: string) => {
+    const { pending, updated } = await stageDelete(threadId, entryId);
+    if (updated) {
+      commitEntries(entriesRef.current.filter(entry => entry.id !== entryId));
+      commitItems(itemsRef.current.map(item => item.id === threadId ? updated : item));
+      void syncReminderForItem(updated);
+    } else {
+      if (focusRef.current?.id === threadId) setFocusThread(null);
+      commitItems(itemsRef.current.filter(item => item.id !== threadId));
+      commitEntries(entriesRef.current.filter(entry => entry.threadId !== threadId));
+      void cancelReminder(threadId);
+    }
+    setDeletes(list => [...list, pending]);
+    return Boolean(pending.whole);
+  }, [setFocusThread]);
 
-  const deleteItem = useCallback(
-    (id: string) => {
-      const item = itemsRef.current.find((i) => i.id === id);
-      const entriesOfThread = entriesRef.current.filter((e) => e.threadId === id);
-      if (focusRef.current?.id === id) setFocusThread(null);
-      commitItems(itemsRef.current.filter((i) => i.id !== id));
-      commitEntries(entriesRef.current.filter((e) => e.threadId !== id));
-      cancelReminder(id);
-      heldThreads.hold(id, { item, entries: entriesOfThread });
-    },
-    [heldThreads, setFocusThread],
-  );
+  const undoDelete = useCallback(async (token: string) => {
+    const restored = await restoreDelete(token);
+    if (!restored) return false;
+    const { thread, entries } = restored;
+    commitItems(itemsRef.current.some(item => item.id === thread.id)
+      ? itemsRef.current.map(item => item.id === thread.id ? thread : item)
+      : [thread, ...itemsRef.current]);
+    commitEntries([...entriesRef.current, ...entries]);
+    setDeletes(list => list.filter(item => item.token !== token));
+    void syncReminderForItem(thread);
+    return true;
+  }, []);
 
-  const undoDelete = useCallback(
-    (id: string) => {
-      const held = heldThreads.take(id);
-      if (!held?.item) return;
-      if (!itemsRef.current.some((i) => i.id === id)) commitItems([held.item, ...itemsRef.current]);
-      const back = held.entries.filter((e) => !entriesRef.current.some((x) => x.id === e.id));
-      if (back.length > 0) commitEntries([...entriesRef.current, ...back]);
-      syncReminderForItem(held.item);
-    },
-    [heldThreads],
-  );
-
-  const deleteEntry = useCallback(
-    (id: string) => {
-      const current = entriesRef.current.find((e) => e.id === id);
-      if (!current) return { threadRemoved: false };
-      const lastOne = !entriesRef.current.some((e) => e.id !== id && e.threadId === current.threadId);
-      if (lastOne) deleteItem(current.threadId);
-      else {
-        commitEntries(entriesRef.current.filter((e) => e.id !== id));
-        syncThreadFromEntries(current.threadId);
+  // An app restart resumes the original deadlines. Never renew an expired
+  // window. Retry a failed final transaction without forgetting the images.
+  useEffect(() => {
+    if (!deletes.length) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const finalize = async () => {
+      const now = Date.now();
+      try {
+        await cleanupDeletes(now);
+        if (active) setDeletes(list => list.filter(item => item.expires > now));
+      } catch (error) {
+        logError('finish deletion', error);
+        if (active) timer = setTimeout(finalize, 5000);
       }
-      heldEntries.hold(id, { entry: current, threadRemoved: lastOne });
-      return { threadRemoved: lastOne };
-    },
-    [deleteItem, heldEntries, syncThreadFromEntries],
-  );
-
-  const undoDeleteEntry = useCallback(
-    (id: string) => {
-      const removed = heldEntries.take(id);
-      if (!removed) return;
-      if (removed.threadRemoved) undoDelete(removed.entry.threadId);
-      if (!entriesRef.current.some((e) => e.id === id)) commitEntries([...entriesRef.current, removed.entry]);
-      syncThreadFromEntries(removed.entry.threadId);
-    },
-    [heldEntries, syncThreadFromEntries, undoDelete],
-  );
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      const remaining = Math.min(...deletes.map(item => item.expires)) - Date.now();
+      timer = setTimeout(finalize, Math.min(Math.max(remaining, 0), UNDO_WINDOW_MS));
+    };
+    schedule();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') schedule();
+    });
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [deletes]);
 
   const completeNextStep = useCallback(
     (threadId: string) => {
@@ -446,7 +416,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       const step = thread.nextStep;
       const before = { nextStep: thread.nextStep, pinned: thread.pinned, dueDate: thread.dueDate, laterSteps: thread.laterSteps };
       const done = entriesRef.current.filter((e) => e.threadId === threadId && e.nextStep === step && !e.stepDone);
-      for (const e of done) saveEntry({ ...e, stepDone: true, updatedAt: Date.now() }, 'persist step done');
+      for (const e of done) saveEntry({ ...e, stepDone: true, updatedAt: Date.now() });
       updateItem(
         threadId,
         thread.repeat ? { pinned: { ...thread.pinned, nextStep: false }, nextStep: undefined } : afterReminder(thread),
@@ -456,7 +426,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
         for (const e of done) {
           const current = entriesRef.current.find((x) => x.id === e.id);
           if (!current) continue;
-          saveEntry({ ...current, stepDone: undefined, updatedAt: Date.now() }, 'persist step undo');
+          saveEntry({ ...current, stepDone: undefined, updatedAt: Date.now() });
         }
         updateItem(threadId, before);
       };
@@ -484,7 +454,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     }
     const entry: Entry = {
       filing: { by: typeof target === 'string' ? 'user' : 'new' },
-      ...input, id: generateId('e'), threadId: id, createdAt: now, updatedAt: now,
+      ...input, blocks: identifyBlocks(input.blocks), id: generateId('e'), threadId: id, createdAt: now, updatedAt: now,
     };
     const initial = typeof target === 'string' ? undefined : {
       ...target, ...deriveThreadCache([entry]), id, createdAt: now, updatedAt: now,
@@ -538,7 +508,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       const current = entriesRef.current.find((e) => e.id === entryId);
       if (!current || current.threadId === toThreadId) return;
       if (!itemsRef.current.some((i) => i.id === toThreadId)) return;
-      saveEntry({ ...current, threadId: toThreadId, filing, updatedAt: Date.now() }, 'persist entry move');
+      saveEntry({ ...current, threadId: toThreadId, filing, updatedAt: Date.now() });
       syncThreadFromEntries(current.threadId);
       syncThreadFromEntries(toThreadId);
     },
@@ -549,12 +519,12 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     (id: string) => {
       commitItems(itemsRef.current.filter((i) => i.id !== id));
       commitEntries(entriesRef.current.filter((e) => e.threadId !== id));
-      cancelReminder(id);
-      removeCalendarEvent(id);
+      actions.after('reminder/' + id, () => cancelReminder(id));
+      actions.after('calendar/' + id, () => removeCalendarEvent(id));
       if (focusRef.current?.id === id) setFocusThread(null);
-      persist(deleteItemRow(id, true), 'remove empty thread');
+      actions.write({ kind: 'empty', id });
     },
-    [setFocusThread],
+    [actions, setFocusThread],
   );
 
   const fileEntry = useCallback(
@@ -603,10 +573,8 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
   );
 
   const clearAllData = useCallback(async () => {
-    heldThreads.clear();
-    heldEntries.clear();
-
     await deleteAllItems();
+    setDeletes([]);
     deleteAllAudio();
     deleteAllImages();
     await cancelAllReminders();
@@ -615,7 +583,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     commitItems([]);
     commitEntries([]);
     setFocusThread(null);
-  }, [heldEntries, heldThreads, setFocusThread]);
+  }, [setFocusThread]);
 
   const exportBackup = useCallback(
     (): BackupPayload => ({
@@ -702,77 +670,74 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     [items],
   );
 
+  // Wrappers are stable across renders. Nested calls (for example finishing a
+  // single-step task, or moving the last entry) share one SQLite commit.
+  const commands = useMemo(() => ({
+    createThread: actions.wrap(createThread),
+    addEntry: actions.wrap(addEntry),
+    updateEntry: actions.wrap(updateEntry),
+    moveEntry: actions.wrap(moveEntry),
+    moveEntryToNewThread: actions.wrap(moveEntryToNewThread),
+    removeThreadNow: actions.wrap(removeThreadNow),
+    fileEntry: actions.wrap(fileEntry),
+    addItem: actions.wrap(addItem),
+    updateItem: actions.wrap(updateItem),
+    saveThreadEdit: actions.wrap(saveThreadEdit),
+    resumeItem: actions.wrap(resumeItem),
+    restoreItem: actions.wrap(restoreItem),
+    completeNextStep: actions.wrap((id: string) => actions.wrap(completeNextStep(id))),
+    completeItem: actions.wrap((id: string) => {
+      const result = completeItem(id);
+      return result && { ...result, undo: actions.wrap(result.undo) };
+    }),
+    completePlaceOccurrence: actions.wrap((id: string) => {
+      const undo = completePlaceOccurrence(id);
+      return undo && actions.wrap(undo);
+    }),
+  }), [actions, createThread, addEntry, updateEntry, moveEntry, moveEntryToNewThread, removeThreadNow,
+    fileEntry, addItem, updateItem, saveThreadEdit, resumeItem, restoreItem, completeNextStep, completeItem, completePlaceOccurrence]);
+
   const value = useMemo<MnemoStoreType>(
     () => ({
+      ...commands,
       items,
       entries,
       isLoaded,
-      createThread,
       saveLocalThread,
       saveCapture,
-      addEntry,
-      updateEntry,
-      deleteEntry,
+      pendingDelete: deletes[deletes.length - 1],
       getEntries,
       getThread,
       snapshot,
-      moveEntry,
-      moveEntryToNewThread,
-      removeThreadNow,
-      fileEntry,
       focusThreadId,
       setFocusThread,
       getFocusThreadId: expireIdleFocus,
-      addItem,
-      updateItem,
       deleteItem,
       undoDelete,
-      undoDeleteEntry,
-      completeNextStep,
-      saveThreadEdit,
       clearAllData,
       exportBackup,
       importBackup,
-      resumeItem,
-      completeItem,
-      completePlaceOccurrence,
-      restoreItem,
       getActiveItems,
     }),
     [
+      commands,
       items,
       entries,
       isLoaded,
-      createThread,
       saveLocalThread,
       saveCapture,
-      addEntry,
-      updateEntry,
-      deleteEntry,
+      deletes,
       getEntries,
       getThread,
       snapshot,
-      moveEntry,
-      moveEntryToNewThread,
-      removeThreadNow,
-      fileEntry,
       focusThreadId,
       setFocusThread,
       expireIdleFocus,
-      addItem,
-      updateItem,
       deleteItem,
       undoDelete,
-      undoDeleteEntry,
-      completeNextStep,
-      saveThreadEdit,
       clearAllData,
       exportBackup,
       importBackup,
-      resumeItem,
-      completeItem,
-      completePlaceOccurrence,
-      restoreItem,
       getActiveItems,
     ],
   );

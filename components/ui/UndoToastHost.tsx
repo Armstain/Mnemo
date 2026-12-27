@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { Pressable } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { AnimatePresence, MotiView } from 'moti';
@@ -17,7 +18,24 @@ import { CENTER_BUTTON_RISE, NAV_BAR_HEIGHT, navBottom } from '@/components/ui/n
  * bottom edge instead of touching it.
  */
 export function UndoToastHost() {
-  const { toast, dismiss } = useUndoToast();
+  const { toast, dismiss, showToast } = useUndoToast();
+  const { pendingDelete, undoDelete, isLoaded } = useMnemoStore();
+  useEffect(() => {
+    if (!isLoaded || !pendingDelete) return;
+    const durationMs = pendingDelete.expires - Date.now();
+    if (durationMs <= 0) return;
+    const undo = async () => {
+      try {
+        if (!await undoDelete(pendingDelete.token)) showToast({ message: 'Undo has expired' });
+      } catch {
+        const remaining = pendingDelete.expires - Date.now();
+        showToast(remaining > 0
+          ? { message: 'Couldn’t restore', actionLabel: 'Retry', onAction: undo, durationMs: remaining }
+          : { message: 'Couldn’t restore before Undo expired' });
+      }
+    };
+    showToast({ message: pendingDelete.whole ? 'Thread deleted' : 'Entry deleted', durationMs, onAction: undo });
+  }, [pendingDelete, undoDelete, isLoaded, showToast]);
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const reduceMotion = useReduceMotion();

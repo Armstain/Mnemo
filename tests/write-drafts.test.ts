@@ -8,7 +8,7 @@ vi.mock('expo-sqlite', () => ({
   openDatabaseAsync: async () => ({
     execAsync: async (sql: string) => db.exec(sql),
     getFirstAsync: async (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).get(...args),
-    getAllAsync: async (sql: string) => db.prepare(sql).all(),
+    getAllAsync: async (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).all(...args),
     runAsync: async (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args),
   }),
 }));

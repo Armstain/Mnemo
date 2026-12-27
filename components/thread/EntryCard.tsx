@@ -173,8 +173,8 @@ export function EntryCard({
   const colors = useThemeColors();
 
   const md = useMarkdownStyles(/[\u0980-\u09FF]/.test(entryText(entry)));
-  const { updateEntry, deleteEntry, undoDeleteEntry, getThread, entries: allEntries } = useMnemoStore();
-  const { showUndoToast } = useUndoToast();
+  const { updateEntry, deleteItem, entries: allEntries } = useMnemoStore();
+  const { showToast } = useUndoToast();
   const aiProblem = useAiProblem();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
@@ -256,13 +256,14 @@ export function EntryCard({
   );
 
   // No "are you sure?": the entry can be brought back from the toast.
-  const remove = () => {
-    const threadTitle = getThread(entry.threadId)?.title;
-    const { threadRemoved } = deleteEntry(entry.id);
-    showUndoToast(
-      threadRemoved && threadTitle ? `"${threadTitle}" deleted` : 'Entry deleted',
-      () => undoDeleteEntry(entry.id),
-    );
+  const remove = async () => {
+    let threadRemoved;
+    try {
+      threadRemoved = await deleteItem(entry.threadId, entry.id);
+    } catch {
+      showToast({ message: 'Couldn’t delete this entry. Please try again.' });
+      return;
+    }
     onDeleted?.(threadRemoved);
   };
 

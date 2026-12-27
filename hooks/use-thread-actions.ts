@@ -8,14 +8,18 @@ import { STILL_ON_IT_DAYS } from '@/lib/review';
 import type { MnemoItem } from '@/types/mnemo';
 
 export function useDeleteThread() {
-  const { deleteItem, undoDelete, getEntries } = useMnemoStore();
-  const { showUndoToast } = useUndoToast();
+  const { deleteItem, getEntries } = useMnemoStore();
+  const { showToast } = useUndoToast();
   return useCallback(
     (item: Pick<MnemoItem, 'id' | 'title'>, onDeleted?: () => void) => {
       const count = getEntries(item.id).length;
-      const remove = () => {
-        deleteItem(item.id);
-        showUndoToast(`"${item.title}" deleted`, () => undoDelete(item.id));
+      const remove = async () => {
+        try {
+          await deleteItem(item.id);
+        } catch {
+          showToast({ message: 'Couldn’t delete this thread. Please try again.' });
+          return;
+        }
         onDeleted?.();
       };
       if (count <= 1) return remove();
@@ -26,7 +30,7 @@ export function useDeleteThread() {
         onConfirm: remove,
       });
     },
-    [deleteItem, getEntries, undoDelete, showUndoToast],
+    [deleteItem, getEntries, showToast],
   );
 }
 

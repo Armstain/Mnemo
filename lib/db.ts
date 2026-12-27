@@ -1,8 +1,10 @@
 import * as SQLite from 'expo-sqlite';
-import type { CaptureOptions } from '@/types/store';
+import { UNDO_WINDOW_MS, type CaptureOptions } from '@/types/store';
 import type { Entry, MnemoItem } from '@/types/mnemo';
-import { LOCAL_SCHEMA, recordChanges } from '@/lib/sync/local-changes';
+import { LOCAL_SCHEMA, recordChanges, type Change } from '@/lib/sync/local-changes';
 import { entryFromLegacyItem, threadFromEntries } from '@/lib/threads';
+import { generateId } from '@/lib/ids';
+import { identifyBlocks } from '@/lib/sync/blocks';
 import { asKind } from '@/lib/kind';
 import { isRepeat } from '@/lib/repeat';
 import { cleanLeads } from '@/lib/leads';
@@ -145,7 +147,8 @@ export function initDb(): Promise<void> {
 //   9 — search terms: entries and items gain `searchTerms` (lib/search-terms.ts).
 //       Stored vectors are dropped: batches came back as one blended vector, so they were wrong.
 //  10 — local changes: optional vault identity and a metadata-only queue.
-const SCHEMA_VERSION = 10;
+//  11 — recoverable deletes and stable IDs inside entry blocks.
+const SCHEMA_VERSION = 11;
 
 type ColumnKind = 'plain' | 'json' | 'flag';
 
@@ -216,6 +219,24 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
     await db.execAsync('DELETE FROM embeddings; DELETE FROM chunk_embeddings;');
   }
   if (version < 10) await db.execAsync(LOCAL_SCHEMA);
+  if (version < 11) {
+    await db.execAsync(`CREATE TABLE IF NOT EXISTS pending_deletes (
+      token TEXT PRIMARY KEY NOT NULL, threadId TEXT NOT NULL, expires INTEGER NOT NULL,
+      whole INTEGER NOT NULL, payload TEXT NOT NULL
+    )`);
+    // Page through existing rows so large notebooks do not have to fit in memory twice.
+    let offset = 0;
+    for (;;) {
+      const rows = await db.getAllAsync<{ id: string; blocks: string }>(
+        'SELECT id, blocks FROM entries ORDER BY rowid LIMIT 100 OFFSET ?', offset);
+      for (const row of rows) {
+        const blocks = JSON.stringify(identifyBlocks(JSON.parse(row.blocks)));
+        if (blocks !== row.blocks) await db.runAsync('UPDATE entries SET blocks = ? WHERE id = ?', blocks, row.id);
+      }
+      if (rows.length < 100) break;
+      offset += rows.length;
+    }
+  }
   await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
@@ -446,6 +467,7 @@ export async function deleteAllItems(): Promise<void> {
     DELETE FROM entries;
     DELETE FROM embeddings;
     DELETE FROM chunk_embeddings;
+    DELETE FROM pending_deletes;
     DELETE FROM pending_ops;
     DELETE FROM vault_state;
   `));
@@ -501,7 +523,7 @@ function entryToParams(entry: Entry) {
     $updatedAt: entry.updatedAt,
     $source: entry.source,
     $transcript: entry.transcript ?? null,
-    $blocks: JSON.stringify(entry.blocks),
+    $blocks: JSON.stringify(identifyBlocks(entry.blocks)),
     $leftOff: entry.leftOff ?? null,
     $nextStep: entry.nextStep ?? null,
     $filing: JSON.stringify(entry.filing),
@@ -524,6 +546,9 @@ export function insertEntry(entry: Entry): Promise<void> {
 /** Bulk merge. Neither a new capture nor an append may replace an existing ID. */
 export function saveThreadsAndEntries(items: MnemoItem[], entries: Entry[]): Promise<void> {
   return transaction(async db => {
+    if (items.length && await db.getFirstAsync('SELECT 1 FROM pending_deletes LIMIT 1')) {
+      throw Error('Finish Undo before importing a backup');
+    }
     for (const item of items) await db.runAsync(`INSERT OR REPLACE INTO items ${ITEM_VALUES}`, itemToParams(item));
     for (const entry of entries) await db.runAsync(`INSERT OR REPLACE INTO entries ${ENTRY_VALUES}`, entryToParams(entry));
     await recordChanges(db, [
@@ -576,6 +601,151 @@ export function commitCapture(entry: Entry, initial?: MnemoItem, options: Captur
     ]);
     return { thread, entry, patch };
   });
+}
+
+// Each synchronous store action collects its edits before entering the
+// connection queue. Keep partial patches so unrelated background fields survive.
+export type NotebookEdit =
+  | { kind: 'create'; item: MnemoItem }
+  | { kind: 'patch'; id: string; fields: Partial<MnemoItem> }
+  | { kind: 'entry'; entry: Entry; insert?: boolean }
+  | { kind: 'empty'; id: string };
+
+export async function commitEdits(edits: NotebookEdit[]) {
+  if (!edits.length) return;
+  await transaction(async db => {
+    const changes = new Map<string, Change>();
+    for (const edit of edits) {
+      if (edit.kind === 'entry') {
+        const { entry } = edit;
+        const target = await db.getFirstAsync('SELECT id FROM items WHERE id = ?', entry.threadId);
+        if (!target) throw Error('Missing destination');
+        if (edit.insert) {
+          await db.runAsync(`INSERT INTO entries ${ENTRY_VALUES}`, entryToParams(entry));
+        } else {
+          const set = ENTRY_COLUMNS.filter(k => k !== 'id').map(k => `${k} = $${k}`).join(', ');
+          const result = await db.runAsync(`UPDATE entries SET ${set} WHERE id = $id`, entryToParams(entry));
+          if (!result.changes) throw Error('Missing entry');
+        }
+        changes.set('entry/' + entry.id, { entity: 'entry', id: entry.id, kind: 'put' });
+        continue;
+      }
+      const id = edit.kind === 'create' ? edit.item.id : edit.id;
+      if (edit.kind === 'create') {
+        await db.runAsync(`INSERT INTO items ${ITEM_VALUES}`, itemToParams(edit.item));
+      } else if (edit.kind === 'patch') {
+        if (!(await patchItem(db, id, edit.fields))?.changes) throw Error('Missing thread');
+      } else {
+        if (await db.getFirstAsync('SELECT 1 FROM pending_deletes WHERE threadId = ?', id)) {
+          throw Error('Cannot remove an Undo destination');
+        }
+        const removed = await db.runAsync(
+          'DELETE FROM items WHERE id = $id AND NOT EXISTS (SELECT 1 FROM entries WHERE threadId = $id)', { $id: id });
+        if (!removed.changes) throw Error('Thread is missing or still has notes');
+        await db.runAsync('DELETE FROM embeddings WHERE itemId = ?', id);
+        await db.runAsync('DELETE FROM write_drafts WHERE destination = ?', id);
+      }
+      changes.set('thread/' + id, { entity: 'thread', id, kind: edit.kind === 'empty' ? 'delete' : 'put' });
+    }
+    await recordChanges(db, [...changes.values()]);
+  });
+  for (const edit of edits) if (edit.kind === 'empty') vectorCache?.delete(edit.id);
+}
+
+// While Undo is available the removed rows live only in the local recovery
+// table. They are absent from search, reminders, captures and exports.
+export type PendingDelete = {
+  token: string;
+  threadId: string;
+  expires: number;
+  whole: number;
+};
+type Removed = { thread: MnemoItem; entries: Entry[] };
+type DeleteRow = PendingDelete & { payload: string };
+
+export function pendingDeletes() {
+  return access(db => db.getAllAsync<PendingDelete>(
+    'SELECT token, threadId, expires, whole FROM pending_deletes ORDER BY expires, rowid',
+  ));
+}
+
+export function stageDelete(threadId: string, entryId?: string) {
+  return transaction(async db => {
+    const row = await db.getFirstAsync<ItemRow>('SELECT * FROM items WHERE id = ?', threadId);
+    if (!row) throw Error('Missing thread');
+    const thread = rowToItem(row);
+    const all = (await db.getAllAsync<EntryRow>('SELECT * FROM entries WHERE threadId = ?', threadId)).map(rowToEntry);
+    const entries = entryId ? all.filter(entry => entry.id === entryId) : all;
+    if (entryId && !entries.length) throw Error('Missing entry');
+    const whole = Number(entries.length === all.length);
+    const token = generateId('undo');
+    const expires = Date.now() + UNDO_WINDOW_MS;
+    await db.runAsync('INSERT INTO pending_deletes (token,threadId,expires,whole,payload) VALUES (?,?,?,?,?)',
+      token, threadId, expires, whole, JSON.stringify({ thread, entries }));
+    let updated: MnemoItem | undefined;
+    if (whole) {
+      await db.runAsync('DELETE FROM entries WHERE threadId = ?', threadId);
+      await db.runAsync('DELETE FROM items WHERE id = ?', threadId);
+    } else {
+      await db.runAsync('DELETE FROM entries WHERE id = ?', entryId!);
+      const patch = threadFromEntries(thread, all.filter(entry => entry.id !== entryId));
+      await patchItem(db, threadId, patch);
+      updated = { ...thread, ...patch };
+    }
+    return { pending: { token, threadId, expires, whole }, updated };
+  });
+}
+
+export function restoreDelete(token: string, requestedAt = Date.now()) {
+  return transaction(async db => {
+    const row = await db.getFirstAsync<DeleteRow>('SELECT * FROM pending_deletes WHERE token = ?', token);
+    if (!row || row.expires <= requestedAt) return null;
+    const removed: Removed = JSON.parse(row.payload);
+    let thread = removed.thread;
+    if (row.whole) {
+      await db.runAsync(`INSERT INTO items ${ITEM_VALUES}`, itemToParams(thread));
+    } else {
+      // Keep any work added to the same thread during the grace period.
+      const current = await db.getFirstAsync<ItemRow>('SELECT * FROM items WHERE id = ?', row.threadId);
+      if (!current) return null;
+      thread = rowToItem(current);
+      const rest = await db.getAllAsync<EntryRow>('SELECT * FROM entries WHERE threadId = ?', row.threadId);
+      const patch = threadFromEntries(thread, [...rest.map(rowToEntry), ...removed.entries]);
+      await patchItem(db, row.threadId, patch);
+      thread = { ...thread, ...patch };
+    }
+    for (const entry of removed.entries) {
+      await db.runAsync(`INSERT INTO entries ${ENTRY_VALUES}`, entryToParams(entry));
+    }
+    await db.runAsync('DELETE FROM pending_deletes WHERE token = ?', token);
+    return { thread, entries: removed.entries };
+  });
+}
+
+export async function expireDeletes(now = Date.now()) {
+  const expired = await transaction(async db => {
+    const rows = await db.getAllAsync<DeleteRow>('SELECT * FROM pending_deletes WHERE expires <= ? ORDER BY expires, rowid', now);
+    const result: { entries: Entry[]; threadId?: string }[] = [];
+    for (const row of rows) {
+      const { entries }: Removed = JSON.parse(row.payload);
+      const changes: Change[] = entries.map(entry => ({ entity: 'entry', id: entry.id, kind: 'delete' }));
+      if (row.whole) {
+        await db.runAsync('DELETE FROM write_drafts WHERE destination = ?', row.threadId);
+        await db.runAsync('DELETE FROM embeddings WHERE itemId = ?', row.threadId);
+        changes.push({ entity: 'thread', id: row.threadId, kind: 'delete' });
+      } else {
+        const updatedAt = row.expires - UNDO_WINDOW_MS;
+        const changed = await db.runAsync('UPDATE items SET updatedAt = MAX(updatedAt, ?) WHERE id = ?', updatedAt, row.threadId);
+        if (changed.changes) changes.push({ entity: 'thread', id: row.threadId, kind: 'put' });
+      }
+      await recordChanges(db, changes);
+      await db.runAsync('DELETE FROM pending_deletes WHERE token = ?', row.token);
+      result.push({ entries, threadId: row.whole ? row.threadId : undefined });
+    }
+    return result;
+  });
+  for (const row of expired) if (row.threadId) vectorCache?.delete(row.threadId);
+  return expired;
 }
 
 // ─── Embeddings ─────────────────────────────────────────────────
