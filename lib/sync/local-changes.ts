@@ -9,8 +9,8 @@ export type Change = {
   kind: 'put' | 'delete';
 };
 
-// An unpaired notebook has no vault row. Sync Lab uses a different database
-// and never enrolls a notebook. Pausing a paired vault must retain its queue.
+// An unpaired notebook has no vault row. The Drive pilot uses its own encrypted
+// journal in the same transaction as the changed rows. Pausing a paired vault must retain its queue.
 export const LOCAL_SCHEMA = `
   CREATE TABLE IF NOT EXISTS vault_state (
     slot INTEGER PRIMARY KEY CHECK (slot = 1),
@@ -41,6 +41,7 @@ export async function recordChanges(db: SQLiteDatabase, changes: Change[]) {
     'SELECT vault_id, device_id, sequence FROM vault_state WHERE slot = 1',
   );
   if (!state) return;
+  if (state.vault_id.startsWith('pilot-')) return state.device_id;
   const { randomUUID } = await import('expo-crypto');
   const transaction = randomUUID();
   const now = Date.now();

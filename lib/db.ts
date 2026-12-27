@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 import { UNDO_WINDOW_MS, type CaptureOptions } from '@/types/store';
 import type { Entry, MnemoItem } from '@/types/mnemo';
-import { LOCAL_SCHEMA, recordChanges, type Change } from '@/lib/sync/local-changes';
+import { LOCAL_SCHEMA, recordChanges as markChanges, type Change } from '@/lib/sync/local-changes';
 import { entryFromLegacyItem, threadFromEntries } from '@/lib/threads';
 import { generateId } from '@/lib/ids';
 import { identifyBlocks } from '@/lib/sync/blocks';
@@ -461,7 +461,11 @@ export async function deleteItemRow(id: string, onlyIfEmpty = false): Promise<vo
 }
 
 export async function deleteAllItems(): Promise<void> {
-  await transaction(db => db.execAsync(`
+  await transaction(async db => {
+    if (await db.getFirstAsync("SELECT 1 FROM vault_state WHERE vault_id LIKE 'pilot-%'")) {
+      throw Error('Disconnect Drive before clearing the pilot notebook');
+    }
+    await db.execAsync(`
     DELETE FROM write_drafts;
     DELETE FROM items;
     DELETE FROM entries;
@@ -470,7 +474,9 @@ export async function deleteAllItems(): Promise<void> {
     DELETE FROM pending_deletes;
     DELETE FROM pending_ops;
     DELETE FROM vault_state;
-  `));
+    DROP TABLE IF EXISTS pilot_previous;
+  `);
+  });
   vectorCache = new Map();
   chunkVectorCache = new Map();
 }
@@ -893,4 +899,38 @@ export async function pruneChunkEmbeddings(keep: Set<string>): Promise<void> {
     for (const hash of gone) await db.runAsync('DELETE FROM chunk_embeddings WHERE hash = $hash', { $hash: hash });
   });
   for (const hash of gone) cache.delete(hash);
+}
+
+// Pilot calls share the same SQLite queue as local commands. Never hold this
+// transaction open across a network request or an interactive prompt.
+async function pilotRows(db: Database) {
+  const items = (await db.getAllAsync<ItemRow>('SELECT * FROM items ORDER BY id')).map(rowToItem);
+  const entries = (await db.getAllAsync<EntryRow>('SELECT * FROM entries ORDER BY id')).map(rowToEntry);
+  return { items, entries };
+}
+
+async function recordChanges(db: Database, changes: Change[]) {
+  const device = await markChanges(db, changes);
+  if (!device) return;
+  const { stagePilotChanges } = await import('./sync/pilot');
+  await stagePilotChanges(db, device, changes, await pilotRows(db));
+}
+
+export function pilotTransaction<T>(work: (db: Database, read: () => ReturnType<typeof pilotRows>,
+  apply: (next: { items: MnemoItem[]; entries: Entry[] }) => Promise<void>) => Promise<T>) {
+  return transaction(db => work(db, async () => {
+    if (await db.getFirstAsync('SELECT 1 FROM pending_deletes LIMIT 1')) throw Error('Pending Undo');
+    return pilotRows(db);
+  }, async next => {
+    if (await db.getFirstAsync('SELECT 1 FROM pending_deletes LIMIT 1')) throw Error('Pending Undo');
+    // Keep the previous phone rows on device, just like the source notebook.
+    // They include local-only fields which must never enter an outgoing batch.
+    await db.execAsync('CREATE TABLE IF NOT EXISTS pilot_previous (slot INTEGER PRIMARY KEY, payload TEXT NOT NULL)');
+    await db.runAsync('INSERT OR REPLACE INTO pilot_previous VALUES (1, ?)', JSON.stringify(await pilotRows(db)));
+    await db.execAsync('DELETE FROM entries; DELETE FROM items; DELETE FROM embeddings; DELETE FROM chunk_embeddings;');
+    for (const item of next.items) await db.runAsync(`INSERT INTO items ${ITEM_VALUES}`, itemToParams(item));
+    for (const entry of next.entries) await db.runAsync(`INSERT INTO entries ${ENTRY_VALUES}`, entryToParams(entry));
+    vectorCache = new Map();
+    chunkVectorCache = new Map();
+  }));
 }

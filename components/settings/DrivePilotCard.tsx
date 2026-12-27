@@ -1,0 +1,171 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, AppState, View } from 'react-native';
+import { requireNativeModule } from 'expo';
+import { Button } from '@/components/ui/Button';
+import { Surface } from '@/components/ui/Card';
+import { Text } from '@/components/ui/Text';
+import { TextInput } from '@/components/ui/TextInput';
+import { useMnemoStore } from '@/hooks/use-mnemo-store';
+import { useThemeColors } from '@/hooks/use-theme';
+import { DriveSession, PilotError } from '@/packages/sync-core/drive-provider';
+import { disconnectPilot, inspectDrive, pausePilot, pilotStatus, syncNow } from '@/lib/sync/pilot';
+
+type Setup = Awaited<ReturnType<typeof inspectDrive>>;
+type Preview = Awaited<ReturnType<Setup['prepare']>>;
+type Incoming = Awaited<ReturnType<typeof syncNow>>;
+type State = Awaited<ReturnType<typeof pilotStatus>>;
+
+async function connect() {
+  try {
+    const auth = requireNativeModule<{ authorize(): Promise<string> }>('MnemoProbe');
+    return new DriveSession(await auth.authorize());
+  } catch {
+    throw new PilotError('No Drive connection. Choose your Google test account and allow hidden app data access.');
+  }
+}
+
+function Detail({ children }: { children: React.ReactNode }) {
+  return <Text className="font-sans text-sm leading-relaxed text-fg-secondary">{children}</Text>;
+}
+
+function Counts({ data }: { data: Incoming | Preview }) {
+  return (
+    <Surface tone="lowest" className="rounded-md p-4 gap-1">
+      <Text className="font-sans-semi text-fg">Changes on this phone</Text>
+      <Detail>{data.added} new · {data.matching} matching · {data.changed} updated</Detail>
+      <Detail>{data.removed} removed · {data.reviews} to review</Detail>
+      {data.removed > 0 && <Detail>Applying this will remove records deleted on another device. Back up first.</Detail>}
+      {data.reviews > 0 && <Detail>Competing versions stay in the encrypted history. This pilot can’t resolve them here yet.</Detail>}
+    </Surface>
+  );
+}
+
+export function DrivePilotCard() {
+  const colors = useThemeColors();
+  const { reloadAfterSync, pendingDelete } = useMnemoStore();
+  const [state, setState] = useState<State>();
+  const [setup, setSetup] = useState<Setup>();
+  const [preview, setPreview] = useState<Preview>();
+  const [incoming, setIncoming] = useState<Incoming>();
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const [message, setMessage] = useState('');
+  const [hide, setHide] = useState(false);
+  useEffect(() => {
+    pilotStatus().then(setState).catch(() => setMessage('Unable to read sync settings. Reopen Settings to retry.'));
+    const sub = AppState.addEventListener('change', value => setHide(value !== 'active'));
+    return () => sub.remove();
+  }, []);
+
+  function reset() {
+    setInput('');
+    setSetup(undefined);
+    setPreview(undefined);
+    setIncoming(undefined);
+    setMessage('');
+  }
+
+  async function run(action: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setMessage('');
+    try {
+      await action();
+    } catch (error) {
+      setMessage(error instanceof PilotError ? error.message :
+        'Sync stopped. Check free space, finish Undo and retry with a small text-only notebook. Keep a separate backup.');
+    } finally {
+      try { setState(await pilotStatus()); }
+      catch { setMessage('Unable to check local status. Reopen Settings.'); }
+      setBusy(false);
+      lock.current = false;
+    }
+  }
+
+  async function transfer() {
+    const result = await syncNow(await connect());
+    if (result.apply) setIncoming(result);
+    else setMessage('Drive exchange verified. Your phone is up to date.');
+  }
+
+  function disconnect() {
+    Alert.alert('Disconnect this phone?',
+      'Your visible notes and Drive files will stay. This removes the phone key and sync history, including the upload queue. Back up first and keep your recovery code.',
+      [{ text: 'Cancel', style: 'cancel' }, { text: 'Disconnect', style: 'destructive', onPress: () => run(async () => {
+        await disconnectPilot();
+        reset();
+        setMessage('Disconnected. Your notes are on this phone.');
+      }) }]);
+  }
+  const blocked = busy || !!pendingDelete;
+  const cancel = <Button variant="quiet" disabled={busy} onPress={reset}>Cancel</Button>;
+  return (
+    <Surface tone="soft" className="rounded-lg p-5 gap-3">
+      <Text className="font-sans-semi text-body text-fg">Encrypted Google Drive sync</Text>
+      <Detail>Sync Lab · Use disposable notes only. Sync runs here when you request it.</Detail>
+      {pendingDelete && <Detail>Finish Undo before syncing.</Detail>}
+      {state === null && !setup && !preview && <>
+        <Detail>Off. Your notes stay on this phone. Only hidden Drive app data is requested.</Detail>
+        <Button disabled={blocked} onPress={() => run(async () => setSetup(await inspectDrive(await connect())))}>Set up sync</Button>
+      </>}
+      {setup && !preview && <>
+        <Text className="font-sans-semi text-sm text-fg">{setup.account.label}</Text>
+        {setup.code ? <>
+          <Detail>Write down this private recovery code. Losing it and every connected device means losing access to your encrypted data. Keep it outside Drive.</Detail>
+          {!hide && <Text style={{ color: colors.accent, fontFamily: 'monospace', fontSize: 17, lineHeight: 26 }}>
+            {setup.code.match(/.{4}/g)?.join(' ')}
+          </Text>}
+          <Detail>Enter the last eight characters to confirm you saved it.</Detail>
+        </> : <Detail>Vault found. Enter your private 32-character recovery code to preview this notebook.</Detail>}
+        <TextInput accessibilityLabel={setup.code ? 'Last eight characters' : 'Recovery code'}
+          autoCapitalize="none" autoCorrect={false} secureTextEntry autoComplete="off" importantForAutofill="no"
+          value={input} maxLength={48} editable={!busy} onChangeText={setInput}
+          className="font-sans text-body rounded-md px-4 h-12"
+          style={{ color: colors.fg, backgroundColor: colors.surfaceLowest, borderColor: colors.border, borderWidth: 1 }} />
+        <Button disabled={blocked || !input.trim()} onPress={() => run(async () => {
+          setPreview(await setup.prepare(input));
+          setInput('');
+        })}>Preview sync</Button>
+        {cancel}
+      </>}
+      {preview && <>
+        <Detail>{setup?.account.label}</Detail>
+        <Detail>{preview.threads} threads · {preview.entries} notes on this phone. {preview.outgoing} records to send, about {Math.ceil(preview.bytes / 1024)} KB before encryption.</Detail>
+        <Detail>Includes text, tags, links, checklists and steps. Photos, audio, drafts, reminders and keys stay here. Export an independent backup below first.</Detail>
+        <Counts data={preview} />
+        <Button disabled={blocked} onPress={() => run(async () => {
+          await preview.confirm();
+          reset();
+          reloadAfterSync();
+          await transfer();
+        })}>Turn on sync</Button>
+        {cancel}
+      </>}
+      {incoming && <>
+        <Counts data={incoming} />
+        <Button disabled={blocked} onPress={() => run(async () => {
+          await incoming.apply!();
+          reset();
+          reloadAfterSync();
+          setMessage('Updates saved on this phone.');
+        })}>Apply to this phone</Button>
+        <Button variant="quiet" disabled={busy} onPress={reset}>Review later</Button>
+      </>}
+      {state && !incoming && <View className="gap-3">
+        <Detail>Drive account ending in {state.account} · {state.paused ? 'Paused' : 'Connected'}</Detail>
+        <Detail>{state.locked ? 'Phone key or journal unavailable. Keep a backup.' :
+          state.dirty ? 'Saved on this phone. Changes need another check.' : state.pending + ' batches waiting · ' + state.review + ' to review'}</Detail>
+        <Detail>{state.last ? 'Last synced ' + new Date(state.last).toLocaleString() : 'First exchange pending'}</Detail>
+        {!state.paused && <Button disabled={blocked || state.locked} onPress={() => run(transfer)}>Sync now</Button>}
+        <Button disabled={busy} variant="tonal" onPress={() => run(() => pausePilot(!state.paused))}>
+          {state.paused ? 'Resume sync' : 'Pause sync'}
+        </Button>
+        <Button disabled={busy} variant="quiet" onPress={disconnect}>Disconnect</Button>
+      </View>}
+      {busy && <ActivityIndicator color={colors.accent} />}
+      {!!message && <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-fg">{message}</Text>}
+    </Surface>
+  );
+}

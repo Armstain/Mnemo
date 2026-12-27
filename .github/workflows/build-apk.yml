@@ -12,6 +12,10 @@ concurrency:
 
 jobs:
   apk:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.ref == 'refs/heads/codex/mnemo-sync-phase3' && '["arm64-v8a","x86_64"]' || '["arm64-v8a"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -44,10 +48,20 @@ jobs:
           EXPO_NO_TELEMETRY: 1
       - name: Build release APK
         working-directory: android
-        run: gradle assembleRelease -PreactNativeArchitectures=arm64-v8a -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+        run: gradle assembleRelease -PreactNativeArchitectures=${{ matrix.arch }} -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+      - name: Verify pilot package and OAuth signing identity
+        if: github.ref == 'refs/heads/codex/mnemo-sync-phase3'
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/aapt" dump badging "$apk" > /tmp/lab-manifest
+          grep -F "package: name='com.mnemo.app.syncprobe'" /tmp/lab-manifest
+          "$tools/apksigner" verify --print-certs "$apk" > /tmp/lab-signature
+          grep -F 'certificate SHA-1 digest: 5e8f16062ea3cd2c4a0d547876baa6f38cabf625' /tmp/lab-signature
       - name: Name the APK
         run: |
           name="mnemo-${GITHUB_REF_NAME//\//-}-arm64.apk"
+          if [[ "${{ matrix.arch }}" == "x86_64" ]]; then name="emulator-only.apk"; fi
           cp android/app/build/outputs/apk/release/app-release.apk "$name"
           echo "APK=$name" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
@@ -64,3 +78,59 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "$APK" --clobber
     permissions:
       contents: write
+
+  pilot-smoke:
+    if: github.ref == 'refs/heads/codex/mnemo-sync-phase3'
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: emulator-only.apk
+          path: test-apk
+      - name: Boot disposable Google APIs emulator
+        run: |
+          mkdir -p evidence
+          sudo setfacl -m u:$USER:rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-30;google_apis;x86_64' > /tmp/sdk.log
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n lab -k 'system-images;android-30;google_apis;x86_64' -d pixel_2
+          emulator -list-avds
+          test -s "$ANDROID_AVD_HOME/lab.ini"
+          emulator -avd lab -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none > /tmp/emulator.log 2>&1 &
+          pid=$!
+          for i in {1..75}; do
+            if ! kill -0 "$pid"; then tail -45 /tmp/emulator.log; exit 1; fi
+            if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+            sleep 3
+          done
+          adb shell getprop sys.boot_completed | grep -q 1 || { tail -45 /tmp/emulator.log; exit 1; }
+      - name: Install the test build and disconnect the emulator
+        run: |
+          adb shell getprop ro.product.cpu.abilist
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb install --no-streaming test-apk/*.apk
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell cmd connectivity airplane-mode enable
+          adb shell settings get global airplane_mode_on
+      - name: Exercise offline recovery
+        run: python3 -u scripts/drive-pilot-smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drive-pilot-smoke
+          path: evidence/
+          retention-days: 3

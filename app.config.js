@@ -1,6 +1,22 @@
 // The manual APK workflow on this lab branch produces a side-by-side test app.
 // Local builds opt in explicitly. Keep the normal app and its storage untouched.
 module.exports = ({ config }) => {
+  const pilot = process.env.MNEMO_DRIVE_PILOT === '1' ||
+    (process.env.GITHUB_REF === 'refs/heads/codex/mnemo-sync-phase3' && process.env.GITHUB_WORKFLOW === 'Build APK');
+  if (pilot) {
+    return {
+      ...config,
+      name: 'Mnemo Sync Lab',
+      scheme: 'mnemo-sync-lab',
+      extra: { ...config.extra, mnemoDrivePilot: true },
+      android: { ...config.android, package: 'com.mnemo.app.syncprobe', allowBackup: false },
+      plugins: config.plugins.map(plugin => {
+        if (!Array.isArray(plugin) || plugin[0] !== 'react-native-android-widget') return plugin;
+        const options = plugin[1];
+        return [plugin[0], { ...options, widgets: options.widgets.map(widget => ({ ...widget, label: 'Mnemo Sync Lab' })) }];
+      }),
+    };
+  }
   const localLab = process.env.MNEMO_LOCAL_LAB === '1' ||
     (process.env.GITHUB_REF === 'refs/heads/codex/mnemo-sync-phase1' && process.env.GITHUB_WORKFLOW === 'Build APK');
   if (localLab) {

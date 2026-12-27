@@ -1,0 +1,287 @@
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { DriveSession } from '@/packages/sync-core/drive-provider';
+import { Replica } from '@/packages/sync-core/replica';
+import { MemoryJournal } from '@/packages/sync-core/fake-provider';
+import { openBatch } from '@/packages/sync-core/batch';
+import { parseEnvelope, recoverVault } from '@/packages/sync-core/vault';
+import { hexToBytes } from '@noble/ciphers/utils.js';
+import type { Entry, MnemoItem } from '@/types/mnemo';
+import * as notebook from '@/lib/db';
+import { inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot } from '@/lib/sync/pilot';
+
+let db: DatabaseSync;
+const keys = new Map<string, string>();
+let locked = false;
+vi.mock('expo-secure-store', () => ({
+  getItemAsync: async (key: string) => locked ? null : keys.get(key),
+  setItemAsync: async (key: string, value: string) => { keys.set(key, value); },
+  deleteItemAsync: async (key: string) => { keys.delete(key); },
+}));
+vi.mock('expo-crypto', () => ({
+  randomUUID: () => randomUUID(), getRandomValues: (input: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(input),
+}));
+vi.mock('expo-sqlite', () => ({
+  openDatabaseAsync: async () => ({
+    execAsync: async (sql: string) => db.exec(sql),
+    getFirstAsync: async (sql: string, ...args: string[]) => db.prepare(sql).get(...args) ?? null,
+    getAllAsync: async (sql: string, ...args: string[]) => db.prepare(sql).all(...args),
+    runAsync: async (sql: string, ...args: string[]) => db.prepare(sql).run(...args),
+  }),
+}));
+
+const json = (value: unknown) => new Response(JSON.stringify(value));
+function drive() {
+  const files: { name: string; id: string; body: string }[] = [];
+  const options = { account: '12345678', status: 0, offline: false, timeout: false, incomplete: false };
+  const transport: typeof fetch = async (input, init) => {
+    if (options.offline) throw Error('offline');
+    if (options.status) return new Response(null, { status: options.status, headers: { 'Retry-After': '30' } });
+    const url = new URL(String(input));
+    expect(url.origin).toBe('https://www.googleapis.com');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer lab');
+    const params = url.searchParams;
+    if (url.pathname === '/drive/v3/about') return json({ user: { permissionId: options.account } });
+    if (url.pathname === '/drive/v3/files') {
+      expect(params.get('spaces')).toBe('appDataFolder');
+      if (!params.get('pageToken')) return json({ files: [], nextPageToken: '2+3' });
+      expect(params.get('pageToken')).toBe('2+3');
+      const [, op, name] = params.get('q')!.match(/^trashed = false and name (=|contains) '([a-z0-9-]+)'$/)!;
+      return json({ incompleteSearch: options.incomplete,
+        files: files.filter(f => op === '=' ? f.name === name : f.name.startsWith(name))
+          .map(f => ({ id: f.id, name: f.name, size: String(f.body.length) })) });
+    }
+    if (url.pathname === '/upload/drive/v3/files') {
+      expect(init?.method).toBe('POST');
+      expect(params.get('uploadType')).toBe('multipart');
+      const boundary = new Headers(init?.headers).get('Content-Type')!.split('boundary=')[1];
+      const parts = String(init?.body).split('--' + boundary);
+      const meta = JSON.parse(parts[1].split('\r\n\r\n')[1]);
+      expect(meta.parents).toEqual(['appDataFolder']);
+      const body = parts[2].split('\r\n\r\n')[1].trim();
+      const id = 'file_' + files.length;
+      files.push({ name: meta.name, id, body });
+      if (options.timeout) throw Error('lost reply');
+      return json({ id });
+    }
+    expect(params.get('alt')).toBe('media');
+    return new Response(files.find(f => url.pathname === '/drive/v3/files/' + f.id)!.body);
+  };
+  return { files, options, session: new DriveSession('lab', transport) };
+}
+
+let server: ReturnType<typeof drive>;
+const thread: MnemoItem = { id: 'thread', title: 'Private course', content: 'বই পড়ি', category: 'study',
+  createdAt: 1, updatedAt: 1, status: 'active', links: [], tags: [], type: 'note', dueDate: 999,
+  place: { placeId: 'private-place', on: 'arrive', setAt: 1 } };
+const note = (id: string): Entry => ({ id, threadId: 'thread', source: 'text', filing: { by: 'user' },
+  createdAt: 1, updatedAt: 1, blocks: [{ kind: 'text', blockId: 'p', markdown: 'বই পড়ি' }], transcript: 'private-transcript' });
+
+beforeEach(async () => {
+  // A second fresh connection exercises the same SQL schema on each case.
+  db = new DatabaseSync(':memory:');
+  await notebook.initDb();
+  if (!db.prepare("SELECT name FROM sqlite_master WHERE name='items'").get()) {
+    db.exec(schema);
+  } else {
+    schema = (db.prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").all()
+      .map(row => row.sql).join(';') + ';');
+  }
+  keys.clear();
+  locked = false;
+  server = drive();
+  await notebook.commitCapture(note('initial'), thread);
+});
+let schema: string;
+afterEach(() => db.close());
+
+async function setup() {
+  const flow = await inspectDrive(server.session);
+  const preview = await flow.prepare(flow.code!.slice(-8));
+  await preview.confirm();
+  return flow.code!;
+}
+
+it('previews locally, checks recovery proof, encrypts content and excludes private phone fields', async () => {
+  const flow = await inspectDrive(server.session);
+  await expect(flow.prepare('bad')).rejects.toThrow('eight');
+  const preview = await flow.prepare(flow.code!.slice(-8));
+  expect(preview).toMatchObject({ threads: 1, entries: 1, outgoing: 2 });
+  expect(server.files).toHaveLength(0);
+  expect(await pilotStatus()).toBeNull();
+  await preview.confirm();
+  expect((await pilotStatus())?.pending).toBe(1);
+  await syncNow(server.session);
+  expect((await pilotStatus())?.pending).toBe(0);
+  expect(server.files).toHaveLength(2);
+  const raw = JSON.stringify(server.files);
+  for (const marker of ['Private course', 'বই পড়ি', flow.code!, ...keys.values()]) expect(raw).not.toContain(marker);
+  const header = parseEnvelope(server.files[0].body);
+  expect(() => recoverVault(header, 'other-account', flow.code!)).toThrow('Recovery');
+  const vault = recoverVault(header, server.options.account, flow.code!);
+  const file = server.files[1];
+  const decoded = JSON.stringify(openBatch(vault, { id: file.name.slice(-32), bytes: hexToBytes(file.body) }));
+  expect(decoded).toContain('বই পড়ি');
+  for (const marker of ['private-transcript', 'private-place', 'dueDate']) expect(decoded).not.toContain(marker);
+});
+
+it('keeps staged changes on offline, denied, throttled, wrong-account and lost-receipt attempts', async () => {
+  await setup();
+  server.options.offline = true;
+  await expect(syncNow(server.session)).rejects.toThrow('connection');
+  server.options.offline = false;
+  for (const status of [401, 403, 429, 503]) {
+    server.options.status = status;
+    await expect(syncNow(server.session)).rejects.toThrow(status >= 429 ? '30 seconds' : 'Reconnect');
+  }
+  server.options.status = 0;
+  server.options.account = 'wrong';
+  await expect(syncNow(server.session)).rejects.toThrow('Different');
+  expect(server.files).toHaveLength(1);
+  server.options.account = '12345678';
+  server.options.timeout = true;
+  await expect(syncNow(server.session)).rejects.toThrow('connection');
+  expect(server.files).toHaveLength(2);
+  expect((await pilotStatus())?.pending).toBe(1);
+  await syncNow(server.session);
+  expect((await pilotStatus())?.pending).toBe(0);
+  expect(server.files).toHaveLength(2);
+});
+
+it('preserves local saves during pause, locked keys and failed journal writes, then rescans', async () => {
+  await setup();
+  await syncNow(server.session);
+  await pausePilot(true);
+  await notebook.commitCapture(note('offline'));
+  expect(await pilotStatus()).toMatchObject({ pending: 1, paused: true });
+  await expect(syncNow(server.session)).rejects.toThrow('Resume');
+  await pausePilot(false);
+  locked = true;
+  await notebook.commitCapture(note('locked'));
+  expect(await pilotStatus()).toMatchObject({ dirty: true, locked: true });
+  locked = false;
+  await syncNow(server.session);
+  db.exec("CREATE TRIGGER full BEFORE UPDATE ON sync_journals BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  await notebook.commitCapture(note('storage'));
+  expect((await pilotStatus())?.dirty).toBe(true);
+  await expect(syncNow(server.session)).rejects.toThrow('disk full');
+  expect(await notebook.getAllEntries()).toHaveLength(4);
+  db.exec('DROP TRIGGER full');
+  await syncNow(server.session);
+  expect(await pilotStatus()).toMatchObject({ dirty: false, pending: 0 });
+});
+
+it('disconnects locally, recovers a fresh notebook and imports no reminder, place or duplicate', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  await disconnectPilot();
+  expect(keys.size).toBe(0);
+  expect(await notebook.getAllEntries()).toHaveLength(1);
+  await notebook.deleteAllItems();
+  const next = await inspectDrive(server.session);
+  await expect(next.prepare('0'.repeat(32))).rejects.toThrow('recovery');
+  expect(await notebook.getAllItems()).toEqual([]);
+  const preview = await next.prepare(code.toUpperCase().match(/.{4}/g)!.join(' '));
+  expect(preview).toMatchObject({ added: 2, outgoing: 0 });
+  await preview.confirm();
+  await syncNow(server.session);
+  const [item] = await notebook.getAllItems();
+  expect(item.content).toBe('বই পড়ি');
+  expect(item.dueDate).toBeUndefined();
+  expect(item.place).toBeUndefined();
+  expect(await notebook.getAllEntries()).toHaveLength(1);
+  expect(server.files).toHaveLength(2);
+});
+
+it('refuses missing, damaged or incomplete remote history before uploading new changes', async () => {
+  await setup();
+  await syncNow(server.session);
+  await notebook.commitCapture(note('later'));
+  server.options.incomplete = true;
+  await expect(syncNow(server.session)).rejects.toThrow('Incomplete');
+  server.options.incomplete = false;
+  const removed = server.files.pop()!;
+  await expect(syncNow(server.session)).rejects.toThrow('history');
+  server.files.push({ ...removed });
+  server.files[1].body = (removed.body[0] === '0' ? '1' : '0') + removed.body.slice(1);
+  await expect(syncNow(server.session)).rejects.toThrow('history');
+  server.files.shift();
+  await expect(syncNow(server.session)).rejects.toThrow('missing');
+  expect((await pilotStatus())?.pending).toBe(1);
+  expect(await notebook.getAllEntries()).toHaveLength(2);
+});
+
+it('rejects stale setup and waits for durable Undo before syncing a deletion', async () => {
+  const flow = await inspectDrive(server.session);
+  const preview = await flow.prepare(flow.code!.slice(-8));
+  await notebook.commitCapture(note('later'));
+  await expect(preview.confirm()).rejects.toThrow('preview');
+  expect(keys.size).toBe(0);
+  expect(server.files).toHaveLength(0);
+  await setup();
+  await syncNow(server.session);
+  const { pending } = await notebook.stageDelete('thread');
+  await expect(syncNow(server.session)).rejects.toThrow('Undo');
+  await notebook.restoreDelete(pending.token);
+  await syncNow(server.session);
+  expect((await pilotStatus())?.pending).toBe(0);
+  await notebook.stageDelete('thread');
+  await notebook.expireDeletes(Date.now() + 10000);
+  expect((await pilotStatus())?.pending).toBe(1);
+  await syncNow(server.session);
+  expect(await notebook.getAllItems()).toEqual([]);
+});
+
+async function peer(code: string) {
+  const header = parseEnvelope(server.files[0].body);
+  const vault = recoverVault(header, server.options.account, code);
+  const replica = await Replica.open(vault, 'peer', new MemoryJournal());
+  const provider = server.session.provider(server.options.account, header, []);
+  await replica.sync(provider);
+  return { replica, provider };
+}
+
+it('previews incoming edits, rejects a stale review and preserves phone-only metadata without echo', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const { replica, provider } = await peer(code);
+  const thread = replica.view().records.find(r => r.entity === 'thread')!;
+  thread.data.title = 'New remote title';
+  await replica.save([{ kind: 'put', record: thread }]);
+  await replica.sync(provider);
+  const stale = await syncNow(server.session);
+  expect(stale.changed).toBe(1);
+  expect((await notebook.getAllItems())[0].title).toBe('Private course');
+  await notebook.commitCapture(note('saved-during-review'));
+  await expect(stale.apply!()).rejects.toThrow('preview');
+  const next = await syncNow(server.session);
+  await next.apply!();
+  const [updated] = await notebook.getAllItems();
+  expect(updated).toMatchObject({ title: 'New remote title', dueDate: 999, place: { placeId: 'private-place' } });
+  expect(await notebook.getAllEntries()).toHaveLength(2);
+  const count = server.files.length;
+  await syncNow(server.session);
+  expect(server.files).toHaveLength(count);
+  expect((await pilotStatus())?.pending).toBe(0);
+});
+
+it('rolls back an interrupted import and its acknowledgment together', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const { replica, provider } = await peer(code);
+  await replica.save([{ kind: 'delete', entity: 'thread', id: 'thread' }]);
+  await replica.sync(provider);
+  const incoming = await syncNow(server.session);
+  expect(incoming.removed).toBe(2);
+  db.exec("CREATE TRIGGER fail BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  await expect(incoming.apply!()).rejects.toThrow('disk full');
+  expect(await notebook.getAllEntries()).toHaveLength(1);
+  expect(await notebook.getAllItems()).toHaveLength(1);
+  db.exec('DROP TRIGGER fail');
+  const retry = await syncNow(server.session);
+  expect(retry.removed).toBe(2);
+  await retry.apply!();
+  expect(await notebook.getAllEntries()).toHaveLength(0);
+  expect(await notebook.getAllItems()).toHaveLength(0);
+});

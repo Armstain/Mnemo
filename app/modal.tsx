@@ -16,6 +16,7 @@ import { ToggleRow } from '@/components/ui/ToggleRow';
 import { LinkRow } from '@/components/settings/LinkRow';
 import { useSafeBottom } from '@/components/ui/Screen';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { DrivePilotCard } from '@/components/settings/DrivePilotCard';
 import { AutoBackupCard, BackupCard } from '@/components/settings/BackupCard';
 import { AiModeCard } from '@/components/settings/AiModeCard';
 import { debugHref, helpHref, privacyHref, remindersCheckHref } from '@/lib/routes';
@@ -104,6 +105,12 @@ export default function ModalScreen() {
               <LinkRow className={ROW} icon="alert" title="Check that reminders arrive" onPress={() => router.push(remindersCheckHref)} />
             ) : null}
           </SettingsSection>
+
+          {Platform.OS === 'android' && Constants.expoConfig?.extra?.mnemoDrivePilot === true && (
+            <SettingsSection title="Sync & devices" step={2}>
+              <DrivePilotCard />
+            </SettingsSection>
+          )}
 
           <SettingsSection title="Backup" step={2}>
             <AutoBackupCard />

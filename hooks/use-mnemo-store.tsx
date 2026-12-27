@@ -69,6 +69,7 @@ interface MnemoStoreType extends CaptureStore {
   isLoaded: boolean;
   saveLocalThread: (thread: NewThread, input: NewEntry) => Promise<MnemoItem>;
 
+  reloadAfterSync: () => void;
   pendingDelete?: PendingDelete;
   deleteItem: (threadId: string, entryId?: string) => Promise<boolean>;
   undoDelete: (token: string) => Promise<boolean>;
@@ -705,6 +706,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       isLoaded,
       saveLocalThread,
       saveCapture,
+      reloadAfterSync: () => setAttempt(n => n + 1),
       pendingDelete: deletes[deletes.length - 1],
       getEntries,
       getThread,
