@@ -30,6 +30,8 @@ with webdriver.Firefox(service=service, options=options) as driver:
     keyboard('key', '--clearmodifiers', 'ctrl+l')
     keyboard('type', '--delay', '15', 'moz-extension://' + identifier + '/index.html')
     keyboard('key', 'Return')
+    WebDriverWait(driver, 12).until(lambda browser: browser.current_url.startswith('moz-extension:'))
+    print('Opened', driver.title, flush=True)
     wait = WebDriverWait(driver, 12)
 
     def field(name):

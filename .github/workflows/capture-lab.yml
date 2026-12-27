@@ -33,21 +33,21 @@ jobs:
         run: |
           curl -fsSL --retry 3 https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg | sudo tee /usr/share/keyrings/brave-browser-archive-keyring.gpg >/dev/null
           echo "deb [signed-by=/usr/share/keyrings/brave-browser-archive-keyring.gpg arch=amd64] https://brave-browser-apt-release.s3.brave.com/ stable main" | sudo tee /etc/apt/sources.list.d/brave-browser-release.list
-          sudo apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/brave-browser-release.list -o Dir::Etc::sourceparts=-
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y xdotool xvfb xauth
           sudo apt-get install -y --no-install-recommends brave-browser
       - run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-smoke.py
       - name: Pair the built popup with the Android SQLite adapter using synthetic Drive responses
         run: CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'pairs the built capture UI'
-      - name: Check the temporary Firefox installation
-        run: |
-          sudo apt-get install -y xdotool xvfb xauth
-          python3 -m pip install selenium==4.35.0
-          FIREFOX="$(command -v firefox)" GECKODRIVER="$(command -v geckodriver)" xvfb-run -a python3 tests/fixtures/firefox-smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: mnemo-capture-lab
           path: dist/mnemo-*.zip
           retention-days: 30
+      - name: Check the temporary Firefox installation
+        run: |
+          python3 -m pip install selenium==4.35.0
+          FIREFOX="$(command -v firefox)" GECKODRIVER="$(command -v geckodriver)" xvfb-run -a python3 tests/fixtures/firefox-smoke.py
   safari-project:
     runs-on: macos-15
     timeout-minutes: 12
