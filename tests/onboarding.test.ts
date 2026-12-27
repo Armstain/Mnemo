@@ -55,7 +55,7 @@ vi.mock('@/lib/storage', () => ({
   secureStorage: { get: async (k: string) => secure.get(k), set: async (k: string, v: string) => secure.set(k, v) },
   readJson: async () => null, writeJson: async () => {},
 }));
-vi.mock('@/lib/reminders', () => ({ REMINDER_FIELDS: ['nextStep'], syncReminderForItem: schedule }));
+vi.mock('@/lib/reminders', () => ({ REMINDER_FIELDS: ['nextStep'], syncReminderForItem: schedule, cancelReminder: vi.fn() }));
 vi.mock('@/lib/voice-audio', () => ({ deleteAudio: vi.fn(), joinAudio: () => undefined }));
 vi.mock('@/lib/gemini', () => ({ processVoiceDump: cloud, processAudioDump: cloud }));
 vi.mock('@/lib/api-key', () => ({ onApiKeyChanged: vi.fn(), validateApiKey: cloud, saveApiKey: cloud }));
@@ -263,4 +263,50 @@ it('keeps the editor draft and skips reminders until commit, then recovers from 
   expect(current().isLoaded).toBe(true);
   expect(current().snapshot().items).toEqual([expect.objectContaining({ id: original.id })]);
   expect(current().snapshot().entries).toEqual([expect.objectContaining({ transcript: text })]);
+});
+
+it('recovers the same Undo token after a restart, then edits, moves and completes the restored note', async () => {
+  const observed = vi.fn<(store: ReturnType<typeof useMnemoStore>) => void>();
+  const current = () => observed.mock.lastCall![0];
+  function Grab() {
+    const store = useMnemoStore();
+    useEffect(() => { observed(store); }, [store]);
+    return null;
+  }
+  await act(async () => tree.unmount());
+  await mount(Grab);
+  const save = (title: string) => current().saveLocalThread(
+    { title, tags: [], category: 'study', status: 'active', kind: 'task' },
+    { source: 'text', blocks: [{ kind: 'text', markdown: title }], nextStep: 'Open the book' },
+  );
+  await act(async () => { await save('Study বাংলা'); });
+  const [entry] = current().snapshot().entries;
+  const identity = entry.blocks[0].blockId;
+  expect(identity).toBeTruthy();
+  await act(async () => { await current().deleteItem(entry.threadId, entry.id); });
+  const pending = current().pendingDelete!;
+  expect(pending.whole).toBe(1);
+  await act(async () => tree.unmount());
+  await mount(Grab);
+  expect(current().snapshot().items).toEqual([]);
+  expect(current().pendingDelete).toEqual(pending);
+  await act(async () => { expect(await current().undoDelete(pending.token)).toBe(true); });
+  expect(current().snapshot().entries[0].blocks[0].blockId).toBe(identity);
+  await act(async () => {
+    current().updateEntry(entry.id, { blocks: [{ kind: 'text', markdown: 'Study বাংলা again' }] });
+    await save('Reading');
+  });
+  const destination = current().snapshot().items.find(item => item.title === 'Reading')!;
+  await act(async () => {
+    expect(current().fileEntry(entry.id, destination.id, { by: 'user' }).moved).toBe(true);
+    current().saveThreadEdit(destination.id, 'Read chapter two');
+    current().completeItem(destination.id);
+    await countItems();
+  });
+  await act(async () => tree.unmount());
+  await mount(Grab);
+  expect(current().snapshot().items).toMatchObject([{ id: destination.id, status: 'completed' }]);
+  expect(current().snapshot().entries.find(e => e.id === entry.id)).toMatchObject({
+    threadId: destination.id, blocks: [{ blockId: identity, markdown: 'Study বাংলা again' }],
+  });
 });
