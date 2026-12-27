@@ -44,15 +44,15 @@ const entry = z.object({
   ...base, threadId: id, source: z.enum(['text', 'share', 'voice']), nextStep: text.optional(),
   leftOff: text.optional(), stepDone: flag, blocks: z.array(block).max(4096).refine(unique),
 }).strict();
-const schema = z.discriminatedUnion('entity', [
+export const notebookSchema = z.discriminatedUnion('entity', [
   z.object({ version: z.literal(1), entity: z.literal('thread'), data: thread }).strict(),
   z.object({ version: z.literal(1), entity: z.literal('entry'), data: entry }).strict(),
 ]);
-export type NotebookRecord = z.infer<typeof schema>;
+export type NotebookRecord = z.infer<typeof notebookSchema>;
 export const MAX_RECORD_BYTES = 512 * 1024;
 
 function validated(value: unknown): NotebookRecord {
-  const result = schema.safeParse(value);
+  const result = notebookSchema.safeParse(value);
   // A future format must be retained intact for a newer reader. Never
   // silently strip fields, apply a partial record, or log validation input.
   if (!result.success) throw Error('Unsupported or invalid notebook record');
