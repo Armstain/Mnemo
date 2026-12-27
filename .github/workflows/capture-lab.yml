@@ -1,0 +1,36 @@
+name: Capture Lab
+on:
+  push:
+    branches: [codex/mnemo-sync-phase4]
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/build-capture.mjs
+      - name: Check manifests and compressed size
+        run: |
+          for browser in chromium firefox safari; do
+            (cd "dist/capture/$browser" && zip -qr "../../mnemo-$browser.zip" .)
+            test "$(stat -c%s "dist/mnemo-$browser.zip")" -lt 110000
+          done
+      - name: Install disposable browser test runners
+        run: |
+          python3 -m pip install playwright==1.56.0
+          python3 -m playwright install --with-deps chromium firefox webkit
+      - run: python3 tests/fixtures/capture-smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mnemo-capture-lab
+          path: dist/mnemo-*.zip
+          retention-days: 30

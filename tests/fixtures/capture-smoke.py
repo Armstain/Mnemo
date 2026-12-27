@@ -1,0 +1,93 @@
+"""Installed Chromium extension plus shared popup/storage checks on all three engines."""
+import json
+import tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+root = Path("dist/capture").resolve()
+extension_id = "lodjlaigpeklkbiamkminfhignogkcnf"
+password = "disposable lab test passphrase"
+quote = "বই পড়ি – selected text"
+for target in ("chromium", "firefox", "safari"):
+    manifest = json.loads((root / target / "manifest.json").read_text())
+    assert not {"background", "content_scripts", "web_accessible_resources"} & set(manifest)
+    assert set(manifest["permissions"]) <= {"activeTab", "scripting", "identity"}
+    assert manifest.get("host_permissions", []) in ([], ["https://www.googleapis.com/*"])
+    assert manifest["commands"]["_execute_action"]
+    assert manifest["action"]["default_popup"] == "index.html"
+
+
+def exercise(page, url):
+    page.set_default_timeout(12000)
+    page.goto(url)
+    expect(page.locator("#enter")).to_have_text("Create notebook")
+    page.fill("#password", password)
+    page.fill("#repeat", password)
+    page.click("#enter")
+    expect(page.locator("#capture")).to_be_visible()
+    page.fill("#title", "Study")
+    page.fill("#note", quote)
+    page.fill("#url", "https://example.org/chapter")
+    page.click("#save")
+    expect(page.locator("#status")).to_have_text("Saved in this browser.")
+    page.fill("#note", "Second paragraph")
+    page.click("#save")
+    expect(page.locator("#status")).to_have_text("Saved in this browser.")
+    expect(page.locator("#threads button")).to_have_count(1)
+    page.click("#lock")
+    expect(page.locator("#enter")).to_have_text("Unlock")
+    assert quote not in page.locator("body").inner_text()
+    page.fill("#password", "incorrect passphrase")
+    page.click("#enter")
+    expect(page.locator("#status")).to_contain_text("Couldn’t unlock")
+    page.fill("#password", password)
+    page.press("#password", "Enter")
+    page.click("#threads button")
+    expect(page.locator("#reader")).to_contain_text(quote)
+    expect(page.locator("#reader")).to_contain_text("Second paragraph")
+    expect(page.locator("#reader a")).to_have_attribute("href", "https://example.org/chapter")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.reload()
+    expect(page.locator("#enter")).to_have_text("Unlock")
+    assert quote not in page.locator("body").inner_text()
+
+
+with sync_playwright() as runner:
+    for engine, target in (("chromium", "chromium"), ("firefox", "firefox"), ("webkit", "safari")):
+        browser = getattr(runner, engine).launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 320, "height": 580}, color_scheme="dark")
+            unexpected = []
+
+            def route(request):
+                url = request.request.url
+                prefix = "http://localhost/"
+                name = url.removeprefix(prefix)
+                if url.startswith(prefix) and name in ("index.html", "capture.css", "capture.js"):
+                    request.fulfill(path=root / target / name)
+                elif name == "favicon.ico":
+                    request.fulfill(status=204)
+                else:
+                    unexpected.append(url)
+                    request.abort()
+
+            page.route("**/*", route)
+            exercise(page, "http://localhost/index.html")
+            assert not unexpected
+            print("PASS", engine, "offline capture, append, resume, lock, no external requests", flush=True)
+        finally:
+            browser.close()
+
+    with tempfile.TemporaryDirectory() as profile:
+        folder = str(root / "chromium")
+        context = runner.chromium.launch_persistent_context(
+            profile, channel="chromium", headless=True,
+            args=["--disable-extensions-except=" + folder, "--load-extension=" + folder])
+        try:
+            page = context.new_page()
+            exercise(page, "chrome-extension://" + extension_id + "/index.html")
+            assert not context.service_workers
+            expect(page.locator("#drive")).to_be_visible()
+            print("PASS installed Chromium extension, pinned ID, no idle workers")
+        finally:
+            context.close()

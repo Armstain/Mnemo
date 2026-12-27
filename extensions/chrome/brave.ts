@@ -5,11 +5,14 @@ type WebIdentity = {
   launchWebAuthFlow(options: { url: string; interactive: true }): Promise<string | undefined>;
 };
 
-// Only the lab's disposable exchange uses this browser-only OAuth token flow.
+// Browser-only development clients use this flow with a registered redirect.
 // The identity API intercepts the callback. Never forward its URL to the UI.
-export async function authorizeBrave(identity: WebIdentity, extensionId: string, client: string) {
+export async function authorizeBrave(identity: WebIdentity, extensionId: string, client: string, firefox = false) {
   const redirect = identity.getRedirectURL();
-  if (redirect !== 'https://' + extensionId + '.chromiumapp.org/') {
+  const allowed = firefox
+    ? /^https:\/\/[a-z0-9-]+\.extensions\.allizom\.org\/$/.test(redirect)
+    : redirect === 'https://' + extensionId + '.chromiumapp.org/';
+  if (!allowed) {
     throw Error('Unexpected extension redirect. Check the installed extension ID.');
   }
   const state = crypto.randomUUID();

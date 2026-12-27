@@ -13,6 +13,7 @@
     "corpus": "vitest run tests/money-corpus.test.ts --silent=false",
     "eval:retrieval": "vitest run --config vitest.eval.config.ts",
     "check": "npm run typecheck && npm run lint && npm test",
+    "sync:capture": "node scripts/build-capture.mjs",
     "sync:extension": "node scripts/build-sync-probe.mjs"
   },
   "dependencies": {

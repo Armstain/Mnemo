@@ -1,0 +1,36 @@
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--bg:#faf8f3;--card:#fffefa;--ink:#23251f;--sub:#585e54;--line:#d7d9cf;--accent:#096448;--on:#fffefa;--tint:#e3efe6;--warn:#932f1f}
+@media(prefers-color-scheme:dark){:root{--bg:#131613;--card:#1b211d;--ink:#f5f3e9;--sub:#b9c4ba;--line:#3a453e;--accent:#91e3bd;--on:#0f3829;--tint:#1a382d;--warn:#f5ac98}}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif;width:366px;max-width:100vw;overflow-wrap:anywhere}
+main{padding:17px 19px 20px}
+body.tab{width:auto}
+.tab main{max-width:455px;margin:6vh auto}
+header,.row,nav{display:flex;align-items:center;gap:8px}
+header{min-height:40px}
+header b{font-size:23px;letter-spacing:-1.3px}
+small,h2{font-size:11px;letter-spacing:1.4px;color:var(--accent);font-weight:700}
+.mark{width:24px;height:24px;background:radial-gradient(circle,var(--accent) 30%,transparent 32%);border-radius:50%;border:4px solid var(--accent);border-top-color:transparent;transform:rotate(30deg)}
+h1{font-weight:600;letter-spacing:-.8px;line-height:1.15;font-size:25px;margin:17px 0 8px}
+h2{margin:22px 0 7px;text-transform:uppercase}
+p,footer{color:var(--sub);margin:7px 0 15px}
+button,input,textarea,select{font:inherit;color:var(--ink);min-width:0;max-width:100%;border:1px solid var(--line);background:var(--card);width:100%;padding:9px 12px;border-radius:12px;min-height:41px}
+input,textarea,select{display:block;font-weight:400;margin-top:4px;font-size:15px}
+label{display:block;font-weight:600;margin:12px 0;font-size:13px}
+textarea{resize:vertical;max-height:170px}
+button{cursor:pointer;font-weight:600}
+button:disabled{cursor:wait;opacity:.6}
+button:not(:disabled):hover{border-color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);border:none;color:var(--on);border-radius:32px;min-height:45px}
+button.text{background:none;border:0;width:auto;margin-left:auto;color:var(--accent)}
+nav{margin-top:13px;border:1px solid var(--line);padding:4px;border-radius:28px}
+nav button{border:0;background:none;border-radius:24px;min-height:36px;padding:6px}
+nav button[aria-pressed=true],.row button{background:var(--tint);color:var(--accent)}
+#threads button{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:6px}
+#reader{border-radius:15px;background:var(--card);padding:13px;max-height:235px;overflow:auto;white-space:pre-wrap}
+#reader p{color:var(--ink)}
+#reader a{color:var(--accent)}
+#status:not(:empty){margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--tint);color:var(--accent)}
+#status.error:not(:empty){color:var(--warn);background:var(--card)}
+footer{font-size:12px;margin:15px 0 0}

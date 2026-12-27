@@ -1,0 +1,42 @@
+import { copyFile, mkdir, readFile, writeFile, stat } from 'node:fs/promises';
+import { build } from 'vite';
+
+const src = 'extensions/capture';
+// Public Web OAuth client registered for the pinned Chromium lab callback.
+// No secret, authorization grant, recovery code or notebook ships in a build.
+const chromium = process.env.MNEMO_BRAVE_CLIENT_ID?.trim() ||
+  '899693387752-8lv785u1j9q3n7kq4m03bd7qu62bkqoc.apps.googleusercontent.com';
+const firefox = process.env.MNEMO_FIREFOX_CLIENT_ID?.trim() || '';
+for (const [browser, client] of Object.entries({ chromium, firefox, safari: '' })) {
+  const outDir = 'dist/capture/' + browser;
+  if (client && !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error('Expected a public client ID');
+  const manifest = {
+    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.4.0',
+    description: 'Save text and links in a locked notebook. For disposable test notes only.',
+    action: { default_title: 'Save to Mnemo', default_popup: 'index.html' },
+    commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+M' } } },
+    permissions: ['activeTab', 'scripting', ...(client ? ['identity'] : [])],
+    ...(client ? { host_permissions: ['https://www.googleapis.com/*'] } : {}),
+    ...(browser === 'chromium' ? {
+      key: (await readFile('extensions/chrome/public-key.txt', 'utf8')).trim(), minimum_chrome_version: '120',
+    } : {}),
+    ...(browser === 'firefox' ? { browser_specific_settings: { gecko: {
+      id: 'capture-lab@mnemo.invalid', strict_min_version: '128.0',
+    } } } : {}),
+  };
+  await mkdir(outDir, { recursive: true });
+  await build({ configFile: false, publicDir: false, define: {
+    __CAPTURE_CLIENT__: JSON.stringify(client), __CAPTURE_BROWSER__: JSON.stringify(browser),
+  }, build: {
+    outDir, emptyOutDir: true, minify: true, target: ['chrome120', 'firefox128', 'safari17'],
+    lib: { entry: src + '/main.js', formats: ['iife'], name: 'MnemoCapture', fileName: () => 'capture.js' },
+  } });
+  for (const name of ['index.html', 'capture.css']) await copyFile(src + '/' + name, outDir + '/' + name);
+  for (const lib of ['@noble/hashes', '@noble/ciphers', 'zod']) {
+    await copyFile('node_modules/' + lib + '/LICENSE', outDir + '/LICENSE-' + lib.split('/').pop() + '.txt');
+  }
+  await writeFile(outDir + '/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+  const size = (await stat(outDir + '/capture.js')).size;
+  console.log(browser, size, 'bytes of JS, Drive', !!client);
+  if (size > 300000) throw Error('Capture script exceeded the pilot budget');
+}

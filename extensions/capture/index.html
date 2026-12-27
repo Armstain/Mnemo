@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mnemo Capture Lab</title>
+<link rel="stylesheet" href="capture.css">
+<script defer src="capture.js"></script>
+</head>
+<body>
+<main>
+<header><span class="mark" aria-hidden="true"></span><b>mnemo</b><small>LAB</small>
+<button class="text" id="lock" hidden>Lock</button></header>
+<nav aria-label="Notebook" hidden id="modes">
+<button id="local" aria-pressed="true">Local</button>
+<button id="drive" aria-pressed="false">Phone sync</button>
+</nav>
+<section id="gate" hidden>
+<h1 id="heading"></h1>
+<p id="intro"></p>
+<button id="connect" class="primary" hidden>Choose Google account</button>
+<form id="access" hidden autocomplete="off">
+<label id="codeRow" hidden>Android recovery code<input type="password" id="code" autocomplete="off" maxlength="60" spellcheck="false"></label>
+<label>Browser passphrase<input type="password" id="password" autocomplete="new-password" maxlength="256" required></label>
+<label id="repeatRow" hidden>Confirm passphrase<input type="password" id="repeat" autocomplete="new-password" maxlength="256"></label>
+<button class="primary" id="enter"></button>
+</form>
+</section>
+<section id="desk" hidden>
+<h1 id="deskTitle">Capture</h1>
+<p id="summary"></p>
+<div id="tools" hidden><button class="primary" id="transfer">Sync now</button></div>
+<form id="capture" autocomplete="off" hidden>
+<div id="grab" class="row" hidden>
+<button type="button" id="quote">Use selection</button><button type="button" id="link">Use page link</button>
+</div>
+<label>Save to<select id="thread"></select></label>
+<label id="titleRow">Title<input id="title" dir="auto" maxlength="160" placeholder="Optional"></label>
+<label>Note or quote<textarea id="note" dir="auto" maxlength="8192" rows="4" placeholder="What do you want to remember?"></textarea></label>
+<label>Link<input type="url" id="url" placeholder="https://" maxlength="4096" spellcheck="false"></label>
+<button class="primary" id="save">Save on this device</button>
+</form>
+<section id="recent" hidden>
+<h2>Resume</h2>
+<div id="threads"></div>
+<div id="reader" hidden tabindex="-1"></div>
+</section>
+</section>
+<p id="status" role="status" aria-live="polite">Opening notebook…</p>
+<footer>Disposable notes only · Locks when closed or after 2 minutes idle.</footer>
+</main>
+</body></html>
