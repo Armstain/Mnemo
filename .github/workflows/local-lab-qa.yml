@@ -7,52 +7,7 @@ permissions:
   actions: read
   contents: read
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      MNEMO_LOCAL_LAB: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 740b129a7ed855ea8ca9e0cc0d0c370dc1b1427c
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: actions/cache@v4
-        id: gradle-dist
-        with:
-          path: ~/gradle-9.3.1
-          key: gradle-dist-9.3.1
-      - name: Download Gradle
-        if: steps.gradle-dist.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL --retry 8 --retry-all-errors --retry-delay 10 -o gradle.zip https://services.gradle.org/distributions/gradle-9.3.1-bin.zip
-          unzip -q gradle.zip -d "$HOME"
-      - run: echo "$HOME/gradle-9.3.1/bin" >> "$GITHUB_PATH"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: true
-      - run: npm ci
-      - run: npx expo prebuild --platform android --no-install
-        env:
-          EXPO_NO_TELEMETRY: 1
-      - name: Build release APK
-        working-directory: android
-        run: gradle assembleRelease -PreactNativeArchitectures=x86_64 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: emulator-only-740b129
-          path: android/app/build/outputs/apk/release/app-release.apk
-          retention-days: 2
   test:
-    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -61,6 +16,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
+          run-id: 52129989117
+          github-token: ${{ github.token }}
           name: emulator-only-740b129
           path: test-apk
       - name: Boot disposable Google APIs emulator
