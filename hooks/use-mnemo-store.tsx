@@ -673,24 +673,24 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
   // Wrappers are stable across renders. Nested calls (for example finishing a
   // single-step task, or moving the last entry) share one SQLite commit.
   const commands = useMemo(() => ({
-    createThread: actions.wrap(createThread),
-    addEntry: actions.wrap(addEntry),
-    updateEntry: actions.wrap(updateEntry),
-    moveEntry: actions.wrap(moveEntry),
-    moveEntryToNewThread: actions.wrap(moveEntryToNewThread),
-    removeThreadNow: actions.wrap(removeThreadNow),
-    fileEntry: actions.wrap(fileEntry),
-    addItem: actions.wrap(addItem),
-    updateItem: actions.wrap(updateItem),
-    saveThreadEdit: actions.wrap(saveThreadEdit),
-    resumeItem: actions.wrap(resumeItem),
-    restoreItem: actions.wrap(restoreItem),
-    completeNextStep: actions.wrap((id: string) => actions.wrap(completeNextStep(id))),
-    completeItem: actions.wrap((id: string) => {
+    createThread: (...args: Parameters<typeof createThread>) => actions.run(() => createThread(...args)),
+    addEntry: (...args: Parameters<typeof addEntry>) => actions.run(() => addEntry(...args)),
+    updateEntry: (...args: Parameters<typeof updateEntry>) => actions.run(() => updateEntry(...args)),
+    moveEntry: (...args: Parameters<typeof moveEntry>) => actions.run(() => moveEntry(...args)),
+    moveEntryToNewThread: (...args: Parameters<typeof moveEntryToNewThread>) => actions.run(() => moveEntryToNewThread(...args)),
+    removeThreadNow: (...args: Parameters<typeof removeThreadNow>) => actions.run(() => removeThreadNow(...args)),
+    fileEntry: (...args: Parameters<typeof fileEntry>) => actions.run(() => fileEntry(...args)),
+    addItem: (...args: Parameters<typeof addItem>) => actions.run(() => addItem(...args)),
+    updateItem: (...args: Parameters<typeof updateItem>) => actions.run(() => updateItem(...args)),
+    saveThreadEdit: (...args: Parameters<typeof saveThreadEdit>) => actions.run(() => saveThreadEdit(...args)),
+    resumeItem: (...args: Parameters<typeof resumeItem>) => actions.run(() => resumeItem(...args)),
+    restoreItem: (...args: Parameters<typeof restoreItem>) => actions.run(() => restoreItem(...args)),
+    completeNextStep: (id: string) => actions.run(() => actions.wrap(completeNextStep(id))),
+    completeItem: (id: string) => actions.run(() => {
       const result = completeItem(id);
       return result && { ...result, undo: actions.wrap(result.undo) };
     }),
-    completePlaceOccurrence: actions.wrap((id: string) => {
+    completePlaceOccurrence: (id: string) => actions.run(() => {
       const undo = completePlaceOccurrence(id);
       return undo && actions.wrap(undo);
     }),
