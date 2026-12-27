@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { entryOnDisk } from '@/lib/db';
+import type { CaptureOptions } from '@/types/store';
 import { AppState } from 'react-native';
 import { storeDraft, type WriteDraft } from '@/lib/write-drafts';
 
 export function useDraftSave(key: string, draft: WriteDraft) {
   const latest = useRef(draft);
   const finished = useRef(false);
+  const staged = useRef<WriteDraft | null>(null);
   const [failed, setFailed] = useState(false);
 
   const flush = useCallback(() => {
-    if (finished.current) return;
+    if (finished.current || latest.current === staged.current) return;
     return storeDraft(key, latest.current).then(() => setFailed(false), () => setFailed(true));
   }, [key]);
 
@@ -29,14 +30,28 @@ export function useDraftSave(key: string, draft: WriteDraft) {
     };
   }, [flush]);
 
-  const finish = async (discard: boolean, savedId?: string) => {
+  // Freeze autosave while SQLite consumes this exact draft. A forced
+  // close before commit leaves the full editor contents on disk.
+  const commit = async <T,>(save: (draft: NonNullable<CaptureOptions['draft']>) => Promise<T>) => {
+    if (finished.current) return;
+    finished.current = true;
+    try {
+      const snapshot = latest.current;
+      await storeDraft(key, snapshot);
+      staged.current = snapshot;
+      setFailed(false);
+      return await save({ destination: key, payload: JSON.stringify(snapshot) });
+    } catch (error) {
+      finished.current = false;
+      if (staged.current !== latest.current) setFailed(true);
+      throw error;
+    }
+  };
+
+  const finish = async (discard: boolean) => {
     if (finished.current) return false;
     finished.current = true;
     try {
-      if (savedId && !(await entryOnDisk(savedId))) {
-        await storeDraft(key, latest.current);
-        return false;
-      }
       await storeDraft(key, discard ? null : latest.current);
       return true;
     } catch {
@@ -45,5 +60,5 @@ export function useDraftSave(key: string, draft: WriteDraft) {
       return false;
     }
   };
-  return { failed, finish };
+  return { failed, finish, commit };
 }

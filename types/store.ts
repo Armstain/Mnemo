@@ -18,7 +18,16 @@ export type FileResult =
   | { moved: true; removedThreadId?: string; carried?: Partial<MnemoItem> }
   | { moved: false; reason?: string };
 
+export interface CaptureOptions {
+  /** A staged local draft, consumed only if it still matches the editor. */
+  draft?: { destination: string; payload: string };
+  /** Compute tags and reminder changes against the latest committed thread. */
+  amend?: (thread: MnemoItem) => Partial<MnemoItem>;
+}
+
 export interface CaptureStore {
+  saveCapture: (target: NewThread | string, input: NewEntry, options?: CaptureOptions) =>
+    Promise<{ thread: MnemoItem; entry: Entry }>;
   /** Starts a thread with its first entry. */
   createThread: (thread: NewThread, entry: NewEntry) => { thread: MnemoItem; entry: Entry };
   /** Adds an entry to an existing thread; the thread's next step and text follow it. */

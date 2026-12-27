@@ -26,7 +26,9 @@ export function ReminderActions() {
   const store = useMnemoStore();
   const { showToast } = useUndoToast();
   const storeRef = useRef(store);
-  storeRef.current = store;
+  useEffect(() => {
+    storeRef.current = store;
+  }, [store]);
   const handled = useRef(new Set<string>());
   // Done on a notification follows the thread's rule like every other Done (lib/done.ts finishModel).
   const completeThread = useCompleteThread();
@@ -38,14 +40,16 @@ export function ReminderActions() {
   useEffect(() => {
     if (!notificationsAvailable || !store.isLoaded) return;
 
-    const handle = (response: Response) => {
+    const handle = async (response: Response) => {
       const { identifier, content } = response.notification.request;
       const key = `${identifier}|${response.notification.date}|${response.actionIdentifier}`;
       if (handled.current.has(key)) return;
       handled.current.add(key);
       // Handled once: a later remount (or relaunch) mustn't replay it, which
       // for a reply would add the same note twice.
-      Notifications.clearLastNotificationResponseAsync?.().catch(() => {});
+      const clearResponse = () => Notifications.clearLastNotificationResponseAsync?.().catch(() => {});
+      const isReply = response.actionIdentifier === ACTIONS.reply && !!response.userText?.trim();
+      if (!isReply) clearResponse();
 
       const data = notificationData(content.data);
       if (data.test) {
@@ -61,7 +65,8 @@ export function ReminderActions() {
       const s = storeRef.current;
       const item = s.getThread(data.itemId ?? identifier);
       const text = response.actionIdentifier === ACTIONS.reply ? response.userText?.trim() : undefined;
-      Notifications.dismissNotificationAsync(identifier).catch(() => {});
+      const dismiss = () => Notifications.dismissNotificationAsync(identifier).catch(() => {});
+      if (!isReply) dismiss();
 
       // A heads-up's OK: only that notification goes; the reminders still to come stay, and nothing opens.
       if (response.actionIdentifier === 'ok') return;
@@ -90,16 +95,24 @@ export function ReminderActions() {
         return;
       }
 
-      if (!item) {
-        // The thread was deleted after the notification went out. Whatever
-        // was typed is still kept, as a note of its own.
-        if (text) {
-          const saved = saveNote('text', { text, category: 'general', store: s });
-          showToast({ message: "That thread is gone, so it's saved as a new note" });
-          router.push(threadHref(saved.threadId));
+      if (text) {
+        let saved;
+        try {
+          saved = await saveNote('text', {
+            text, category: item?.category ?? 'general', threadId: item?.id, filing: { by: 'user' }, store: s,
+          });
+        } catch {
+          handled.current.delete(key);
+          showToast({ message: 'Reply not saved', actionLabel: 'Retry', onAction: () => void handle(response) });
+          return;
         }
+        clearResponse();
+        dismiss();
+        showToast({ message: item ? `Added to ${item.title}` : "That thread is gone, so it's saved as a new note" });
+        router.push(threadHref(saved.threadId));
         return;
       }
+      if (!item) return;
 
       // A place reminder's buttons act on that reminder only, never on the thread's time reminder
       // or its next step (lib/geofence.ts tags them).
@@ -122,12 +135,7 @@ export function ReminderActions() {
       const later = data.at === undefined ? undefined : item.laterSteps?.find((l) => l.at === data.at);
       const otherSteps = item.laterSteps?.filter((l) => l !== later) ?? [];
 
-      if (response.actionIdentifier === ACTIONS.reply) {
-        if (text) {
-          saveNote('text', { text, category: item.category, threadId: item.id, filing: { by: 'user' }, store: s });
-          showToast({ message: `Added to ${item.title}` });
-        }
-      } else if (response.actionIdentifier === ACTIONS.done) {
+      if (response.actionIdentifier === ACTIONS.done) {
         const model = finishModel(item, s.getEntries(item.id));
         if (item.repeat && !later) {
           // One occurrence of a repeating reminder: the notification is gone, and the schedule and

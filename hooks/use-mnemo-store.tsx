@@ -1,11 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Pressable, Text, View } from 'react-native';
 import { isOpenStatus, type MnemoItem, type Entry } from '@/types/mnemo';
 import { UNDO_WINDOW_MS, type CaptureStore, type FileResult, type NewEntry, type NewThread } from '@/types/store';
 import { deleteAllAudio } from '@/lib/voice-audio';
 import { clearLegacyStorage, readLegacyItems } from '@/lib/legacy-import';
 import {
   initDb,
+  commitCapture,
   countItems,
   getAllItems,
   insertItem,
@@ -20,7 +21,7 @@ import {
   saveThreadsAndEntries,
 } from '@/lib/db';
 import { mergeBackup, type BackupPayload, type MergeResult } from '@/lib/backup';
-import { deriveThreadCache, editNextStep, newestFirst } from '@/lib/threads';
+import { deriveThreadCache, editNextStep, newestFirst, threadFromEntries } from '@/lib/threads';
 import { generateId } from '@/lib/ids';
 import { logError } from '@/lib/errors';
 import { syncReminderForItem, cancelReminder, cancelAllReminders, REMINDER_FIELDS } from '@/lib/reminders';
@@ -157,6 +158,8 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
   const [items, setItems] = useState<MnemoItem[]>([]);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const focusRef = useRef<Focus | null>(null);
   const [focusThreadId, setFocusState] = useState<string | null>(null);
 
@@ -220,23 +223,24 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
             laterSteps: ahead?.length ? ahead : undefined,
           };
         });
+        const loadedEntries = await getAllEntries();
+        const focus = parseFocus(await storage.get(FOCUS_KEY).catch(() => null));
         commitItems(loaded);
-        commitEntries(await getAllEntries());
-        const focus = parseFocus(await storage.get(FOCUS_KEY));
+        commitEntries(loadedEntries);
         if (focus) {
           focusRef.current = focus;
           setFocusState(focus.id);
           expireIdleFocus();
         }
-      } catch (e) {
-        console.error('Failed to load items', e);
-        logError('load items', e);
-      } finally {
+        setLoadFailed(false);
         setIsLoaded(true);
+      } catch (e) {
+        logError('load items', e);
+        setLoadFailed(true);
       }
     }
     load();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
@@ -331,17 +335,8 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     (threadId: string) => {
       const thread = itemsRef.current.find((i) => i.id === threadId);
       if (!thread) return;
-      const threadEntries = newestFirst(entriesRef.current.filter((e) => e.threadId === threadId));
-      const updates: Partial<MnemoItem> = deriveThreadCache(threadEntries);
-      if (!thread.pinned?.whereLeftOff) {
-        updates.whereLeftOff = threadEntries.find((e) => e.leftOff)?.leftOff ?? thread.whereLeftOff;
-      }
-      if (!thread.pinned?.nextStep) {
-        // All entry steps done means none; notes without entry steps keep theirs.
-        const open = threadEntries.find((e) => e.nextStep && !e.stepDone)?.nextStep;
-        updates.nextStep = open ?? (threadEntries.some((e) => e.nextStep) ? undefined : thread.nextStep);
-      }
-      updateItem(threadId, updates);
+      const mine = entriesRef.current.filter(e => e.threadId === threadId);
+      updateItem(threadId, threadFromEntries(thread, mine));
     },
     [updateItem],
   );
@@ -379,15 +374,16 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
   // window lapses. If the app dies mid-window the row survives and the next load restores it (a safe failure).
   const [heldThreads] = useState(() =>
     createHeld<{ item?: MnemoItem; entries: Entry[] }>((id, { entries: gone }) => {
-      forgetImages(gone);
-      removeCalendarEvent(id);
-      persist(deleteItemRow(id), 'delete thread');
+      persist(deleteItemRow(id).then(() => {
+        forgetImages(gone);
+        return removeCalendarEvent(id);
+      }), 'delete thread');
     }),
   );
   const [heldEntries] = useState(() =>
-    createHeld<{ entry: Entry; threadRemoved: boolean }>((id, { entry }) => {
-      forgetImages([entry]);
-      persist(deleteEntryRow(id), 'delete entry');
+    createHeld<{ entry: Entry; threadRemoved: boolean }>((id, { entry, threadRemoved }) => {
+      if (threadRemoved) return; // The thread transaction owns its last entry.
+      persist(deleteEntryRow(id).then(() => forgetImages([entry])), 'delete entry');
     }),
   );
 
@@ -421,9 +417,11 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       const current = entriesRef.current.find((e) => e.id === id);
       if (!current) return { threadRemoved: false };
       const lastOne = !entriesRef.current.some((e) => e.id !== id && e.threadId === current.threadId);
-      commitEntries(entriesRef.current.filter((e) => e.id !== id));
       if (lastOne) deleteItem(current.threadId);
-      else syncThreadFromEntries(current.threadId);
+      else {
+        commitEntries(entriesRef.current.filter((e) => e.id !== id));
+        syncThreadFromEntries(current.threadId);
+      }
       heldEntries.hold(id, { entry: current, threadRemoved: lastOne });
       return { threadRemoved: lastOne };
     },
@@ -476,23 +474,36 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     [addItem, addEntry],
   );
 
-  // First capture needs a durable receipt. Publish both rows only after SQLite
-  // commits, so a failed write leaves no phantom thread when the user retries.
-  const saveLocalThread = useCallback(async (input: NewThread, first: NewEntry) => {
+  // The editor, voice, share, notification replies and onboarding all wait
+  // for the same receipt. Never publish a failed capture or schedule its alarm.
+  const saveCapture = useCallback<CaptureStore['saveCapture']>(async (target, input, options) => {
     const now = Date.now();
-    const id = generateId();
+    const id = typeof target === 'string' ? target : generateId();
+    if (typeof target === 'string' && !itemsRef.current.some(item => item.id === id)) {
+      throw Error('This thread is no longer available');
+    }
     const entry: Entry = {
-      filing: { by: 'new' }, ...first, id: generateId('e'), threadId: id, createdAt: now, updatedAt: now,
+      filing: { by: typeof target === 'string' ? 'user' : 'new' },
+      ...input, id: generateId('e'), threadId: id, createdAt: now, updatedAt: now,
     };
-    const thread: MnemoItem = {
-      ...input, ...deriveThreadCache([entry]), id, createdAt: now, updatedAt: now,
+    const initial = typeof target === 'string' ? undefined : {
+      ...target, ...deriveThreadCache([entry]), id, createdAt: now, updatedAt: now,
       nextStep: entry.nextStep, whereLeftOff: entry.leftOff,
     };
-    await saveThreadsAndEntries([thread], [entry]);
-    commitEntries([...entriesRef.current, entry]);
-    commitItems([thread, ...itemsRef.current]);
-    return thread;
+    const { thread, patch } = await commitCapture(entry, initial, options);
+    const current = itemsRef.current.find(item => item.id === id);
+    if (initial || current) {
+      commitEntries([...entriesRef.current, entry]);
+      commitItems(initial
+        ? [thread, ...itemsRef.current]
+        : itemsRef.current.map(item => item.id === id ? { ...item, ...patch } : item));
+    }
+    return { thread, entry };
   }, []);
+
+  const saveLocalThread = useCallback(async (thread: NewThread, first: NewEntry) => {
+    return (await saveCapture(thread, first)).thread;
+  }, [saveCapture]);
 
   const entriesByThread = useMemo(() => {
     const map = new Map<string, Entry[]>();
@@ -531,7 +542,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       cancelReminder(id);
       removeCalendarEvent(id);
       if (focusRef.current?.id === id) setFocusThread(null);
-      persist(deleteItemRow(id), 'delete thread');
+      persist(deleteItemRow(id, true), 'remove empty thread');
     },
     [setFocusThread],
   );
@@ -688,6 +699,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       isLoaded,
       createThread,
       saveLocalThread,
+      saveCapture,
       addEntry,
       updateEntry,
       deleteEntry,
@@ -723,6 +735,7 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
       isLoaded,
       createThread,
       saveLocalThread,
+      saveCapture,
       addEntry,
       updateEntry,
       deleteEntry,
@@ -754,6 +767,21 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
     ],
   );
 
+  // Never let onboarding or background jobs interpret a failed read as an empty notebook.
+  if (loadFailed) {
+    return (
+      <View className="flex-1 justify-center gap-4 bg-bg px-8">
+        <Text accessibilityRole="header" className="text-2xl font-semibold text-fg">Couldn’t open your notebook</Text>
+        <Text className="text-base text-fg-secondary">
+          Check that you have free space and the latest version of Mnemo. Keep the app installed to protect your local notes.
+        </Text>
+        <Pressable accessibilityRole="button" onPress={() => setAttempt(n => n + 1)}
+          className="self-start rounded-full bg-accent px-6 py-4">
+          <Text className="text-base font-semibold text-accent-ink">Try again</Text>
+        </Pressable>
+      </View>
+    );
+  }
   return (
     <StoreContext.Provider value={value}>
       {children}

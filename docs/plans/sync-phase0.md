@@ -1,6 +1,6 @@
 # Mnemo Sync Lab · Phase 0
 
-**Status** · Experimental. The offline exchange passed in Chrome for Testing with the Android logic running in Node. A live test requires the same test Google account on a physical Android device and in the desktop extension. Real notebook sync stays disabled.
+**Status** · Experimental. The offline exchange passed in Chrome for Testing with the Android logic running in Node. The owner also confirmed a live two-way encrypted sample exchange between Android and Brave, manual retry after reconnecting, and a working Drive changes feed. A second test account saw no phone message. Switching back to the original account restored access. These results let us [start Phase 1](sync-phase1.md). Real notebook sync stays disabled.
 
 ## Use desktop Brave without a Chrome profile
 

@@ -1,6 +1,8 @@
 import * as SQLite from 'expo-sqlite';
+import type { CaptureOptions } from '@/types/store';
 import type { Entry, MnemoItem } from '@/types/mnemo';
-import { entryFromLegacyItem } from '@/lib/threads';
+import { LOCAL_SCHEMA, recordChanges } from '@/lib/sync/local-changes';
+import { entryFromLegacyItem, threadFromEntries } from '@/lib/threads';
 import { asKind } from '@/lib/kind';
 import { isRepeat } from '@/lib/repeat';
 import { cleanLeads } from '@/lib/leads';
@@ -10,16 +12,52 @@ import { cleanLeads } from '@/lib/leads';
 // operation timeout"), crashing the app before the first render.
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 function getDb(): Promise<SQLite.SQLiteDatabase> {
-  if (!dbPromise) dbPromise = SQLite.openDatabaseAsync('mnemo.db');
+  if (!dbPromise) dbPromise = SQLite.openDatabaseAsync('mnemo.db').catch(error => {
+    dbPromise = null;
+    throw error;
+  });
   return dbPromise;
 }
 
 let initPromise: Promise<void> | null = null;
 
+type Database = SQLite.SQLiteDatabase;
+
+// Expo includes unrelated queries on the same connection in an open async
+// transaction. Queue reads, draft writes and index maintenance as well as
+// notebook commands. Inside a command use the supplied db, never re-enter.
+let tail = Promise.resolve();
+function access<T>(work: (db: Database) => Promise<T>): Promise<T> {
+  const result = tail.then(async () => {
+    await initDb();
+    return work(await getDb());
+  });
+  tail = result.then(() => {}, () => {});
+  return result;
+}
+
+async function atomic<T>(db: Database, work: (db: Database) => Promise<T>): Promise<T> {
+  await db.execAsync('BEGIN IMMEDIATE');
+  try {
+    const result = await work(db);
+    await db.execAsync('COMMIT');
+    return result;
+  } catch (error) {
+    // SQLITE_FULL can roll back the transaction automatically.
+    await db.execAsync('ROLLBACK').catch(() => {});
+    throw error;
+  }
+}
+
+function transaction<T>(work: (db: Database) => Promise<T>): Promise<T> {
+  return access(db => atomic(db, work));
+}
+
 /** Idempotent schema creation. Safe to call on every app start. */
 export function initDb(): Promise<void> {
   if (!initPromise) {
-    initPromise = getDb().then((db) => db.execAsync(`
+    initPromise = getDb().then(db => atomic(db, async () => {
+      await db.execAsync(`
       CREATE TABLE IF NOT EXISTS write_drafts (
         destination TEXT PRIMARY KEY NOT NULL,
         payload TEXT NOT NULL
@@ -82,7 +120,12 @@ export function initDb(): Promise<void> {
         pendingAudioUri TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_entries_thread ON entries(threadId, createdAt);
-    `).then(() => runMigrations(db)));
+      `);
+      await runMigrations(db);
+    })).catch(error => {
+      initPromise = null;
+      throw error;
+    });
   }
   return initPromise;
 }
@@ -101,7 +144,8 @@ export function initDb(): Promise<void> {
 //   8 — appointments: items gain `leads` (heads-ups before) and `inCalendar`.
 //   9 — search terms: entries and items gain `searchTerms` (lib/search-terms.ts).
 //       Stored vectors are dropped: batches came back as one blended vector, so they were wrong.
-const SCHEMA_VERSION = 9;
+//  10 — local changes: optional vault identity and a metadata-only queue.
+const SCHEMA_VERSION = 10;
 
 type ColumnKind = 'plain' | 'json' | 'flag';
 
@@ -132,7 +176,8 @@ async function addColumn(db: SQLite.SQLiteDatabase, table: string, column: strin
 async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const version = row?.user_version ?? 0;
-  if (version >= SCHEMA_VERSION) return;
+  if (version > SCHEMA_VERSION) throw Error('This notebook requires a newer version of Mnemo.');
+  if (version === SCHEMA_VERSION) return;
 
   if (version < 1) {
     const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(items)');
@@ -170,6 +215,7 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
     await addColumn(db, 'items', 'searchTerms', 'TEXT');
     await db.execAsync('DELETE FROM embeddings; DELETE FROM chunk_embeddings;');
   }
+  if (version < 10) await db.execAsync(LOCAL_SCHEMA);
   await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
@@ -179,23 +225,20 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
  * items have entries — so it covers both upgraded installs and notes that
  * arrive through the older AsyncStorage import.
  */
-export async function ensureEntriesForItems(items: MnemoItem[]): Promise<Entry[]> {
-  const db = await getDb();
-  const rows = await db.getAllAsync<{ threadId: string }>('SELECT DISTINCT threadId FROM entries');
-  const covered = new Set(rows.map((r) => r.threadId));
-  const created: Entry[] = [];
-  for (const item of items) {
-    if (covered.has(item.id)) continue;
-    const entry = entryFromLegacyItem(item);
-    // Never overwrite: an entry with this id may have moved to another thread.
-    await db.runAsync(
-      `INSERT OR IGNORE INTO entries
-        ${ENTRY_VALUES}`,
-      entryToParams(entry),
-    );
-    created.push(entry);
-  }
-  return created;
+export function ensureEntriesForItems(items: MnemoItem[]): Promise<Entry[]> {
+  return transaction(async db => {
+    const rows = await db.getAllAsync<{ threadId: string }>('SELECT DISTINCT threadId FROM entries');
+    const covered = new Set(rows.map(r => r.threadId));
+    const created: Entry[] = [];
+    for (const item of items) {
+      if (covered.has(item.id)) continue;
+      const entry = entryFromLegacyItem(item);
+      const result = await db.runAsync(`INSERT OR IGNORE INTO entries ${ENTRY_VALUES}`, entryToParams(entry));
+      if (result.changes) created.push(entry);
+    }
+    await recordChanges(db, created.map(({ id }) => ({ entity: 'entry', id, kind: 'put' })));
+    return created;
+  });
 }
 
 interface ItemRow {
@@ -304,32 +347,27 @@ function itemToParams(item: MnemoItem) {
   };
 }
 
-export async function getAllItems(): Promise<MnemoItem[]> {
-  const db = await getDb();
-  const rows = await db.getAllAsync<ItemRow>('SELECT * FROM items');
-  return rows.map(rowToItem);
+export function getAllItems(): Promise<MnemoItem[]> {
+  return access(async db => (await db.getAllAsync<ItemRow>('SELECT * FROM items')).map(rowToItem));
 }
 
-export async function countItems(): Promise<number> {
-  const db = await getDb();
-  const row = await db.getFirstAsync<{ count: number }>('SELECT COUNT(*) as count FROM items', {});
-  return row?.count ?? 0;
+export function countItems(): Promise<number> {
+  return access(async db => {
+    const row = await db.getFirstAsync<{ count: number }>('SELECT COUNT(*) as count FROM items');
+    return row?.count ?? 0;
+  });
 }
 
-export async function insertItem(item: MnemoItem): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT INTO items
-      ${ITEM_VALUES}`,
-    itemToParams(item),
-  );
+export function insertItem(item: MnemoItem): Promise<void> {
+  return insertItems([item]);
 }
 
-/** For the one-time legacy migration: sequential, on a small dataset. */
-export async function insertItems(items: MnemoItem[]): Promise<void> {
-  for (const item of items) {
-    await insertItem(item);
-  }
+/** A failed legacy import must not leave a partial notebook that skips retry. */
+export function insertItems(items: MnemoItem[]): Promise<void> {
+  return transaction(async db => {
+    for (const item of items) await db.runAsync(`INSERT INTO items ${ITEM_VALUES}`, itemToParams(item));
+    await recordChanges(db, items.map(({ id }) => ({ entity: 'thread', id, kind: 'put' })));
+  });
 }
 
 // A whitelist, so the dynamic SET clause never interpolates anything but a known column name.
@@ -345,7 +383,7 @@ function serializeColumnValue(key: string, value: unknown): string | number | nu
 }
 
 /** Writes only the columns present in `updates`, like the store's in-memory `{ ...item, ...updates }` merge. */
-export async function updatePartialItem(id: string, updates: Partial<MnemoItem>): Promise<void> {
+async function patchItem(db: Database, id: string, updates: Partial<MnemoItem>) {
   const keys = Object.keys(updates).filter((k) => COLUMN_KEYS.has(k));
   if (keys.length === 0) return;
 
@@ -355,49 +393,62 @@ export async function updatePartialItem(id: string, updates: Partial<MnemoItem>)
     params[`$${k}`] = serializeColumnValue(k, (updates as Record<string, unknown>)[k]);
   }
 
-  const db = await getDb();
-  await db.runAsync(`UPDATE items SET ${setClause} WHERE id = $id`, params);
+  return db.runAsync(`UPDATE items SET ${setClause} WHERE id = $id`, params);
 }
 
-export async function readDraft(destination: string): Promise<string | null> {
-  await initDb();
-  const db = await getDb();
-  const row = await db.getFirstAsync<{ payload: string }>(
-    'SELECT payload FROM write_drafts WHERE destination = ?', destination,
-  );
-  return row?.payload ?? null;
+export function updatePartialItem(id: string, updates: Partial<MnemoItem>): Promise<void> {
+  return transaction(async db => {
+    const result = await patchItem(db, id, updates);
+    if (result?.changes) await recordChanges(db, [{ entity: 'thread', id, kind: 'put' }]);
+  });
 }
 
-/** The normal capture path updates the store optimistically. Keep the draft
- * until both the new entry and its owning thread are present on disk. */
-export async function entryOnDisk(id: string): Promise<boolean> {
-  const db = await getDb();
-  return !!(await db.getFirstAsync(
-    'SELECT 1 FROM entries e JOIN items i ON i.id = e.threadId WHERE e.id = ?', id,
-  ));
+export function readDraft(destination: string): Promise<string | null> {
+  return access(async db => {
+    const row = await db.getFirstAsync<{ payload: string }>(
+      'SELECT payload FROM write_drafts WHERE destination = ?', destination,
+    );
+    return row?.payload ?? null;
+  });
 }
 
-export async function writeDraft(destination: string, payload: string | null): Promise<void> {
-  await initDb();
-  const db = await getDb();
-  if (payload === null) {
-    await db.runAsync('DELETE FROM write_drafts WHERE destination = ?', destination);
-  } else {
-    await db.runAsync('INSERT OR REPLACE INTO write_drafts (destination, payload) VALUES (?, ?)', destination, payload);
-  }
+export function writeDraft(destination: string, payload: string | null): Promise<void> {
+  return access(async db => {
+    if (payload === null) {
+      await db.runAsync('DELETE FROM write_drafts WHERE destination = ?', destination);
+    } else {
+      await db.runAsync('INSERT OR REPLACE INTO write_drafts (destination, payload) VALUES (?, ?)', destination, payload);
+    }
+  });
 }
 
-export async function deleteItemRow(id: string): Promise<void> {
-  const db = await getDb();
-  await db.runAsync('DELETE FROM items WHERE id = $id', { $id: id });
-  await db.runAsync('DELETE FROM entries WHERE threadId = $id', { $id: id });
-  await writeDraft(id, null);
-  await deleteEmbedding(id);
+export async function deleteItemRow(id: string, onlyIfEmpty = false): Promise<void> {
+  await transaction(async db => {
+    const rows = await db.getAllAsync<{ id: string }>('SELECT id FROM entries WHERE threadId = $id', { $id: id });
+    // A move may have failed. Never cascade through an entry still at its source.
+    if (onlyIfEmpty && rows.length) throw Error('The source thread still has notes');
+    await db.runAsync('DELETE FROM entries WHERE threadId = $id', { $id: id });
+    await db.runAsync('DELETE FROM write_drafts WHERE destination = $id', { $id: id });
+    await db.runAsync('DELETE FROM embeddings WHERE itemId = $id', { $id: id });
+    const result = await db.runAsync('DELETE FROM items WHERE id = $id', { $id: id });
+    if (result.changes) await recordChanges(db, [
+      ...rows.map(row => ({ entity: 'entry' as const, id: row.id, kind: 'delete' as const })),
+      { entity: 'thread', id, kind: 'delete' },
+    ]);
+  });
+  vectorCache?.delete(id);
 }
 
 export async function deleteAllItems(): Promise<void> {
-  const db = await getDb();
-  await db.execAsync('DELETE FROM write_drafts; DELETE FROM items; DELETE FROM entries; DELETE FROM embeddings; DELETE FROM chunk_embeddings;');
+  await transaction(db => db.execAsync(`
+    DELETE FROM write_drafts;
+    DELETE FROM items;
+    DELETE FROM entries;
+    DELETE FROM embeddings;
+    DELETE FROM chunk_embeddings;
+    DELETE FROM pending_ops;
+    DELETE FROM vault_state;
+  `));
   vectorCache = new Map();
   chunkVectorCache = new Map();
 }
@@ -462,49 +513,69 @@ function entryToParams(entry: Entry) {
   };
 }
 
-export async function getAllEntries(): Promise<Entry[]> {
-  const db = await getDb();
-  const rows = await db.getAllAsync<EntryRow>('SELECT * FROM entries');
-  return rows.map(rowToEntry);
+export function getAllEntries(): Promise<Entry[]> {
+  return access(async db => (await db.getAllAsync<EntryRow>('SELECT * FROM entries')).map(rowToEntry));
 }
 
-/** Insert or replace — entries are small, so writes always send the whole row. */
-export async function insertEntry(entry: Entry): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT OR REPLACE INTO entries
-      ${ENTRY_VALUES}`,
-    entryToParams(entry),
-  );
+export function insertEntry(entry: Entry): Promise<void> {
+  return saveThreadsAndEntries([], [entry]);
 }
 
-/**
- * Writes many threads and entries in one transaction (an import), so a
- * failure part-way leaves the database as it was rather than half-merged.
- */
-export async function saveThreadsAndEntries(items: MnemoItem[], entries: Entry[]): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
-    for (const item of items) {
-      await db.runAsync(
-        `INSERT OR REPLACE INTO items
-          ${ITEM_VALUES}`,
-        itemToParams(item),
-      );
-    }
-    for (const entry of entries) {
-      await db.runAsync(
-        `INSERT OR REPLACE INTO entries
-          ${ENTRY_VALUES}`,
-        entryToParams(entry),
-      );
-    }
+/** Bulk merge. Neither a new capture nor an append may replace an existing ID. */
+export function saveThreadsAndEntries(items: MnemoItem[], entries: Entry[]): Promise<void> {
+  return transaction(async db => {
+    for (const item of items) await db.runAsync(`INSERT OR REPLACE INTO items ${ITEM_VALUES}`, itemToParams(item));
+    for (const entry of entries) await db.runAsync(`INSERT OR REPLACE INTO entries ${ENTRY_VALUES}`, entryToParams(entry));
+    await recordChanges(db, [
+      ...items.map(({ id }) => ({ entity: 'thread' as const, id, kind: 'put' as const })),
+      ...entries.map(({ id }) => ({ entity: 'entry' as const, id, kind: 'put' as const })),
+    ]);
   });
 }
 
-export async function deleteEntryRow(id: string): Promise<void> {
-  const db = await getDb();
-  await db.runAsync('DELETE FROM entries WHERE id = $id', { $id: id });
+export function deleteEntryRow(id: string): Promise<void> {
+  return transaction(async db => {
+    const result = await db.runAsync('DELETE FROM entries WHERE id = $id', { $id: id });
+    if (result.changes) await recordChanges(db, [{ entity: 'entry', id, kind: 'delete' }]);
+  });
+}
+
+/** A save receipt is returned only after the commit, including draft removal.
+ * Read the thread under the write lock so concurrent appends keep both entries. */
+export function commitCapture(entry: Entry, initial?: MnemoItem, options: CaptureOptions = {}) {
+  return transaction(async db => {
+    const id = entry.threadId;
+    let thread: MnemoItem;
+    let patch: Partial<MnemoItem> = {};
+    if (initial) {
+      if (initial.id !== id) throw Error('Capture destination mismatch');
+      thread = initial;
+      await db.runAsync(`INSERT INTO items ${ITEM_VALUES}`, itemToParams(thread));
+    } else {
+      const row = await db.getFirstAsync<ItemRow>('SELECT * FROM items WHERE id = $id', { $id: id });
+      if (!row) throw Error('This thread is no longer available');
+      const current = rowToItem(row);
+      const rows = await db.getAllAsync<EntryRow>('SELECT * FROM entries WHERE threadId = $id', { $id: id });
+      patch = { ...threadFromEntries(current, [...rows.map(rowToEntry), entry]), updatedAt: entry.updatedAt };
+      Object.assign(patch, options.amend?.({ ...current, ...patch }));
+      thread = { ...current, ...patch };
+      await patchItem(db, id, patch);
+    }
+    await db.runAsync(`INSERT INTO entries ${ENTRY_VALUES}`, entryToParams(entry));
+    if (options.draft) {
+      const { destination, payload } = options.draft;
+      const removed = await db.runAsync(
+        'DELETE FROM write_drafts WHERE destination = $destination AND payload = $payload',
+        { $destination: destination, $payload: payload },
+      );
+      if (!removed.changes) throw Error('Draft changed before save');
+    }
+    await recordChanges(db, [
+      { entity: 'thread', id, kind: 'put' },
+      { entity: 'entry', id: entry.id, kind: 'put' },
+    ]);
+    return { thread, entry, patch };
+  });
 }
 
 // ─── Embeddings ─────────────────────────────────────────────────
@@ -564,9 +635,7 @@ export async function getVectors(model: string): Promise<Map<string, Float32Arra
 }
 
 export async function upsertEmbedding(record: EmbeddingRecord): Promise<void> {
-  vectorCache?.set(record.itemId, { model: record.model, vector: decodeVector(record.vector) });
-  const db = await getDb();
-  await db.runAsync(
+  await access(db => db.runAsync(
     `INSERT INTO embeddings (itemId, vector, model, dims, updatedAt)
      VALUES ($itemId, $vector, $model, $dims, $updatedAt)
      ON CONFLICT(itemId) DO UPDATE SET
@@ -578,25 +647,23 @@ export async function upsertEmbedding(record: EmbeddingRecord): Promise<void> {
       $dims: record.dims,
       $updatedAt: Date.now(),
     },
-  );
+  ));
+  vectorCache?.set(record.itemId, { model: record.model, vector: decodeVector(record.vector) });
 }
 
 async function getAllEmbeddings(): Promise<EmbeddingRow[]> {
-  const db = await getDb();
-  return db.getAllAsync<EmbeddingRow>('SELECT * FROM embeddings');
+  return access(db => db.getAllAsync<EmbeddingRow>('SELECT * FROM embeddings'));
 }
 
 /** IDs that already have a vector from `model` — the backfill sweep embeds the rest. */
 export async function getEmbeddedItemIds(model: string): Promise<Set<string>> {
-  const db = await getDb();
-  const rows = await db.getAllAsync<{ itemId: string }>('SELECT itemId FROM embeddings WHERE model = $model', { $model: model });
+  const rows = await access(db => db.getAllAsync<{ itemId: string }>('SELECT itemId FROM embeddings WHERE model = $model', { $model: model }));
   return new Set(rows.map((r) => r.itemId));
 }
 
 export async function deleteEmbedding(itemId: string): Promise<void> {
+  await access(db => db.runAsync('DELETE FROM embeddings WHERE itemId = $itemId', { $itemId: itemId }));
   vectorCache?.delete(itemId);
-  const db = await getDb();
-  await db.runAsync('DELETE FROM embeddings WHERE itemId = $itemId', { $itemId: itemId });
 }
 
 // ─── Passage embeddings ─────────────────────────────────────────
@@ -611,8 +678,7 @@ let chunkVectorLoad: Promise<unknown> | null = null;
 async function loadChunkVectors(): Promise<Map<string, { model: string; vector: Float32Array }>> {
   if (!chunkVectorCache) {
     if (!chunkVectorLoad) {
-      chunkVectorLoad = getDb()
-        .then((db) => db.getAllAsync<{ hash: string; vector: Uint8Array; model: string }>('SELECT hash, vector, model FROM chunk_embeddings'))
+      chunkVectorLoad = access(db => db.getAllAsync<{ hash: string; vector: Uint8Array; model: string }>('SELECT hash, vector, model FROM chunk_embeddings'))
         .then((rows) => {
           chunkVectorCache = new Map(rows.map((r) => [r.hash, { model: r.model, vector: decodeVector(r.vector) }]));
         })
@@ -635,8 +701,7 @@ export async function getChunkVectors(model: string): Promise<Map<string, Float3
 export async function upsertChunkEmbeddings(records: { hash: string; vector: Uint8Array; model: string; dims: number }[]): Promise<void> {
   if (records.length === 0) return;
   const cache = await loadChunkVectors();
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await transaction(async db => {
     for (const r of records) {
       await db.runAsync(
         `INSERT INTO chunk_embeddings (hash, vector, model, dims, updatedAt)
@@ -654,8 +719,7 @@ export async function pruneChunkEmbeddings(keep: Set<string>): Promise<void> {
   const cache = await loadChunkVectors();
   const gone = [...cache.keys()].filter((hash) => !keep.has(hash));
   if (gone.length === 0) return;
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await transaction(async db => {
     for (const hash of gone) await db.runAsync('DELETE FROM chunk_embeddings WHERE hash = $hash', { $hash: hash });
   });
   for (const hash of gone) cache.delete(hash);

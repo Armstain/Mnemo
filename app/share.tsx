@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, ScrollView, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, ActivityIndicator, Image, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { MotiView } from 'moti';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,6 +42,8 @@ export default function ShareScreen() {
   const colors = useThemeColors();
   const store = useMnemoStore();
   const [share] = useState<IncomingShare | null>(() => takeIncomingShare());
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [note, setNote] = useState('');
   const [text, setText] = useState(() => textBesides(share?.text, share?.url));
   const [copies, setCopies] = useState<(ImageBlock | undefined)[]>([]);
@@ -89,27 +91,37 @@ export default function ShareScreen() {
     setCopies(await copySharedPhotos(share.photos, copies, keepImage));
     setKeeping(false);
   };
-  const canSave = !keeping && !!(photos.length || text.trim() || note.trim() || share.url);
-  const save = () => {
-    if (!canSave) return;
+  const canSave = !saving && !keeping && !!(photos.length || text.trim() || note.trim() || share.url);
+  const save = async () => {
+    if (!canSave || savingRef.current) return;
     const words = [note.trim(), text.trim()].filter(Boolean).join('\n\n');
-    const saved = saveNote('share', {
-      text: words,
-      category: 'general',
-      threadId: threadId ?? undefined,
-      filing: threadId ? (threadId === store.focusThreadId ? { by: 'focus' } : { by: 'user' }) : undefined,
-      images: photos,
-      links: share.url ? [share.url] : [],
-      title: preview?.title ?? share.title,
-      store,
-    });
+    savingRef.current = true;
+    setSaving(true);
+    let saved;
+    try {
+      saved = await saveNote('share', {
+        text: words,
+        category: 'general',
+        threadId: threadId ?? undefined,
+        filing: threadId ? (threadId === store.focusThreadId ? { by: 'focus' } : { by: 'user' }) : undefined,
+        images: photos,
+        links: share.url ? [share.url] : [],
+        title: preview?.title ?? share.title,
+        store,
+      });
+    } catch {
+      savingRef.current = false;
+      setSaving(false);
+      Alert.alert('Couldn’t save', 'Your share is still here. Please try again.');
+      return;
+    }
     openSaved(saved);
   };
 
   const host = share.url ? hostOf(share.url) : undefined;
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <View pointerEvents={saving ? 'none' : 'auto'} style={{ flex: 1, backgroundColor: colors.bg }}>
       <KeyboardAvoid className="flex-1">
         <MotiView {...enter.rise(0)} style={{ paddingTop: top }}>
           <ScreenHeader

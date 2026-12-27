@@ -30,6 +30,7 @@ import { captureHref, dumpHref } from '@/lib/routes';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { useReduceMotion } from '@/hooks/use-accessibility-motion';
 import { useSpeechCapture } from '@/hooks/use-speech-capture';
+import { deleteAudio } from '@/lib/voice-audio';
 import { saveNote } from '@/lib/capture';
 import { aiEnabled } from '@/lib/ai-mode';
 import { DUR_BASE, DUR_FAST, EASE_IN_OUT, EASE_OUT, EXIT_QUICK, REDUCED, SPRING_NAV } from '@/utils/motion';
@@ -216,16 +217,29 @@ export function ActionCluster({ threadId, onRecord }: { threadId?: string; onRec
         showTail({ kind: 'tooShort' });
         return;
       }
-      saveNote('voice', {
-        text: words,
-        audio,
-        category: 'general',
-        threadId: saveTo?.id,
-        filing: currentThread ? { by: 'user' } : focusNow ? { by: 'focus' } : undefined,
-        store,
-      });
-      haptic.success();
-      showTail({ kind: 'saved', where: saveTo?.title ?? '' });
+      const commit = async () => {
+        try {
+          await saveNote('voice', {
+            text: words,
+            audio,
+            category: 'general',
+            threadId: saveTo?.id,
+            filing: currentThread ? { by: 'user' } : focusNow ? { by: 'focus' } : undefined,
+            store,
+          });
+        } catch {
+          setTail(null);
+          haptic.error();
+          Alert.alert('Voice note not saved', 'Free some space and retry this note.', [
+            { text: 'Discard', style: 'destructive', onPress: () => deleteAudio(audio) },
+            { text: 'Retry', onPress: commit },
+          ], { cancelable: false });
+          return;
+        }
+        haptic.success();
+        showTail({ kind: 'saved', where: saveTo?.title ?? '' });
+      };
+      void commit();
     });
   };
 

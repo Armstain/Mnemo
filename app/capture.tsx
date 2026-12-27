@@ -158,7 +158,7 @@ function Editor({ threadId, focusId, initial }: { threadId?: string; focusId?: s
   const draft = useMemo(() => ({
     title, text, checklistItems, pendingItem, photos, category, nextStep, whereLeftOff, dueDate, place, focusId, separate,
   }), [title, text, checklistItems, pendingItem, photos, category, nextStep, whereLeftOff, dueDate, place, focusId, separate]);
-  const { finish, failed } = useDraftSave(threadId ?? '', draft);
+  const { finish, failed, commit } = useDraftSave(threadId ?? '', draft);
   const close = async (discard = false) => {
     if (busy) return;
     if (speech.listening) return dictate();
@@ -205,9 +205,11 @@ function Editor({ threadId, focusId, initial }: { threadId?: string; focusId?: s
     const list = pendingItem.trim()
       ? [...checklistItems, { id: generateId(), text: pendingItem.trim(), checked: false }]
       : checklistItems;
-    let saved: ReturnType<typeof saveNote>;
+    let saved: Awaited<ReturnType<typeof saveNote>> | undefined;
     try {
-      saved = saveNote('text', {
+      Keyboard.dismiss();
+      saved = await commit(staged => saveNote('text', {
+        draft: staged,
         text: text.trim() || title,
         customTitle: title,
         category,
@@ -220,15 +222,14 @@ function Editor({ threadId, focusId, initial }: { threadId?: string; focusId?: s
         place: placesOn ? place : undefined,
         images: photos,
         store,
-      });
+      }));
     } catch {
       setBusy(false);
       setHint('Couldn’t save this note. Your draft is still here.');
       return;
     }
-    const cleared = await finish(true, saved.entry.id);
+    if (!saved) return;
     openSaved(saved, returnTo === 'thread' ? threadId : undefined);
-    if (!cleared) showToast({ message: 'Couldn’t confirm the save. Check the draft before closing Mnemo.' });
   };
 
   const chips: { key: string; label: string; panel: Panel; clear: () => void }[] = [
@@ -274,7 +275,7 @@ function Editor({ threadId, focusId, initial }: { threadId?: string; focusId?: s
   const panelHeight = keyboard.open ? undefined : Math.min(Math.max(keyboard.lastHeight, 240), windowHeight * 0.45);
 
   return (
-    <View ref={rootRef} style={{ flex: 1, backgroundColor: colors.bg, paddingBottom: keyboard.inset }}>
+    <View ref={rootRef} pointerEvents={busy ? 'none' : 'auto'} style={{ flex: 1, backgroundColor: colors.bg, paddingBottom: keyboard.inset }}>
       <MotiView {...enter.rise(0)} style={{ paddingTop: top }}>
         <ScreenHeader
           onClose={() => close()}

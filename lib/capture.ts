@@ -23,7 +23,9 @@ import {
 import { getVectors, upsertEmbedding } from '@/lib/db';
 import { offerReminder } from '@/lib/offer-reminder';
 import { isOpenStatus, CATEGORIES, type Block, type Category, type ChecklistItem, type Entry, type Filing, type MnemoItem, type PlaceReminder } from '@/types/mnemo';
-import type { CaptureStore, NewThread } from '@/types/store';
+import { syncReminderForItem } from '@/lib/reminders';
+import { syncCalendarForItem } from '@/lib/calendar';
+import type { CaptureOptions, CaptureStore, NewThread } from '@/types/store';
 import { armedPlace, mayAutoFile, replacesPlaceReminder, samePlaceReminder, withReminders } from '@/lib/reminder-ownership';
 import { buildBlocks } from '@/lib/threads';
 import { cleanSearchTerms } from '@/lib/search-terms';
@@ -80,6 +82,7 @@ async function embedAndStore(item: {
 void loadPlaces();
 
 export interface NoteInput {
+  draft?: CaptureOptions['draft'];
   text: string;
   category: Category;
   threadId?: string;
@@ -137,7 +140,6 @@ function prepareNote(source: Entry['source'], params: NoteInput, localOnly: bool
   const recorded = params.audio ?? [];
   const ai = !localOnly && aiEnabled() && (words.length > 0 || images.length > 0 || recorded.length > 0 || (params.links?.length ?? 0) > 0);
   const audio = ai ? recorded : [];
-  if (!ai) deleteAudio(recorded);
   const reading = readWords(words, { known: knownMetrics(store, params.threadId) });
 
   // With AI on the text stays as said, so an edit made meanwhile is detected against it.
@@ -202,46 +204,66 @@ export function prepareFirstNote(source: 'voice' | 'text', text: string, store: 
   return { thread: newThread(), entry: entryInput };
 }
 
-export function saveNote(source: Entry['source'], params: NoteInput): { threadId: string; entry: Entry } {
+export async function saveNote(source: Entry['source'], params: NoteInput) {
   const { store } = params;
   const { newThread, entryInput, threadId, words, images, recorded, ai, reading, later, placeRepeats, due, place } =
     prepareNote(source, params, false);
-  let saved: { threadId: string; entry: Entry };
-  if (threadId) {
-    saved = { threadId, entry: store.addEntry(threadId, { ...entryInput, filing: params.filing ?? { by: 'user' } }) };
-    const thread = store.getThread(threadId);
-    if (thread) {
-      const updates: Partial<MnemoItem> = due
-        ? withReminders(thread, {
-            due,
-            step: reading.nextStep,
-            later,
-            repeat: params.dueDate ? thread.repeat : placeRepeats ? undefined : reading.repeat,
-            force: !!params.dueDate || !isOpenStatus(thread.status),
-          })
-        : {};
-      // The note's time became the thread's own (not a later step): an appointment gets its heads-ups.
-      if (updates.dueDate === due && !params.dueDate && !placeRepeats) Object.assign(updates, appointmentExtras(reading.appointment));
-      if (reading.tags.some((t) => !thread.tags.includes(t))) store.updateItem(threadId, { tags: mergeTags(thread.tags, reading.tags) });
-      if (place) updates.place = place;
-      offerReminder(thread, updates, store, reminderState(thread));
+  let announce: (() => void) | undefined;
+  const amend = (thread: MnemoItem) => {
+    const changes: Partial<MnemoItem> = {};
+    if (reading.tags.some(t => !thread.tags.includes(t))) changes.tags = mergeTags(thread.tags, reading.tags);
+    const updates: Partial<MnemoItem> = due
+      ? withReminders(thread, {
+          due,
+          step: reading.nextStep,
+          later,
+          repeat: params.dueDate ? thread.repeat : placeRepeats ? undefined : reading.repeat,
+          force: !!params.dueDate || !isOpenStatus(thread.status),
+        })
+      : {};
+    if (updates.dueDate === due && !params.dueDate && !placeRepeats) Object.assign(updates, appointmentExtras(reading.appointment));
+    if (place) updates.place = place;
+    const before = reminderState(thread);
+    // A closed thread still requires the user's consent before reopening.
+    if (!isOpenStatus(thread.status)) {
+      announce = () => offerReminder(thread, updates, store, before);
+      return changes;
     }
-  } else {
-    const created = store.createThread(newThread(), entryInput);
-    saved = { threadId: created.thread.id, entry: created.entry };
-    if (due) emitReminderSet({ threadId: saved.threadId, at: due, before: reminderState() });
-    if (!ai) suggestByKeywords(saved, words, store);
-  }
-  trace(
-    noteTopic(saved.entry.id),
-    `saved ${source}${words ? ` ${gist(words)}` : ''}${recorded.length ? ` · ${recorded.length} recording${recorded.length === 1 ? '' : 's'}` : ''}${images.length ? ` · ${images.length} photo${images.length === 1 ? '' : 's'}` : ''}` +
-      ` → ${threadId ? `added to t:${saved.threadId.slice(-4)}` : `new thread t:${saved.threadId.slice(-4)}`}` +
-      `${due ? ' · time reminder' : ''}${place ? ` · place reminder (${place.on})` : ''} · ${ai ? 'queued for Gemini' : 'read on the phone, done'}`,
-    'ok',
+    const at = updates.dueDate;
+    if (at) announce = () => emitReminderSet({ threadId: thread.id, at, before });
+    return { ...changes, ...updates };
+  };
+  const { thread, entry } = await store.saveCapture(
+    threadId ?? newThread(),
+    threadId ? { ...entryInput, filing: params.filing ?? { by: 'user' } } : entryInput,
+    { amend, draft: params.draft },
   );
-  if (ai) resolvePendingEntry(saved.entry, store);
-  else polishLater(saved.entry.id, store);
-  enrichLinks(saved.entry.id, store);
+  const saved = { threadId: thread.id, entry };
+  // A failed follow-up must never make the editor ask for a second insert.
+  try {
+    if (!ai) deleteAudio(recorded);
+    const current = store.getThread(thread.id);
+    if (!current) return saved;
+    void syncReminderForItem(current);
+    if (current.inCalendar) void syncCalendarForItem(current);
+    if (threadId) announce?.();
+    else {
+      if (due) emitReminderSet({ threadId: saved.threadId, at: due, before: reminderState() });
+      if (!ai) suggestByKeywords(saved, words, store);
+    }
+    trace(
+      noteTopic(saved.entry.id),
+      `saved ${source}${words ? ` ${gist(words)}` : ''}${recorded.length ? ` · ${recorded.length} recording${recorded.length === 1 ? '' : 's'}` : ''}${images.length ? ` · ${images.length} photo${images.length === 1 ? '' : 's'}` : ''}` +
+        ` → ${threadId ? `added to t:${saved.threadId.slice(-4)}` : `new thread t:${saved.threadId.slice(-4)}`}` +
+        `${due ? ' · time reminder' : ''}${place ? ` · place reminder (${place.on})` : ''} · ${ai ? 'queued for Gemini' : 'read on the phone, done'}`,
+      'ok',
+    );
+    if (ai) resolvePendingEntry(saved.entry, store);
+    else polishLater(saved.entry.id, store);
+    enrichLinks(saved.entry.id, store);
+  } catch (error) {
+    logError('after capture', error);
+  }
   return saved;
 }
 

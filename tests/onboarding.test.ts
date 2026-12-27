@@ -6,12 +6,16 @@ import { resumeOrder } from '@/lib/when';
 
 // Run the real schema, migrations, transaction and reload against SQLite.
 const db = new DatabaseSync(':memory:');
+let failRead = false;
 vi.mock('expo-sqlite', () => ({
   openDatabaseAsync: async () => ({
     execAsync: async (sql: string) => db.exec(sql),
-    getFirstAsync: async (sql: string) => db.prepare(sql).get(),
-    getAllAsync: async (sql: string) => db.prepare(sql).all(),
-    runAsync: async (sql: string, args: Record<string, SQLInputValue>) => db.prepare(sql).run(args),
+    getFirstAsync: async (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).get(...args),
+    getAllAsync: async (sql: string, ...args: SQLInputValue[]) => {
+      if (failRead && sql === 'SELECT * FROM entries') throw Error('Read failed');
+      return db.prepare(sql).all(...args);
+    },
+    runAsync: async (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args),
     withTransactionAsync: async (work: () => Promise<void>) => {
       db.exec('BEGIN');
       try {
@@ -66,7 +70,7 @@ vi.mock('@/lib/voice-log', () => ({ noteVoice: vi.fn(), seconds: String }));
 vi.mock('@/lib/trace', () => ({ trace: vi.fn(), gist: String }));
 const platform = vi.hoisted(() => ({ OS: 'android', Version: 34 }));
 vi.mock('react-native', () => ({
-  Modal: 'Modal', View: 'View', ScrollView: 'ScrollView', KeyboardAvoidingView: 'KeyboardAvoidingView', Pressable: 'Pressable',
+  Modal: 'Modal', Text: 'Text', View: 'View', ScrollView: 'ScrollView', KeyboardAvoidingView: 'KeyboardAvoidingView', Pressable: 'Pressable',
   Platform: platform, useWindowDimensions: () => ({ width: 360, height: 700 }),
   AppState: { addEventListener: () => ({ remove: vi.fn() }) },
 }));
@@ -119,6 +123,7 @@ async function tap(label: string) {
 }
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  failRead = false;
   platform.Version = 34;
   secure.clear();
   vi.clearAllMocks();
@@ -218,4 +223,42 @@ it('avoids the general Android recognizer on API 32 even when the support probe 
   await tap('Record');
   expect(recognition.requestPermissionsAsync).not.toHaveBeenCalled();
   expect(input().props.value).toBe('');
+});
+
+it('keeps the editor draft and skips reminders until commit, then recovers from a failed launch read', async () => {
+  const { writeDraft, readDraft } = await import('@/lib/db');
+  const { saveNote } = await import('@/lib/capture');
+  let store!: ReturnType<typeof useMnemoStore>;
+  function Grab() {
+    store = useMnemoStore();
+    return null;
+  }
+  await act(async () => tree.unmount());
+  await mount(Grab);
+  const text = 'Review the বই';
+  const draft = { destination: '', payload: JSON.stringify({ text }) };
+  await writeDraft('', draft.payload);
+  const save = () => saveNote('text', { text, draft, store, category: 'general', dueDate: Date.now() + 3600000 });
+  db.exec("CREATE TRIGGER fail BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'full'); END");
+  try {
+    await expect(save()).rejects.toThrow('full');
+  } finally {
+    db.exec('DROP TRIGGER fail');
+  }
+  expect(store.snapshot()).toMatchObject({ items: [], entries: [] });
+  expect(schedule).not.toHaveBeenCalled();
+  expect(await readDraft('')).toBe(draft.payload);
+  await act(async () => { await save(); });
+  expect(await readDraft('')).toBeNull();
+  expect(schedule).toHaveBeenCalledOnce();
+  const [original] = store.snapshot().items;
+  await act(async () => tree.unmount());
+  failRead = true;
+  await mount(Grab);
+  expect(tree.root.findAllByType(Grab)).toHaveLength(0);
+  failRead = false;
+  await tap('Try again');
+  expect(store.isLoaded).toBe(true);
+  expect(store.snapshot().items).toEqual([expect.objectContaining({ id: original.id })]);
+  expect(store.snapshot().entries).toEqual([expect.objectContaining({ transcript: text })]);
 });

@@ -23,18 +23,13 @@ export function hasDraft(d: WriteDraft) {
     d.photos.length || d.nextStep.trim() || d.whereLeftOff.trim() || d.dueDate || d.place);
 }
 
-// Serialize writes and close/reopen reads. A slow autosave must never
-// resurrect a draft after Save, Discard, or a newer edit.
-let pending = Promise.resolve();
-
+// Draft and notebook access share the same SQLite queue, including
+// immediate reopen and draft consumption in the capture transaction.
 export function storeDraft(key: string, draft: WriteDraft | null) {
-  const next = pending.then(() => writeDraft(key, draft && hasDraft(draft) ? JSON.stringify(draft) : null));
-  pending = next.catch(() => {});
-  return next;
+  return writeDraft(key, draft && hasDraft(draft) ? JSON.stringify(draft) : null);
 }
 
 export async function loadDraft(key: string): Promise<WriteDraft | null> {
-  await pending;
   const raw = await readDraft(key);
   return raw ? JSON.parse(raw) : null;
 }

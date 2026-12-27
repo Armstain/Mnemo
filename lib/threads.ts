@@ -69,6 +69,21 @@ export function deriveThreadCache(
   };
 }
 
+/** Derive the same cache for an atomic append and a subsequent edit. */
+export function threadFromEntries(thread: MnemoItem, entries: Entry[]): Partial<MnemoItem> {
+  const threadEntries = newestFirst(entries);
+  const updates: Partial<MnemoItem> = deriveThreadCache(threadEntries);
+  if (!thread.pinned?.whereLeftOff) {
+    updates.whereLeftOff = threadEntries.find((e) => e.leftOff)?.leftOff ?? thread.whereLeftOff;
+  }
+  if (!thread.pinned?.nextStep) {
+    // All entry steps done means none; notes without entry steps keep theirs.
+    const open = threadEntries.find((e) => e.nextStep && !e.stepDone)?.nextStep;
+    updates.nextStep = open ?? (threadEntries.some((e) => e.nextStep) ? undefined : thread.nextStep);
+  }
+  return updates;
+}
+
 /** Text + checklist + link blocks, in that order, skipping empty ones. */
 export function buildBlocks(input: {
   text?: string;

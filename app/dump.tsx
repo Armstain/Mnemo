@@ -14,6 +14,7 @@ import { useCaptureTarget } from '@/hooks/use-capture-target';
 import { useSpeechCapture } from '@/hooks/use-speech-capture';
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { useThemeColors } from '@/hooks/use-theme';
+import { deleteAudio } from '@/lib/voice-audio';
 import { saveNote } from '@/lib/capture';
 import { aiEnabled } from '@/lib/ai-mode';
 import { mayAutostart } from '@/lib/launch-key';
@@ -56,6 +57,8 @@ export default function DumpScreen() {
   const [draft, setDraft] = useState('');
   const navigation = useNavigation();
   const savedVoice = useRef(false);
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   const levelNow = useRef(0);
   const speech = useSpeechCapture({ onLevel: (v) => (levelNow.current = v) });
 
@@ -105,9 +108,7 @@ export default function DumpScreen() {
     // Recorded for Gemini: nothing to read over yet, so it's saved now and
     // written out on the thread.
     if (audio.length > 0) {
-      const saved = saveNote('voice', { text: '', audio, category, threadId: targetThread?.id, filing: target.filing, store });
-      savedVoice.current = true;
-      openSaved(saved, returnTo === 'thread' ? threadId : undefined);
+      await saveVoice('', audio);
       return;
     }
     // "Record more" appends to what's already there.
@@ -120,10 +121,27 @@ export default function DumpScreen() {
     }
   }
 
-  function save() {
-    const text = draft.trim();
-    if (!text) return;
-    const saved = saveNote('voice', { text, category, threadId: targetThread?.id, filing: target.filing, store });
+  async function saveVoice(text: string, audio?: string[]) {
+    if (savingRef.current || (!text && !audio?.length)) return;
+    savingRef.current = true;
+    setSaving(true);
+    let saved;
+    try {
+      saved = await saveNote('voice', { text, audio, category, threadId: targetThread?.id, filing: target.filing, store });
+    } catch {
+      savingRef.current = false;
+      setSaving(false);
+      if (audio?.length) {
+        setPhase('ready');
+        Alert.alert('Recording not saved', 'Free some space and retry this recording.', [
+          { text: 'Discard', style: 'destructive', onPress: () => deleteAudio(audio) },
+          { text: 'Retry', onPress: () => saveVoice(text, audio) },
+        ], { cancelable: false });
+      } else {
+        Alert.alert('Couldn’t save', 'Your transcript is still here. Please try again.');
+      }
+      return;
+    }
     savedVoice.current = true;
     openSaved(saved, returnTo === 'thread' ? threadId : undefined);
   }
@@ -154,7 +172,7 @@ export default function DumpScreen() {
   const listening = phase === 'listening';
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <View pointerEvents={saving ? 'none' : 'auto'} style={{ flex: 1, backgroundColor: colors.bg }}>
       <KeyboardAvoid className="flex-1 px-6">
         <MotiView {...enter.fade(0)} className="mb-4" style={{ paddingTop: top }}>
           <ScreenHeader
@@ -281,7 +299,7 @@ export default function DumpScreen() {
               <Button onPress={startListening} variant="quiet" size="md" className="flex-1" icon="mic">
                 Say more
               </Button>
-              <Button onPress={save} variant="primary" size="md" className="flex-1" icon="check" disabled={!draft.trim()}>
+              <Button onPress={() => saveVoice(draft.trim())} variant="primary" size="md" className="flex-1" icon="check" disabled={saving || !draft.trim()}>
                 Save
               </Button>
             </View>
