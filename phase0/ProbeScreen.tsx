@@ -21,7 +21,7 @@ export default function ProbeScreen() {
   const [response, setResponse] = useState('');
   const [status, setStatus] = useState('Checking this device…');
   const [busy, setBusy] = useState(true);
-  const [manual, setManual] = useState(false);
+  const [manual, setManual] = useState(true);
 
   useEffect(() => {
     SecureStore.getItemAsync(storageKey).then(raw => {
@@ -62,10 +62,10 @@ export default function ProbeScreen() {
             <Text accessibilityLiveRegion="polite" style={[styles.body, { color }]}>{status}</Text>
           </View>
           {!run ? button('Create local test', async () => {
-            const next = createRun(Crypto.getRandomBytes);
+            const next = createRun(n => Crypto.getRandomValues(new Uint8Array(n)));
             await save(next);
             setRun(next);
-            return 'Test saved locally. Choose Drive or manual exchange.';
+            return 'Test saved locally. Manual exchange is ready.';
           }, true) : (
             <>
               <Text style={[styles.label, { color: accent }]}>PRIVATE TEST CODE</Text>
@@ -105,7 +105,7 @@ export default function ProbeScreen() {
                 await SecureStore.deleteItemAsync(storageKey);
                 setRun(undefined);
                 setResponse('');
-                setManual(false);
+                setManual(true);
                 return 'Local test cleared. Encrypted Drive test files, if any, remain.';
               })}
             </>
