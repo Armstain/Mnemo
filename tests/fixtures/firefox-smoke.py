@@ -1,6 +1,7 @@
 """Load the ZIP as a temporary Firefox extension in a fresh profile."""
 import json
 import os
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -13,14 +14,22 @@ from selenium.webdriver.support.ui import WebDriverWait
 extension_id = 'capture-lab@mnemo.invalid'
 identifier = str(uuid.uuid4())
 options = webdriver.FirefoxOptions()
-options.add_argument('-headless')
+options.add_argument('-no-remote')
 options.set_preference('extensions.webextensions.uuids', json.dumps({extension_id: identifier}))
 options.binary_location = os.environ['FIREFOX']
 service = Service(executable_path=os.environ['GECKODRIVER'])
 with webdriver.Firefox(service=service, options=options) as driver:
     loaded = driver.install_addon(str(Path('dist/mnemo-firefox.zip').resolve()), temporary=True)
     assert loaded == extension_id
-    driver.get('moz-extension://' + identifier + '/index.html')
+    print('PASS Firefox accepted the temporary ZIP', flush=True)
+    # Firefox rejects WebDriver navigation to moz-extension: URLs. Exercise
+    # the installed page through the address bar of the disposable desktop.
+    def keyboard(*args):
+        subprocess.run(['xdotool', *args], check=True, timeout=8)
+    keyboard('search', '--sync', '--onlyvisible', '--class', 'firefox', 'windowfocus')
+    keyboard('key', '--clearmodifiers', 'ctrl+l')
+    keyboard('type', '--delay', '15', 'moz-extension://' + identifier + '/index.html')
+    keyboard('key', 'Return')
     wait = WebDriverWait(driver, 12)
 
     def field(name):

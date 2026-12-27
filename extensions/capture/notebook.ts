@@ -150,9 +150,19 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
     },
     async sync(session: DriveSession) {
       if (!connection || !current) throw Error('Unpaired');
+      const fresh = async () => {
+        // Another popup can save while a sync tab stays unlocked. Avoid
+        // a false success on a no-op pull, which performs no CAS write.
+        if ((await slot.load())?.revision !== current?.revision) {
+          throw new PilotError('Another window saved. Lock and reopen this tab before syncing.');
+        }
+      };
+      await fresh();
       const pending = new Set(current.pending);
       const confirmed = current.packets.filter(p => !pending.has(p.id));
       await replica.sync(session.provider(connection.account, connection.header, confirmed, true));
+      await fresh();
+      if (replica.view().waiting.length) throw new PilotError('Waiting for earlier updates. Sync the other device first.');
     },
     close() { slot.close(); vault.key.fill(0); },
   };

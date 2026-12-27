@@ -40,8 +40,9 @@ jobs:
         run: CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'pairs the built capture UI'
       - name: Check the temporary Firefox installation
         run: |
+          sudo apt-get install -y xdotool xvfb xauth
           python3 -m pip install selenium==4.35.0
-          FIREFOX="$(command -v firefox)" GECKODRIVER="$(command -v geckodriver)" python3 tests/fixtures/firefox-smoke.py
+          FIREFOX="$(command -v firefox)" GECKODRIVER="$(command -v geckodriver)" xvfb-run -a python3 tests/fixtures/firefox-smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: mnemo-capture-lab
@@ -66,7 +67,7 @@ jobs:
           xcrun safari-web-extension-converter "$PWD/dist/capture/safari" --project-location "$PWD/dist/apple" --app-name MnemoCapture --bundle-identifier com.mnemo.capturelab --macos-only --copy-resources --no-open --no-prompt
           project=$(find dist/apple -name '*.xcodeproj' -print -quit)
           test -n "$project"
-          xcodebuild -project "$project" -alltargets -configuration Release CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -30
+          xcodebuild -project "$project" -target MnemoCapture -configuration Release CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -30
       - uses: actions/upload-artifact@v4
         with:
           name: mnemo-safari-project

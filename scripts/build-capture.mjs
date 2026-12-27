@@ -1,5 +1,6 @@
 import { copyFile, mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { build } from 'vite';
+import { generateImageAsync } from '@expo/image-utils';
 
 const src = 'extensions/capture';
 // Public Web OAuth client registered for the pinned Chromium lab callback.
@@ -7,10 +8,17 @@ const src = 'extensions/capture';
 const chromium = process.env.MNEMO_BRAVE_CLIENT_ID?.trim() ||
   '899693387752-8lv785u1j9q3n7kq4m03bd7qu62bkqoc.apps.googleusercontent.com';
 const firefox = process.env.MNEMO_FIREFOX_CLIENT_ID?.trim() || '';
+const icons = {};
+for (const size of [16, 32, 48, 128]) {
+  const { source } = await generateImageAsync({ projectRoot: process.cwd(), cacheType: 'mnemo-capture' },
+    { src: 'assets/images/icon.png', width: size, height: size, resizeMode: 'contain' });
+  icons[size] = source;
+}
 for (const [browser, client] of Object.entries({ chromium, firefox, safari: '' })) {
   const outDir = 'dist/capture/' + browser;
   if (client && !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error('Expected a public client ID');
   const manifest = {
+    icons: Object.fromEntries(Object.keys(icons).map(size => [size, 'icon-' + size + '.png'])),
     manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.4.0',
     description: 'Save text and links in a locked notebook. For disposable test notes only.',
     action: { default_title: 'Save to Mnemo', default_popup: 'index.html' },
@@ -31,6 +39,7 @@ for (const [browser, client] of Object.entries({ chromium, firefox, safari: '' }
     outDir, emptyOutDir: true, minify: true, target: ['chrome120', 'firefox128', 'safari17'],
     lib: { entry: src + '/main.js', formats: ['iife'], name: 'MnemoCapture', fileName: () => 'capture.js' },
   } });
+  for (const [size, png] of Object.entries(icons)) await writeFile(outDir + '/icon-' + size + '.png', png);
   for (const name of ['index.html', 'capture.css']) await copyFile(src + '/' + name, outDir + '/' + name);
   for (const lib of ['@noble/hashes', '@noble/ciphers', 'zod']) {
     await copyFile('node_modules/' + lib + '/LICENSE', outDir + '/LICENSE-' + lib.split('/').pop() + '.txt');

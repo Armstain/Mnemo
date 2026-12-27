@@ -108,11 +108,18 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     page.goto(origin)
     page.fill("#password", profile_pass)
     page.click("#enter")
+    stale = ctx.new_page()
+    stale.goto(origin + "#sync")
+    stale.fill("#password", profile_pass)
+    stale.click("#enter")
+    expect(stale.locator("#transfer")).to_be_visible()
     page.select_option("#thread", "thread")
     page.click("#quote")
     expect(page.locator("#url")).to_have_value("https://example.org/article")
     page.click("#save")
     expect(page.locator("#status")).to_contain_text("Saved here")
+    stale.click("#transfer")
+    expect(stale.locator("#status")).to_contain_text("Another window saved")
     assert len(requests) == count
     ctx.close()
 
