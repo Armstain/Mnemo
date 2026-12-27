@@ -1,4 +1,4 @@
-import { createElement, act } from 'react';
+import { createElement, act, useEffect } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
@@ -228,9 +228,11 @@ it('avoids the general Android recognizer on API 32 even when the support probe 
 it('keeps the editor draft and skips reminders until commit, then recovers from a failed launch read', async () => {
   const { writeDraft, readDraft } = await import('@/lib/db');
   const { saveNote } = await import('@/lib/capture');
-  let store!: ReturnType<typeof useMnemoStore>;
+  const observed = vi.fn<(store: ReturnType<typeof useMnemoStore>) => void>();
+  const current = () => observed.mock.lastCall![0];
   function Grab() {
-    store = useMnemoStore();
+    const store = useMnemoStore();
+    useEffect(() => { observed(store); }, [store]);
     return null;
   }
   await act(async () => tree.unmount());
@@ -238,27 +240,27 @@ it('keeps the editor draft and skips reminders until commit, then recovers from 
   const text = 'Review the বই';
   const draft = { destination: '', payload: JSON.stringify({ text }) };
   await writeDraft('', draft.payload);
-  const save = () => saveNote('text', { text, draft, store, category: 'general', dueDate: Date.now() + 3600000 });
+  const save = () => saveNote('text', { text, draft, store: current(), category: 'general', dueDate: Date.now() + 3600000 });
   db.exec("CREATE TRIGGER fail BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'full'); END");
   try {
     await expect(save()).rejects.toThrow('full');
   } finally {
     db.exec('DROP TRIGGER fail');
   }
-  expect(store.snapshot()).toMatchObject({ items: [], entries: [] });
+  expect(current().snapshot()).toMatchObject({ items: [], entries: [] });
   expect(schedule).not.toHaveBeenCalled();
   expect(await readDraft('')).toBe(draft.payload);
   await act(async () => { await save(); });
   expect(await readDraft('')).toBeNull();
   expect(schedule).toHaveBeenCalledOnce();
-  const [original] = store.snapshot().items;
+  const [original] = current().snapshot().items;
   await act(async () => tree.unmount());
   failRead = true;
   await mount(Grab);
   expect(tree.root.findAllByType(Grab)).toHaveLength(0);
   failRead = false;
   await tap('Try again');
-  expect(store.isLoaded).toBe(true);
-  expect(store.snapshot().items).toEqual([expect.objectContaining({ id: original.id })]);
-  expect(store.snapshot().entries).toEqual([expect.objectContaining({ transcript: text })]);
+  expect(current().isLoaded).toBe(true);
+  expect(current().snapshot().items).toEqual([expect.objectContaining({ id: original.id })]);
+  expect(current().snapshot().entries).toEqual([expect.objectContaining({ transcript: text })]);
 });
