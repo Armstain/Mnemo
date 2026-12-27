@@ -498,6 +498,16 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
         ? [thread, ...itemsRef.current]
         : itemsRef.current.map(item => item.id === id ? { ...item, ...patch } : item));
     }
+    const saved = itemsRef.current.find(item => item.id === id);
+    if (saved && options?.scheduleReminders) {
+      // Scheduling is a device side effect. Its failure cannot undo the note.
+      try {
+        void syncReminderForItem(saved);
+        if (saved.inCalendar) void syncCalendarForItem(saved);
+      } catch (error) {
+        logError('schedule after capture', error);
+      }
+    }
     return { thread, entry };
   }, []);
 

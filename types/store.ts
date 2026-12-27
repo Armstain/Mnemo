@@ -19,6 +19,8 @@ export type FileResult =
   | { moved: false; reason?: string };
 
 export interface CaptureOptions {
+  /** Regular captures schedule after commit. Onboarding waits for consent. */
+  scheduleReminders?: boolean;
   /** A staged local draft, consumed only if it still matches the editor. */
   draft?: { destination: string; payload: string };
   /** Compute tags and reminder changes against the latest committed thread. */

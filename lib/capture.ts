@@ -23,8 +23,6 @@ import {
 import { getVectors, upsertEmbedding } from '@/lib/db';
 import { offerReminder } from '@/lib/offer-reminder';
 import { isOpenStatus, CATEGORIES, type Block, type Category, type ChecklistItem, type Entry, type Filing, type MnemoItem, type PlaceReminder } from '@/types/mnemo';
-import { syncReminderForItem } from '@/lib/reminders';
-import { syncCalendarForItem } from '@/lib/calendar';
 import type { CaptureOptions, CaptureStore, NewThread } from '@/types/store';
 import { armedPlace, mayAutoFile, replacesPlaceReminder, samePlaceReminder, withReminders } from '@/lib/reminder-ownership';
 import { buildBlocks } from '@/lib/threads';
@@ -236,16 +234,13 @@ export async function saveNote(source: Entry['source'], params: NoteInput) {
   const { thread, entry } = await store.saveCapture(
     threadId ?? newThread(),
     threadId ? { ...entryInput, filing: params.filing ?? { by: 'user' } } : entryInput,
-    { amend, draft: params.draft },
+    { amend, draft: params.draft, scheduleReminders: true },
   );
   const saved = { threadId: thread.id, entry };
   // A failed follow-up must never make the editor ask for a second insert.
   try {
     if (!ai) deleteAudio(recorded);
-    const current = store.getThread(thread.id);
-    if (!current) return saved;
-    void syncReminderForItem(current);
-    if (current.inCalendar) void syncCalendarForItem(current);
+    if (!store.getThread(thread.id)) return saved;
     if (threadId) announce?.();
     else {
       if (due) emitReminderSet({ threadId: saved.threadId, at: due, before: reminderState() });
