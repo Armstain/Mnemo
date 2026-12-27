@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { browserBundle } from './fixtures/browser-roundtrip';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,27 +106,19 @@ it('persists a held transaction and cursor together, then applies the missing pr
 
 if (process.env.CHROMIUM) {
   it('exchanges encrypted edits between SQLite and IndexedDB across process restarts', async () => {
-    const { build } = await import('vite');
+    const browser = await browserBundle();
     const dir = temporary();
-    const outDir = join(dir, 'bundle');
-    await build({ configFile: false, publicDir: false, logLevel: 'silent', build: {
-      outDir, target: 'chrome120', lib: { entry: 'tests/fixtures/sync-browser.ts',
-        formats: ['iife'], name: 'MnemoTest', fileName: () => 'sync.js' },
-    } });
     const phone = await connect(dir);
     const server = new FakeProvider(scope);
     const a = await phone.open();
     await a.save([seed]);
     await a.sync(server);
     phone.close();
-    const result = JSON.parse(execFileSync('python3', ['tests/fixtures/sync-browser.py', join(outDir, 'sync.js')], {
-      encoding: 'utf8', timeout: 60000, input: JSON.stringify({
-        vault: { ...vault, key: [...vault.key] }, packets: server.packets().map(p => ({ id: p.id, bytes: [...p.bytes] })),
-      }),
-    }));
+    const result = browser({
+      vault: { ...vault, key: [...vault.key] }, packets: server.packets().map(p => ({ id: p.id, bytes: [...p.bytes] })),
+    });
     expect(result.packets).toHaveLength(1);
-    const { id, bytes } = result.packets[0];
-    server.deliver({ id, bytes: Uint8Array.from(bytes) });
+    server.deliver(...result.packets);
     const reopened = await (await connect(dir)).open();
     await reopened.sync(server);
     expect(reopened.view()).toEqual(result.view);

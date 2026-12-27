@@ -3,14 +3,18 @@ import { FakeProvider } from '../../packages/sync-core/fake-provider';
 import { indexedDBSlot } from '../../packages/sync-core/indexeddb-slot';
 import { Replica } from '../../packages/sync-core/replica';
 
-interface Input {
-  vault: { id: string; epoch: number; key: number[] };
-  packets: { id: string; bytes: number[] }[];
-  restart: boolean;
-}
+import { recoverVault, type Envelope } from '../../packages/sync-core/vault';
 
-export async function exchange(input: Input) {
-  const vault = { ...input.vault, key: Uint8Array.from(input.vault.key) };
+export type BrowserInput = (
+  | { vault: { id: string; epoch: number; key: number[] } }
+  | { header: Envelope; account: string; code: string }
+) & {
+  packets: { id: string; bytes: number[] }[];
+};
+
+export async function exchange(input: BrowserInput & { restart: boolean }) {
+  const vault = 'vault' in input ? { ...input.vault, key: Uint8Array.from(input.vault.key) }
+    : recoverVault(input.header, input.account, input.code);
   const server = new FakeProvider({ id: vault.id, epoch: vault.epoch });
   for (const p of input.packets) server.deliver({ id: p.id, bytes: Uint8Array.from(p.bytes) });
   const slot = await indexedDBSlot('slot');
@@ -23,8 +27,8 @@ export async function exchange(input: Input) {
       return { packets: server.attempts.map(p => ({ id: p.id, bytes: [...p.bytes] })), view: replica.view() };
     }
     await replica.sync(server);
-    const thread = replica.view().records[0];
-    if (thread.entity !== 'thread' || thread.data.title !== 'Private reading list') throw Error('Missing seed');
+    const thread = replica.view().records.find(r => r.entity === 'thread');
+    if (thread?.entity !== 'thread' || thread.data.title !== 'Private reading list') throw Error('Missing seed');
     server.offline = true;
     thread.data.nextStep = 'Read chapter two';
     await replica.save([{ kind: 'put', record: thread }, { kind: 'put', record: {

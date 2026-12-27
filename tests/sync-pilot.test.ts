@@ -1,3 +1,4 @@
+import { browserBundle } from './fixtures/browser-roundtrip';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -284,4 +285,82 @@ it('rolls back an interrupted import and its acknowledgment together', async () 
   await retry.apply!();
   expect(await notebook.getAllEntries()).toHaveLength(0);
   expect(await notebook.getAllItems()).toHaveLength(0);
+});
+
+if (process.env.CHROMIUM) {
+  it('unlocks the phone envelope in a new browser profile and imports the offline reply once', async () => {
+    await notebook.updatePartialItem('thread', { title: 'Private reading list' });
+    const code = await setup();
+    await syncNow(server.session);
+    const header = parseEnvelope(server.files[0].body);
+    const account = server.options.account;
+    const provider = server.session.provider(account, header, []);
+    const { packets } = await provider.read(header, null);
+    const browser = await browserBundle();
+    const reply = browser({ account, code, header, packets: packets.map(p => ({ id: p.id, bytes: [...p.bytes] })) });
+    expect(reply.packets).toHaveLength(1);
+    await provider.put(header, reply.packets[0]);
+    const incoming = await syncNow(server.session);
+    expect(incoming).toMatchObject({ added: 1, changed: 1, removed: 0 });
+    await incoming.apply!();
+    await syncNow(server.session);
+    expect((await notebook.getAllItems())[0].nextStep).toBe('Read chapter two');
+    const notes = await notebook.getAllEntries();
+    expect(notes.filter(n => n.id === 'browser-quote')).toMatchObject([{ blocks: [{ markdown: 'বই পড়ি' }] }]);
+    expect(server.files).toHaveLength(3);
+  }, 75000);
+}
+
+it('fails a real SQLite full-disk write without losing the prior note, draft or queue', async () => {
+  await setup();
+  await syncNow(server.session);
+  await notebook.writeDraft('thread', 'Unsaved local draft');
+  const previous = await notebook.getAllEntries();
+  const before = await pilotStatus();
+  db.exec('PRAGMA max_page_count=1');
+  const item = note('too-large-for-this-disk');
+  item.blocks = [{ kind: 'text', blockId: 'long', markdown: 'x'.repeat(200000) }];
+  await expect(notebook.commitCapture(item)).rejects.toThrow(/full/i);
+  db.exec('PRAGMA max_page_count=1000000');
+  expect(await notebook.getAllEntries()).toEqual(previous);
+  expect(await notebook.readDraft('thread')).toBe('Unsaved local draft');
+  expect(await pilotStatus()).toEqual(before);
+  await notebook.commitCapture(note('after-space-freed'));
+  expect((await pilotStatus())?.pending).toBe(1);
+  await syncNow(server.session);
+  expect((await pilotStatus())?.pending).toBe(0);
+});
+
+it('re-pairs differing notebooks with a conflict and never silently chooses the newer clock', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  await disconnectPilot();
+  await notebook.updatePartialItem('thread', { title: 'Offline version', updatedAt: 9000000000000 });
+  const recovery = await inspectDrive(server.session);
+  const preview = await recovery.prepare(code);
+  expect(preview.reviews).toBe(1);
+  expect((await notebook.getAllItems())[0].title).toBe('Offline version');
+  await preview.confirm();
+  await syncNow(server.session);
+  const { replica } = await peer(code);
+  const [conflict] = replica.view().conflicts;
+  expect(conflict.alternatives.map(a => a.value).sort()).toEqual(['Offline version', 'Private course']);
+  expect((await pilotStatus())?.review).toBe(1);
+});
+
+it('keeps a text-only vault unmodified on unsupported attachments or a missing header at setup', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const image = note('photo');
+  image.blocks.push({ blockId: 'local', kind: 'image', file: 'local.jpg', width: 30, height: 50 });
+  await notebook.commitCapture(image);
+  await expect(syncNow(server.session)).rejects.toThrow('text-only');
+  expect(server.files).toHaveLength(2);
+  await disconnectPilot();
+  expect(await notebook.getAllEntries()).toHaveLength(2);
+  const recovery = await inspectDrive(server.session);
+  await expect(recovery.prepare(code)).rejects.toThrow('text-only');
+  server.files.shift();
+  await expect(inspectDrive(server.session)).rejects.toThrow('missing');
+  expect(keys.size).toBe(0);
 });
