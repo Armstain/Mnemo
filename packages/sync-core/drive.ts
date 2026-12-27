@@ -18,7 +18,8 @@ export class DriveError extends Error {
 }
 
 export class Drive {
-  constructor(private token: string, private transport: typeof fetch = fetch) {}
+  // Native worker fetch rejects the Drive instance as its receiver.
+  constructor(private token: string, private transport: typeof fetch = globalThis.fetch.bind(globalThis)) {}
 
   private async call(path: string, body?: string, contentType?: string) {
     const controller = new AbortController();

@@ -15,7 +15,7 @@ const manifest = {
   manifest_version: 3,
   name: brave ? 'Mnemo Sync Lab for Brave' : 'Mnemo Sync Lab',
   description: 'Exchange disposable, encrypted test samples with the Mnemo Android lab.',
-  version: '0.2.0',
+  version: '0.2.1',
   minimum_chrome_version: '120',
   key: (await readFile(src + '/public-key.txt', 'utf8')).trim(),
   action: { default_title: 'Open Mnemo Sync Lab' },

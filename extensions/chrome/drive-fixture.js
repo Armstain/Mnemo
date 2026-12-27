@@ -14,11 +14,15 @@ Object.defineProperty(chrome.identity, 'launchWebAuthFlow', {
 Object.defineProperty(chrome.identity, 'getAuthToken', {
   value: async () => ({ token: 'fixture-only', grantedScopes: chrome.runtime.getManifest().oauth2.scopes }),
 });
-globalThis.fetch = async (input, options) => {
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = async function (input, options) {
   const url = new URL(input);
   const { packet, saved } = await chrome.storage.session.get(['packet', 'saved']);
   if (options.headers.Authorization !== 'Bearer fixture-only' || !packet) throw Error('Missing fixture');
-  const json = value => new Response(JSON.stringify(value));
+  // Exercise the browser's receiver check without sending any network traffic.
+  // An arrow-function mock would hide an unbound WorkerGlobalScope.fetch.
+  const read = text => nativeFetch.call(this, 'data:text/plain,' + encodeURIComponent(text));
+  const json = value => read(JSON.stringify(value));
   if (url.pathname === '/upload/drive/v3/files') {
     if (saved) throw Error('Duplicate upload');
     const lines = options.body.split('\r\n');
@@ -34,7 +38,7 @@ globalThis.fetch = async (input, options) => {
     if (!first || first === name) return json({ files: [{ id: 'phone', size: String(packet.length) }] });
     return json({ files: saved?.name === name ? [{ id: 'reply', size: String(saved.packet.length) }] : [] });
   }
-  if (url.pathname.endsWith('/phone')) return new Response(packet);
-  if (url.pathname.endsWith('/reply')) return new Response(saved.packet);
+  if (url.pathname.endsWith('/phone')) return read(packet);
+  if (url.pathname.endsWith('/reply')) return read(saved.packet);
   throw Error('Unknown fixture request');
 };

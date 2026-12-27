@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Drive } from '../packages/sync-core/drive';
 import { fileName, samples, seal, verify } from '../packages/sync-core/probe';
 import { createRun, receive, restoreRun, send } from '../phase0/phone';
@@ -94,6 +94,16 @@ describe('disposable bilingual messages', () => {
 });
 
 describe('Drive REST simulation', () => {
+  it('calls the default fetch with the worker global as its receiver', async () => {
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ files: [] }));
+    try {
+      expect(await new Drive('fixture').read(createRun(random).code)).toBeUndefined();
+      expect(request.mock.contexts[0]).toBe(globalThis);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it('exchanges both samples across pages and confirms changes', async () => {
     const run = createRun(random);
     const s = server(run.code);
