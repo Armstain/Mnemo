@@ -49,7 +49,7 @@ def find(pattern, tap=False, wait=28):
                 return nodes
         if time.monotonic() > end:
             raise AssertionError((pattern, list(nodes)))
-        if not shell('pidof', app).strip():
+        if not shell('pidof ' + app + ' || true').strip():
             raise AssertionError('App exited')
 
 
