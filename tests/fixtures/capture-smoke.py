@@ -1,4 +1,5 @@
 """Installed Chromium extension plus shared popup/storage checks on all three engines."""
+import os
 import json
 import tempfile
 from pathlib import Path
@@ -78,16 +79,20 @@ with sync_playwright() as runner:
         finally:
             browser.close()
 
-    with tempfile.TemporaryDirectory() as profile:
+    for engine in ("chromium", "brave") if os.environ.get("BRAVE") else ("chromium",):
+        profile_dir = tempfile.TemporaryDirectory()
+        profile = profile_dir.name
         folder = str(root / "chromium")
         context = runner.chromium.launch_persistent_context(
-            profile, channel="chromium", headless=True,
+            profile, headless=True,
+            **({"channel": "chromium"} if engine == "chromium" else {"executable_path": os.environ["BRAVE"]}),
             args=["--disable-extensions-except=" + folder, "--load-extension=" + folder])
         try:
             page = context.new_page()
             exercise(page, "chrome-extension://" + extension_id + "/index.html")
             assert not context.service_workers
             expect(page.locator("#drive")).to_be_visible()
-            print("PASS installed Chromium extension, pinned ID, no idle workers")
+            print("PASS installed", engine, "extension, pinned ID, no idle workers")
         finally:
             context.close()
+            profile_dir.cleanup()

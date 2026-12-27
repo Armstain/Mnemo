@@ -106,7 +106,7 @@ function render(selected = '') {
   destination.value = selected;
   show('titleRow', !destination.value);
   const flags = conflicts.length + recovered.length + reviewClosed.length;
-  text('summary', (book.paired ? book.pending + ' batches waiting · ' : 'Local only · ') + threads.length +
+  text('summary', (book.paired ? book.pending + (book.pending === 1 ? ' batch waiting · ' : ' batches waiting · ') : 'Local only · ') + threads.length +
     (threads.length === 1 ? ' thread' : ' threads') + (flags ? ' · ' + flags + ' changes need review' : '') +
     (waiting.length ? ' · Missing updates, sync again' : ''));
   el('threads').replaceChildren();

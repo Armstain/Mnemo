@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { browserBundle } from './fixtures/browser-roundtrip';
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DriveSession } from '@/packages/sync-core/drive-provider';
 import { Replica } from '@/packages/sync-core/replica';
@@ -387,3 +387,26 @@ it('skips unchanged packet bodies in browser sync and checks fallback, tampering
   server.files.pop();
   await expect(provider.read(header, null)).rejects.toThrow('history');
 });
+
+if (process.env.CAPTURE_LAB === '1') {
+  it('pairs the built capture UI, restarts offline and returns one quote to the phone', async () => {
+    const code = await setup();
+    await syncNow(server.session);
+    const files = JSON.parse(execFileSync('python3', ['tests/fixtures/capture-pair.py'], {
+      encoding: 'utf8', timeout: 100000,
+      input: JSON.stringify({ account: server.options.account, code, files: server.files }),
+    }));
+    expect(files).toHaveLength(3);
+    server.files.push(files[2]);
+    const incoming = await syncNow(server.session);
+    expect(incoming.added).toBe(1);
+    await incoming.apply!();
+    await syncNow(server.session);
+    const notes = await notebook.getAllEntries();
+    expect(notes).toHaveLength(2);
+    expect(notes.find(n => n.id !== 'initial')?.blocks).toMatchObject([
+      { kind: 'text', markdown: 'Browser thought' },
+      { kind: 'link', url: 'https://example.org/article' },
+    ]);
+  }, 110000);
+}

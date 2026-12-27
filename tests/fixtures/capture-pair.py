@@ -1,0 +1,131 @@
+"""Drive HTTP and Google identity doubles around the shipped popup JS.
+Only generated test keys and disposable user data pass through stdin.
+"""
+import hashlib
+import json
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+payload = json.load(sys.stdin)
+files = payload["files"]
+root = Path("dist/capture/chromium").resolve()
+profile_pass = "disposable test passphrase"
+requests = []
+origin = "http://localhost/index.html"
+
+
+def route(handler):
+    req = handler.request
+    url = urlsplit(req.url)
+    if url.hostname == "localhost" and url.path in ("/index.html", "/capture.css", "/capture.js"):
+        handler.fulfill(path=root / url.path[1:])
+        return
+    if url.hostname == "localhost" and url.path == "/favicon.ico":
+        handler.fulfill(status=204)
+        return
+    assert url.hostname == "www.googleapis.com"
+    headers = {"Access-Control-Allow-Origin": "http://localhost",
+               "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+               "Access-Control-Allow-Headers": "Authorization, Content-Type"}
+    if req.method == "OPTIONS":
+        handler.fulfill(status=204, headers=headers)
+        return
+    requests.append(url.path)
+    assert req.headers.get("authorization") == "Bearer synthetic-grant"
+    if url.path == "/drive/v3/about":
+        data = {"user": {"permissionId": payload["account"]}}
+    elif url.path == "/drive/v3/files":
+        params = parse_qs(url.query)
+        assert params["spaces"] == ["appDataFolder"]
+        query = params["q"][0]
+        name = query.split("'")[1]
+        matches = [f for f in files if (f["name"].startswith(name) if "contains" in query else f["name"] == name)]
+        data = {"files": [{"id": f["id"], "name": f["name"], "size": str(len(f["body"])),
+                            "sha256Checksum": hashlib.sha256(f["body"].encode()).hexdigest()} for f in matches]}
+    elif url.path == "/upload/drive/v3/files":
+        parts = req.post_data.split("--mnemo_pilot_boundary")
+        meta = json.loads(parts[1].split("\r\n\r\n")[1])
+        assert meta["parents"] == ["appDataFolder"]
+        value = parts[2].split("\r\n\r\n")[1].strip()
+        assert "Browser thought" not in value
+        file_id = "browser_" + str(len(files))
+        files.append({"id": file_id, "name": meta["name"], "body": value})
+        data = {"id": file_id}
+    else:
+        item = next(f for f in files if url.path == "/drive/v3/files/" + f["id"])
+        handler.fulfill(body=item["body"], headers=headers, content_type="text/plain")
+        return
+    handler.fulfill(body=json.dumps(data), headers=headers, content_type="application/json")
+
+
+def start():
+    context = runner.chromium.launch_persistent_context(folder, headless=True)
+    context.route("**/*", route)
+    context.add_init_script("""
+      const id = 'lodjlaigpeklkbiamkminfhignogkcnf';
+      const redirect = 'https://' + id + '.chromiumapp.org/';
+      window.browser = {
+        runtime: { id },
+        identity: {
+          getRedirectURL: () => redirect,
+          launchWebAuthFlow: async ({url}) => {
+            const p = new URL(url).searchParams;
+            if (p.get('redirect_uri') !== redirect) throw Error();
+            return redirect + '#' + new URLSearchParams({state:p.get('state'), token_type:'Bearer',
+              scope:p.get('scope'), access_token:'synthetic-grant'});
+          }
+        },
+        tabs: {query: async () => [{id: 2, title: 'Article', url: 'https://example.org/article?secret=one#private'}]},
+        scripting: {executeScript: async () => [{result:'Browser thought'}]}
+      };
+    """)
+    return context
+
+
+with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
+    ctx = start()
+    page = ctx.new_page()
+    page.set_default_timeout(12000)
+    page.goto(origin + "#sync")
+    page.click("#connect")
+    page.fill("#code", payload["code"])
+    page.fill("#password", profile_pass)
+    page.fill("#repeat", profile_pass)
+    page.click("#enter")
+    page.click("#transfer")
+    expect(page.locator("#status")).to_contain_text("exchange verified")
+    expect(page.locator("#threads button")).to_have_count(1)
+    ctx.close()
+    count = len(requests)
+
+    ctx = start()
+    page = ctx.new_page()
+    page.set_default_timeout(12000)
+    page.goto(origin)
+    page.fill("#password", profile_pass)
+    page.click("#enter")
+    page.select_option("#thread", "thread")
+    page.click("#quote")
+    expect(page.locator("#url")).to_have_value("https://example.org/article")
+    page.click("#save")
+    expect(page.locator("#status")).to_contain_text("Saved here")
+    assert len(requests) == count
+    ctx.close()
+
+    ctx = start()
+    page = ctx.new_page()
+    page.set_default_timeout(12000)
+    page.goto(origin + "#sync")
+    page.fill("#password", profile_pass)
+    page.click("#enter")
+    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    page.click("#transfer")
+    expect(page.locator("#status")).to_contain_text("exchange verified")
+    expect(page.locator("#summary")).to_contain_text("0 batches waiting")
+    assert requests.count("/upload/drive/v3/files") == 1
+    ctx.close()
+    print(json.dumps(files))
