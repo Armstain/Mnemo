@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   packages:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,8 @@ jobs:
         run: |
           for browser in chromium firefox safari; do
             (cd "dist/capture/$browser" && zip -qr "../../mnemo-$browser.zip" .)
-            test "$(stat -c%s "dist/mnemo-$browser.zip")" -lt 110000
+            du -b "dist/mnemo-$browser.zip"
+            test "$(stat -c%s "dist/mnemo-$browser.zip")" -lt 65536
           done
       - name: Install disposable browser test runners
         run: |
