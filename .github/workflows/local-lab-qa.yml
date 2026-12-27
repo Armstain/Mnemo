@@ -1,0 +1,49 @@
+name: Local Lab Android QA
+on:
+  push:
+    branches: ['codex/mnemo-local-lab-qa']
+    paths: ['.github/workflows/local-lab-qa.yml', 'scripts/local-lab-qa.py']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52109071302
+          github-token: ${{ github.token }}
+          name: mnemo-codex-mnemo-sync-phase1-arm64.apk
+          path: test-apk
+      - name: Check the exact release and boot disposable Google APIs emulator
+        run: |
+          mkdir -p evidence
+          echo '434720b09c7bdc686227d73bad65b928b40956451d0c86f756360f091be4fa9b  test-apk/mnemo-codex-mnemo-sync-phase1-arm64.apk' | sha256sum -c -
+          sudo setfacl -m u:$USER:rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-30;google_apis;x86_64' > /tmp/sdk.log
+          echo no | avdmanager create avd -n lab -k 'system-images;android-30;google_apis;x86_64' -d pixel_2
+          emulator -avd lab -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none > /tmp/emulator.log 2>&1 &
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -30 /tmp/emulator.log; exit 1; }
+          adb shell getprop ro.product.cpu.abilist
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb install --no-streaming test-apk/*.apk
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell cmd connectivity airplane-mode enable
+          adb shell settings get global airplane_mode_on
+          python3 -u scripts/local-lab-qa.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-lab-qa
+          path: evidence/
+          retention-days: 3
