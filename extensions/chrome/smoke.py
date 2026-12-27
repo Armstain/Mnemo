@@ -36,7 +36,9 @@ def phone(data=None):
 
 
 manifest = json.loads((BUILD / "manifest.json").read_text())
-assert not any(key in manifest for key in ("oauth2", "permissions", "host_permissions"))
+brave = 'identity' in manifest.get('permissions', []) and not manifest.get('oauth2')
+if not brave and not manifest.get('oauth2'):
+    assert not any(key in manifest for key in ("permissions", "host_permissions"))
 run = phone()
 with tempfile.TemporaryDirectory() as profile, sync_playwright() as p:
     browser = p.chromium.launch_persistent_context(
@@ -46,6 +48,11 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as p:
     page = browser.new_page()
     page.set_default_timeout(8000)
     page.goto(f"chrome-extension://{EXTENSION_ID}/lab.html")
+    if brave:
+        expect(page.get_by_label("Google Drive")).to_be_checked()
+        assert page.evaluate("chrome.identity.getRedirectURL()") == f"https://{EXTENSION_ID}.chromiumapp.org/"
+        assert page.evaluate("typeof chrome.identity.launchWebAuthFlow") == 'function'
+        page.get_by_label("Manual").check()
     submit = page.get_by_role("button", name="Verify and create reply")
     result = page.get_by_role("status")
     page.locator("#code").fill("0" * 32)
@@ -69,9 +76,10 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as p:
 
     lab = Path(directory) / "extension"
     shutil.copytree(BUILD, lab)
-    manifest.update(permissions=["storage", "identity"], oauth2={
-        "client_id": "123456-fixture.apps.googleusercontent.com",
-        "scopes": ["https://www.googleapis.com/auth/drive.appdata"]})
+    if not brave:
+        manifest.update(permissions=["storage", "identity"], oauth2={
+            "client_id": "123456-fixture.apps.googleusercontent.com",
+            "scopes": ["https://www.googleapis.com/auth/drive.appdata"]})
     (lab / "manifest.json").write_text(json.dumps(manifest))
     fixture = Path(__file__).with_name("drive-fixture.js").resolve()
     shutil.copyfile(fixture, lab / fixture.name)

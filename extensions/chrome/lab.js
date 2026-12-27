@@ -1,10 +1,15 @@
-/* global chrome */
+/* global chrome, __MNEMO_BRAVE_CLIENT_ID__ */
 const element = selector => document.querySelector(selector);
 const form = element('form');
 const submit = element('[type=submit]');
 const output = element('#status');
-const driveEnabled = Boolean(chrome.runtime.getManifest().oauth2);
+const brave = Boolean(__MNEMO_BRAVE_CLIENT_ID__);
+const driveEnabled = Boolean(brave || chrome.runtime.getManifest().oauth2);
 element('fieldset').hidden = !driveEnabled;
+if (brave) {
+  element('[value=manual]').defaultChecked = false;
+  element('[value=drive]').defaultChecked = true;
+}
 function clearResult() {
   element('section').hidden = true;
   element('#reply').value = '';
@@ -18,6 +23,7 @@ function showMode() {
   submit.textContent = manual ? 'Verify and create reply' : 'Connect and send reply';
   if (driveEnabled) element('#hint').textContent = manual
     ? 'This mode works offline. It does not check Google Drive.'
+    : brave ? 'Choose the same Google test account as on Android when Google opens. Only hidden app data is requested.'
     : 'Use the Chrome profile with the same test account as Android. Only hidden app data is requested.';
 }
 showMode();

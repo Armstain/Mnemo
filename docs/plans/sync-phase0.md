@@ -1,6 +1,19 @@
 # Mnemo Sync Lab · Phase 0
 
-**Status** · Experimental. The offline exchange passed in Chrome for Testing with the Android logic running in Node. The Google Drive test still needs a test project, two OAuth registrations and a physical Android device. Real notebook sync stays disabled.
+**Status** · Experimental. The offline exchange passed in Chrome for Testing with the Android logic running in Node. A live test requires the same test Google account on a physical Android device and in the desktop extension. Real notebook sync stays disabled.
+
+## Use desktop Brave without a Chrome profile
+
+The Brave build opens Google's account picker through `chrome.identity.launchWebAuthFlow`. Use the Android registration below and create a **Web application** OAuth client in the same Google Cloud project. Leave JavaScript origins empty. Set the authorized redirect URI to exactly `https://lodjlaigpeklkbiamkminfhignogkcnf.chromiumapp.org/` including the final slash. Keep the existing Chrome Extension client for Chrome. Google rejects the custom scheme Brave uses for that client type.
+
+1. Extract the Brave ZIP. Go to `brave://extensions`, enable **Developer mode** and choose **Load unpacked**. Select the folder with `manifest.json`. All lab variants share an ID. If you already loaded an older lab, replace its folder contents and click **Reload**. Close the old lab tab and open **Mnemo Sync Lab for Brave** from the extension menu.
+2. On Android build #13, tap **Create local test → Switch to Google Drive → Send test to Drive**. Choose your test user. Wait for **Phone upload verified**.
+3. In the extension, select **Google Drive** and type the private phone code. Click **Connect and send reply**. Choose that same test user in Google's window. Expect **Study · বই পড়ি** and **Reply verified in Drive**.
+4. Tap **Check Drive for reply** on the phone. Expect **Drive round trip verified** and **Received · পেয়েছি**. Record the changes feed result separately. Keep the code and sign-in URLs out of screenshots.
+
+Build from the repo root after `npm ci` with `MNEMO_BRAVE_CLIENT_ID='YOUR_PUBLIC_WEB_CLIENT_ID' npm run sync:extension`. Leave `MNEMO_CHROME_CLIENT_ID` unset. The output is in `dist/sync-probe`. For the smoke test, set `CHROMIUM` to the desktop Brave binary and run `python extensions/chrome/smoke.py` with Playwright installed.
+
+The worker checks the extension callback address, a fresh OAuth state value and the app-data scope before using the access token in memory. No client secret or refresh token is bundled. The [browser token flow](https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow) is limited to this disposable, user-triggered experiment. Google discourages direct implicit flows. Revisit authorization before syncing any real notebook or adding unattended access.
 
 ## Try the offline exchange
 

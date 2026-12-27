@@ -1,6 +1,16 @@
 /* global chrome */
 // Loaded only by smoke.py into a temporary copy of the extension. Session
 // storage stands in for the remote server and survives a worker restart.
+Object.defineProperty(chrome.identity, 'launchWebAuthFlow', {
+  value: async ({ url }) => {
+    const params = new URL(url).searchParams;
+    if (params.get('redirect_uri') !== chrome.identity.getRedirectURL()) throw Error('Wrong callback');
+    const result = new URLSearchParams({
+      state: params.get('state'), scope: params.get('scope'), token_type: 'Bearer', access_token: 'fixture-only',
+    });
+    return chrome.identity.getRedirectURL() + '#' + result;
+  },
+});
 Object.defineProperty(chrome.identity, 'getAuthToken', {
   value: async () => ({ token: 'fixture-only', grantedScopes: chrome.runtime.getManifest().oauth2.scopes }),
 });

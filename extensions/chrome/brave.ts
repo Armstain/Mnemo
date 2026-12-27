@@ -1,0 +1,42 @@
+import { scope } from '../../packages/sync-core/drive';
+
+type WebIdentity = {
+  getRedirectURL(): string;
+  launchWebAuthFlow(options: { url: string; interactive: true }): Promise<string | undefined>;
+};
+
+// Only the lab's disposable exchange uses this browser-only OAuth token flow.
+// The identity API intercepts the callback. Never forward its URL to the UI.
+export async function authorizeBrave(identity: WebIdentity, extensionId: string, client: string) {
+  const redirect = identity.getRedirectURL();
+  if (redirect !== 'https://' + extensionId + '.chromiumapp.org/') {
+    throw Error('Unexpected extension redirect. Check the installed extension ID.');
+  }
+  const state = crypto.randomUUID();
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  url.search = new URLSearchParams({
+    client_id: client, redirect_uri: redirect, response_type: 'token',
+    scope, state, prompt: 'select_account',
+  }).toString();
+
+  let response: URL;
+  try {
+    const result = await identity.launchWebAuthFlow({ url: url.href, interactive: true });
+    response = new URL(result ?? '');
+  } catch {
+    throw Error('Google sign-in did not finish. Check the Web client, redirect URI and test account, then retry.');
+  }
+  const fields = new URLSearchParams(response.hash.slice(1));
+  response.hash = '';
+  if (response.href !== redirect || fields.getAll('state').length !== 1 || fields.get('state') !== state) {
+    throw Error('Unable to verify the Google sign-in response. Start again.');
+  }
+  if (fields.has('error')) throw Error('Google did not grant access. Check the test account and consent.');
+  const token = fields.get('access_token');
+  if (!token || fields.getAll('access_token').length !== 1 ||
+      fields.get('token_type')?.toLowerCase() !== 'bearer' ||
+      fields.getAll('scope').length !== 1 || fields.get('scope') !== scope) {
+    throw Error('Expected permission for Drive app data only. Check your Google authorization.');
+  }
+  return token;
+}
