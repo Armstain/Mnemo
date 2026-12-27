@@ -1,4 +1,5 @@
-import { bytesToHex, equalBytes, hexToBytes } from '@noble/ciphers/utils.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, equalBytes, hexToBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { MAX_PACKET, type Packet } from './batch';
 import type { Provider, Scope } from './replica';
 import { parseEnvelope, type Envelope } from './vault';
@@ -8,7 +9,7 @@ const api = '/drive/v3';
 const headerName = 'mnemo-pilot-v1';
 const encode = encodeURIComponent;
 const safeId = /^[A-Za-z0-9_-]{1,256}$/;
-type File = { id: string; size: string; name: string };
+type File = { id: string; size: string; name: string; sha256Checksum?: string };
 export type Account = { id: string; label: string };
 export class PilotError extends Error {}
 
@@ -54,7 +55,7 @@ export class DriveSession {
     let page = '';
     for (let i = 0; i < 20; i++) {
       const q = "trashed = false and name " + (prefix ? 'contains' : '=') + " '" + name + "'";
-      const url = api + '/files?spaces=appDataFolder&fields=nextPageToken,incompleteSearch,files(id,name,size)&q=' + encode(q);
+      const url = api + '/files?spaces=appDataFolder&fields=nextPageToken,incompleteSearch,files(id,name,size,sha256Checksum)&q=' + encode(q);
       const data = JSON.parse(await this.request(url + page));
       if (!Array.isArray(data.files) || data.incompleteSearch) throw new PilotError('Incomplete list from Drive. Try again.');
       for (const file of data.files) {
@@ -111,9 +112,23 @@ export class DriveSession {
 
   // One immutable bearer token for this session. A new grant must start over
   // with account + header verification. Never refresh mid-transfer.
-  provider(account: string, header: Envelope, confirmed: Packet[]): Provider {
+  provider(account: string, header: Envelope, confirmed: Packet[], incremental = false): Provider {
     const prefix = 'mnemo-b1-' + header.id + '-';
     const known = new Map(confirmed.map(p => [p.id, p]));
+    // The browser already authenticated its local packets on unlock. Drive
+    // computes the checksum over the ASCII hex file, not the binary packet.
+    // An absent checksum requires readback. Track every expected ID even
+    // when no new bytes need to be returned to the journal.
+    const digests = new Map<string, string>();
+    const unchanged = (file: File, prior: Packet) => {
+      if (!incremental || !file.sha256Checksum || Number(file.size) !== prior.bytes.length * 2) return false;
+      let digest = digests.get(prior.id);
+      if (!digest) {
+        digest = bytesToHex(sha256(utf8ToBytes(bytesToHex(prior.bytes))));
+        digests.set(prior.id, digest);
+      }
+      return digest === file.sha256Checksum;
+    };
     const check = async (scope: Scope) => {
       if (scope.id !== header.id || scope.epoch !== header.epoch || !/^[a-f0-9]{32}$/.test(header.id)) throw Error('Vault changed');
       await this.verify(account, header);
@@ -134,15 +149,17 @@ export class DriveSession {
         if (files.reduce((n,f) => n + Number(f.size), 0) > 16 * 1024 * 1024) throw Error('Pilot history full');
         const received = new Map<string, Packet>();
         for (const file of files) {
-          const p = await download(file);
-          const old = received.get(p.id) ?? known.get(p.id);
+          const id = file.name.slice(prefix.length);
+          const old = received.get(id) ?? known.get(id);
+          const p = old && unchanged(file, old) ? old : await download(file);
           if (old && !equalBytes(old.bytes, p.bytes)) throw changed();
           received.set(p.id, p);
         }
         for (const id of known.keys()) if (!received.has(id)) throw changed();
+        const packets = [...received.values()].filter(p => !incremental || !known.has(p.id));
         for (const p of received.values()) known.set(p.id, p);
         if (known.size > 128) throw new PilotError('This pilot supports up to 128 batches. Export a backup.');
-        return { packets: [...received.values()], cursor: 'full-v1', more: false };
+        return { packets, cursor: 'full-v1', more: false };
       },
       put: async (scope, packet) => {
         await check(scope);

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { browserBundle } from './fixtures/browser-roundtrip';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
@@ -35,7 +36,7 @@ vi.mock('expo-sqlite', () => ({
 const json = (value: unknown) => new Response(JSON.stringify(value));
 function drive() {
   const files: { name: string; id: string; body: string }[] = [];
-  const options = { account: '12345678', status: 0, offline: false, timeout: false, incomplete: false };
+  const options = { checksums: true, reads: 0, account: '12345678', status: 0, offline: false, timeout: false, incomplete: false };
   const transport: typeof fetch = async (input, init) => {
     if (options.offline) throw Error('offline');
     if (options.status) return new Response(null, { status: options.status, headers: { 'Retry-After': '30' } });
@@ -51,7 +52,8 @@ function drive() {
       const [, op, name] = params.get('q')!.match(/^trashed = false and name (=|contains) '([a-z0-9-]+)'$/)!;
       return json({ incompleteSearch: options.incomplete,
         files: files.filter(f => op === '=' ? f.name === name : f.name.startsWith(name))
-          .map(f => ({ id: f.id, name: f.name, size: String(f.body.length) })) });
+          .map(f => ({ id: f.id, name: f.name, size: String(f.body.length),
+            sha256Checksum: options.checksums ? createHash('sha256').update(f.body).digest('hex') : undefined })) });
     }
     if (url.pathname === '/upload/drive/v3/files') {
       expect(init?.method).toBe('POST');
@@ -67,6 +69,7 @@ function drive() {
       return json({ id });
     }
     expect(params.get('alt')).toBe('media');
+    if (files.find(f => url.pathname === '/drive/v3/files/' + f.id)?.name.startsWith('mnemo-b1-')) options.reads++;
     return new Response(files.find(f => url.pathname === '/drive/v3/files/' + f.id)!.body);
   };
   return { files, options, session: new DriveSession('lab', transport) };
@@ -363,4 +366,24 @@ it('keeps a text-only vault unmodified on unsupported attachments or a missing h
   server.files.shift();
   await expect(inspectDrive(server.session)).rejects.toThrow('missing');
   expect(keys.size).toBe(0);
+});
+
+it('skips unchanged packet bodies in browser sync and checks fallback, tampering and missing history', async () => {
+  await setup();
+  await syncNow(server.session);
+  const header = parseEnvelope(server.files[0].body);
+  const provider = server.session.provider(server.options.account, header, [], true);
+  server.options.reads = 0;
+  expect((await provider.read(header, null)).packets).toHaveLength(1);
+  expect(server.options.reads).toBe(1);
+  expect((await provider.read(header, null)).packets).toEqual([]);
+  expect(server.options.reads).toBe(1);
+  server.options.checksums = false;
+  expect((await provider.read(header, null)).packets).toEqual([]);
+  expect(server.options.reads).toBe(2);
+  server.options.checksums = true;
+  server.files[1].body = (server.files[1].body[0] === '0' ? '1' : '0') + server.files[1].body.slice(1);
+  await expect(provider.read(header, null)).rejects.toThrow('history');
+  server.files.pop();
+  await expect(provider.read(header, null)).rejects.toThrow('history');
 });
