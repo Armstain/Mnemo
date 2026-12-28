@@ -47,7 +47,6 @@
     "expo-notifications": "~57.0.22",
     "expo-quick-actions": "^6.0.2",
     "expo-router": "~57.0.25",
-    "expo-screen-capture": "~57.0.4",
     "expo-secure-store": "~57.0.4",
     "expo-share-intent": "^8.0.1",
     "expo-sharing": "~57.0.22",

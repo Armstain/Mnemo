@@ -2,6 +2,7 @@ package expo.modules.mnemoprobe
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.view.WindowManager
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
@@ -34,6 +35,18 @@ class MnemoProbeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MnemoProbe")
     Constant("isProbe") { appContext.reactContext?.packageName == PROBE_PACKAGE }
+
+    // Protect the code without requesting media access or observing screenshots.
+    AsyncFunction("protectRecoveryScreen") { protect: Boolean ->
+      val activity = appContext.currentActivity
+      if (activity == null || activity.packageName != PROBE_PACKAGE) {
+        false
+      } else {
+        val flag = WindowManager.LayoutParams.FLAG_SECURE
+        if (protect) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+        true
+      }
+    }.runOnQueue(Queues.MAIN)
 
     // Android 9/10 cannot combine strong biometrics and device credentials
     // in a BiometricPrompt. Use the system lock screen on older versions.

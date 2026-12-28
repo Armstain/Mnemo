@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, View } from 'react-native';
 import { requireNativeModule } from 'expo';
 import { useFocusEffect, useIsFocused } from 'expo-router';
-import { usePreventScreenCapture } from 'expo-screen-capture';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
@@ -35,8 +34,21 @@ function Detail({ children }: { children: React.ReactNode }) {
 }
 
 function PrivateCode({ code }: { code: string }) {
-  usePreventScreenCapture('mnemo-recovery');
   const colors = useThemeColors();
+  const [protectedScreen, setProtectedScreen] = useState<boolean>();
+  useEffect(() => {
+    let mounted = true;
+    const screen = requireNativeModule<{ protectRecoveryScreen(on: boolean): Promise<boolean> }>('MnemoProbe');
+    screen.protectRecoveryScreen(true).catch(() => false).then(ok => {
+      if (mounted) setProtectedScreen(ok);
+    });
+    return () => {
+      mounted = false;
+      void screen.protectRecoveryScreen(false).catch(() => {});
+    };
+  }, []);
+  if (protectedScreen === undefined) return <ActivityIndicator color={colors.accent} />;
+  if (!protectedScreen) return <Detail>Could not protect the screen. Reopen Settings to try again.</Detail>;
   return (
     <Surface tone="lowest" className="rounded-md p-4 gap-1">
       <Text className="font-sans-semi text-fg">Recovery code</Text>
