@@ -11,14 +11,15 @@
 <main>
 <header><span class="mark" aria-hidden="true"></span><b>mnemo</b><small>LAB</small>
 <button class="text" id="lock" hidden>Lock</button></header>
-<nav aria-label="Notebook" hidden id="modes">
-<button id="local" aria-pressed="true">Local</button>
-<button id="drive" aria-pressed="false">Phone sync</button>
-</nav>
 <section id="gate" hidden>
 <h1 id="heading"></h1>
 <p id="intro"></p>
 <button id="connect" class="primary" hidden>Choose Google account</button>
+<div id="byFile" hidden>
+<p>In Sync Lab, choose Exchange with a browser, then Export phone file.</p>
+<label>Phone file<input type="file" id="pairFile" accept=".json,application/json"></label>
+</div>
+<button id="changeFile" hidden>Choose another file</button>
 <form id="access" hidden autocomplete="off">
 <label id="codeRow" hidden>Android recovery code<input type="password" id="code" autocomplete="off" maxlength="60" spellcheck="false"></label>
 <label>Browser passphrase<input type="password" id="password" autocomplete="new-password" maxlength="256" required></label>
@@ -26,17 +27,30 @@
 <button class="primary" id="enter"></button>
 </form>
 </section>
+<nav aria-label="Notebook" hidden id="modes">
+<button id="local" aria-pressed="true">Local</button>
+<button id="drive" aria-pressed="false">Phone sync</button>
+</nav>
 <section id="desk" hidden>
-<h1 id="deskTitle">Capture</h1>
+<div class="row"><h1 id="deskTitle">Capture</h1><div id="shortcut"></div></div>
 <p id="summary"></p>
-<div id="tools" hidden><button class="primary" id="transfer">Sync now</button></div>
+<div id="tools" hidden><button class="primary" id="transfer">Sync now</button>
+<section id="files" hidden>
+<h2>Encrypted files</h2>
+<p>Import a phone file to receive updates and confirm delivered changes.</p>
+<label>Phone file<input type="file" id="receive" accept=".json,application/json"></label>
+<button id="send" hidden>Download browser file</button>
+<p id="return" hidden>Import this file on Android, sync to Drive, then bring a fresh phone file back here.</p>
+</section>
+</div>
+<section id="reviews" hidden><h2>Review changes</h2><div id="choices"></div></section>
 <form id="capture" autocomplete="off" hidden>
 <div id="grab" class="row" hidden>
 <button type="button" id="quote">Use selection</button><button type="button" id="link">Use page link</button>
 </div>
 <label>Save to<select id="thread"></select></label>
 <label id="titleRow">Title<input id="title" dir="auto" maxlength="160" placeholder="Optional"></label>
-<label>Note or quote<textarea id="note" dir="auto" maxlength="8192" rows="4" placeholder="What do you want to remember?"></textarea></label>
+<label>Note or quote<textarea id="note" dir="auto" maxlength="8192" rows="3" placeholder="What do you want to remember?"></textarea></label>
 <label>Link<input type="url" id="url" placeholder="https://" maxlength="4096" spellcheck="false"></label>
 <button class="primary" id="save">Save on this device</button>
 </form>
@@ -47,6 +61,6 @@
 </section>
 </section>
 <p id="status" role="status" aria-live="polite">Opening notebook…</p>
-<footer>Disposable notes only · Locks when closed or after 2 minutes idle.</footer>
+<footer>Test notes only · Locks on close or after 2 minutes idle</footer>
 </main>
 </body></html>

@@ -1,5 +1,7 @@
 import { PilotError } from '../../packages/sync-core/drive-provider';
-import { cleanLink, configured, createLocal, pairing, unlock } from './notebook';
+import { reviews } from '../../packages/sync-core/review';
+import { transferLimit } from '../../packages/sync-core/transfer';
+import { pairFile, cleanLink, configured, createLocal, pairing, unlock } from './notebook';
 import { canRead, connect, driveReady, openSync, readPage } from './platform';
 
 const el = id => document.getElementById(id);
@@ -13,6 +15,7 @@ let busy = false;
 let ended = false;
 
 function message(value, error = false) {
+  if (ended) return;
   text('status', value);
   el('status').classList.toggle('error', error);
 }
@@ -23,7 +26,7 @@ function clear() {
   book?.close();
   book = pair = undefined;
   document.querySelectorAll('input,textarea').forEach(field => { field.value = ''; });
-  for (const id of ['reader', 'threads', 'thread', 'intro', 'summary', 'status']) text(id, '');
+  for (const id of ['choices', 'reader', 'threads', 'thread', 'intro', 'summary', 'status']) text(id, '');
   show('desk', false);
   show('gate', false);
 }
@@ -45,7 +48,7 @@ async function run(fn, progress = '') {
   try { await fn(); }
   catch (error) {
     if (ended) return;
-    if (book) render();
+    if (book) render(el('thread').value);
     message(error instanceof PilotError ? error.message : 'Couldn’t finish. Check browser storage and reopen the notebook.', true);
   } finally {
     if (!ended) {
@@ -92,7 +95,9 @@ function reader(thread, records) {
 }
 
 function render(selected = '') {
-  const { records, conflicts, recovered, waiting, reviewClosed } = book.view();
+  if (ended) return;
+  const view = book.view();
+  const { records, waiting } = view;
   const recent = new Map();
   for (const record of records) {
     const id = record.entity === 'entry' ? record.data.threadId : record.data.id;
@@ -105,7 +110,38 @@ function render(selected = '') {
   for (const thread of threads) destination.add(new Option(thread.title, thread.id));
   destination.value = selected;
   show('titleRow', !destination.value);
-  const flags = conflicts.length + recovered.length + reviewClosed.length;
+  const items = reviews(view);
+  const flags = items.length;
+  show('send', book.pending > 0);
+  show('return', book.pending > 0);
+  show('reviews', tab && flags > 0);
+  const panel = el('choices');
+  panel.replaceChildren();
+  if (tab) for (const item of items) {
+    const card = document.createElement('article');
+    const title = document.createElement('strong');
+    title.textContent = item.title;
+    const reason = document.createElement('p');
+    reason.textContent = item.reason;
+    card.append(title, reason);
+    for (const choice of item.choices) {
+      const detail = document.createElement('div');
+      detail.textContent = choice.detail;
+      detail.dir = 'auto';
+      const button = document.createElement('button');
+      button.textContent = choice.label;
+      button.onclick = () => {
+        if (busy || !window.confirm(choice.label + '? This will be shared on your next sync.')) return;
+        void run(async () => {
+          await book.review(choice.id);
+          render();
+          message('Choice saved. Sync to share it.');
+        });
+      };
+      card.append(detail, button);
+    }
+    panel.append(card);
+  }
   text('summary', (book.paired ? book.pending + (book.pending === 1 ? ' batch waiting · ' : ' batches waiting · ') : 'Local only · ') + threads.length +
     (threads.length === 1 ? ' thread' : ' threads') + (flags ? ' · ' + flags + ' changes need review' : '') +
     (waiting.length ? ' · Missing updates, sync again' : ''));
@@ -115,7 +151,9 @@ function render(selected = '') {
   show('recent', threads.length > 0);
   for (const thread of threads.slice(0, 5)) {
     const button = document.createElement('button');
-    button.textContent = thread.title;
+    const name = document.createElement('span');
+    name.textContent = thread.title;
+    button.append(name);
     button.dir = 'auto';
     button.onclick = () => {
       if (busy) return;
@@ -135,14 +173,18 @@ function opened(next) {
   show('gate', false);
   show('modes', false);
   show('desk', true);
-  show('tools', book.paired && driveReady);
+  text('deskTitle', tab ? 'Phone sync' : 'Capture');
+  if (!tab && book.paired) el('shortcut').append(el('transfer'));
+  show('tools', book.paired && tab);
+  el('recent').before(el('status'));
+  show('transfer', book.paired && (!tab || driveReady));
+  show('files', book.paired && tab);
   show('capture', !tab);
   show('grab', canRead && !tab);
   show('lock', true);
-  text('deskTitle', tab ? 'Phone sync' : 'Capture');
   text('transfer', tab ? 'Sync now' : 'Open sync tab');
   render();
-  message(tab ? 'Sync checks your phone vault and sends waiting changes. Open Sync Lab on Android to receive them.' : '');
+  message(tab && driveReady ? 'Sync now exchanges waiting changes with your private Drive folder.' : '');
 }
 
 async function gate(target) {
@@ -153,32 +195,77 @@ async function gate(target) {
   if (ended) return;
   const paired = target === 'paired';
   const needConnection = !exists && paired;
-  show('modes', driveReady && !tab);
   for (const id of ['local', 'drive']) el(id).setAttribute('aria-pressed', String((id === 'drive') === paired));
   show('gate', true);
   show('access', !needConnection);
-  show('connect', needConnection && driveReady);
+  show('modes', !tab);
+  show('connect', needConnection && (!tab || driveReady));
+  text('connect', tab ? 'Choose Google account' : 'Open pairing tab');
+  show('byFile', needConnection && tab);
   show('codeRow', false);
   show('repeatRow', !exists);
-  text('heading', exists ? 'Unlock your notebook' : paired ? 'Pair your phone' : 'Start a local notebook');
+  text('heading', exists ? (paired ? 'Unlock phone sync' : 'Unlock your notebook') : paired ? 'Pair your phone' : 'Start a local notebook');
   text('intro', exists ? 'Use your browser passphrase. You can save offline.' :
-    paired ? 'Enable sync on Android first. Pairing keeps local-only notes separate. Only hidden Drive data is requested.' :
-    'Choose at least 12 characters. Only this browser can open these notes. Clearing its data or losing the passphrase loses them.');
+    paired ? 'Set up Sync Lab on Android first. Your local notebook stays separate.' :
+    'Use 12 or more characters. Keep your passphrase safe. Clearing browser data deletes local notes.');
   text('enter', exists ? 'Unlock' : 'Create notebook');
   message('');
 }
 
-el('connect').onclick = () => run(async () => {
-  if (!tab) { await openSync(); return; }
-  pair = await pairing(await connect());
-  text('intro', pair.label + ' · Check the account. Enter the Android code and choose a separate browser passphrase of at least 12 characters.');
+function beginPairing(label) {
+  text('intro', label + ' · Enter your Android recovery code and set a browser passphrase of at least 12 characters.');
+  show('byFile', false);
+  show('changeFile', !!pair.file);
   show('connect', false);
   show('codeRow', true);
   show('access', true);
   text('enter', 'Pair this browser');
   show('lock', true);
   message('');
+}
+el('changeFile').onclick = () => run(async () => {
+  show('changeFile', false);
+  show('lock', false);
+  await gate('paired');
+});
+el('connect').onclick = () => run(async () => {
+  if (!tab) { await openSync(); return; }
+  pair = await pairing(await connect());
+  beginPairing(pair.label);
 }, 'Checking Drive…');
+
+for (const id of ['pairFile', 'receive']) el(id).onchange = () => {
+  const file = el(id).files[0];
+  el(id).value = '';
+  if (!file) return;
+  void run(async () => {
+    if (!file.size || file.size > transferLimit) throw new PilotError('Choose a small Mnemo phone file.');
+    const raw = await file.text();
+    if (ended) return;
+    if (id === 'pairFile') {
+      pair = { file: true, finish: (code, pass) => pairFile(raw, code, pass) };
+      beginPairing('Phone file selected');
+    } else {
+      await book.importPhone(raw);
+      render();
+      message('Phone file verified. Only confirmed changes have left the queue.');
+    }
+  });
+};
+el('send').onclick = () => run(async () => {
+  const raw = await book.browserFile();
+  if (ended) return;
+  const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'mnemo-browser.json';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  message('Import the encrypted file on your phone to continue.');
+});
+
 
 el('access').onsubmit = event => {
   event.preventDefault();
@@ -227,4 +314,4 @@ el('capture').onsubmit = event => {
 for (const name of ['keydown', 'pointerdown', 'input']) document.addEventListener(name, activity, { passive: true });
 window.addEventListener('pagehide', clear);
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-void run(async () => gate(driveReady && (tab || await configured('paired')) ? 'paired' : 'local'));
+void run(async () => gate(tab || await configured('paired') ? 'paired' : 'local'));

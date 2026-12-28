@@ -1,7 +1,7 @@
 name: Capture Lab
 on:
   push:
-    branches: [codex/mnemo-sync-phase4]
+    branches: [codex/mnemo-sync-phase4, codex/mnemo-sync-phase4-5]
 permissions:
   contents: read
 jobs:
@@ -38,7 +38,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends brave-browser
       - run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-smoke.py
       - name: Pair the built popup with the Android SQLite adapter using synthetic Drive responses
-        run: CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'pairs the built capture UI'
+        run: BRAVE="$(command -v brave-browser)" CAPTURE_FILE=chromium,brave,firefox,safari CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'pairs the built capture UI'
       - uses: actions/upload-artifact@v4
         with:
           name: mnemo-capture-lab

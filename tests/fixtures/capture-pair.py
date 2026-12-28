@@ -1,6 +1,7 @@
 """Drive HTTP and Google identity doubles around the shipped popup JS.
 Only generated test keys and disposable user data pass through stdin.
 """
+import os
 import hashlib
 import json
 import sys
@@ -71,7 +72,7 @@ def route(handler):
 
 
 def start():
-    context = runner.chromium.launch_persistent_context(folder, headless=True)
+    context = runner.chromium.launch_persistent_context(folder, headless=True, executable_path=os.getenv("BRAVE"))
     context.route("**/*", route)
     context.add_init_script("""
       const id = 'lodjlaigpeklkbiamkminfhignogkcnf';

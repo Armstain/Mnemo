@@ -1,14 +1,15 @@
 import { bytesToHex, concatBytes, hexToBytes, randomBytes } from '@noble/ciphers/utils.js';
-import { randomId, type Vault } from '../../packages/sync-core/batch';
+import { randomId, type Packet, type Vault } from '../../packages/sync-core/batch';
 import { encryptedJournal } from '../../packages/sync-core/checkpoint';
 import { DriveSession, PilotError } from '../../packages/sync-core/drive-provider';
 import { indexedDBSlot } from '../../packages/sync-core/indexeddb-slot';
 import { Replica, type Edit } from '../../packages/sync-core/replica';
-import { recoverVault, type Envelope } from '../../packages/sync-core/vault';
+import { choose } from '../../packages/sync-core/review';
+import { exportTransfer, readTransfer, type Connection } from '../../packages/sync-core/transfer';
+import { recoverVault } from '../../packages/sync-core/vault';
 import type { NotebookRecord } from '../../packages/sync-core/notebook';
 
 type Mode = 'local' | 'paired';
-type Connection = { account: string; header: Envelope };
 type Profile = { device: string; id: string; key: string; connection?: Connection };
 const profileSlot = (mode: Mode) => indexedDBSlot('capture-v1-' + mode);
 const context = (mode: Mode) => new TextEncoder().encode('mnemo/capture/profile/v1/' + mode);
@@ -28,7 +29,7 @@ export async function configured(mode: Mode) {
   finally { slot.close(); }
 }
 
-async function prepare(mode: Mode, passphrase: string, vault: Vault, connection?: Connection) {
+async function prepare(mode: Mode, passphrase: string, vault: Vault, connection?: Connection, initial?: Packet[]) {
   if (passphrase.trim().length < 12) throw new PilotError('Use a passphrase of at least 12 characters.');
   const device = randomId();
   const salt = randomBytes(16);
@@ -45,11 +46,17 @@ async function prepare(mode: Mode, passphrase: string, vault: Vault, connection?
     const journal = encryptedJournal(slot, vault, device);
     await journal.replace(0, { version: 1, revision: 1, device, scope: { id: vault.id, epoch: vault.epoch },
       cursor: null, pending: [], packets: [] });
+    const book = await openNotebook(profile, slot, initial);
     const pointer = await profileSlot(mode);
     try { await pointer.swap(0, { revision: 1, bytes }); }
     finally { pointer.close(); }
-    return await openNotebook(profile, slot);
+    return book;
   } catch (error) { slot.close(); throw error; }
+}
+
+export function pairFile(raw: string, code: string, passphrase: string) {
+  const { connection, vault, packets } = readTransfer(raw, 'phone', code);
+  return prepare('paired', passphrase, vault, connection, packets);
 }
 
 export function createLocal(passphrase: string) {
@@ -121,7 +128,7 @@ export function capture(input: { parent: string; title: string; note: string; ur
   return { id, edits };
 }
 
-async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof indexedDBSlot>>) {
+async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof indexedDBSlot>>, initial?: Packet[]) {
   const { connection, device } = profile;
   const vault = { id: profile.id, epoch: connection?.header.epoch ?? 1, key: hexToBytes(profile.key) };
   const journal = encryptedJournal(slot, vault, device);
@@ -138,7 +145,30 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
       current = next;
     },
   });
+  const fresh = async () => {
+    // Another popup can save while a sync tab stays unlocked. Avoid
+    // a false success on a no-op pull, which performs no CAS write.
+    if ((await slot.load())?.revision !== current?.revision) {
+      throw new PilotError('Another window saved. Lock and reopen this tab before syncing.');
+    }
+  };
+  if (initial) await replica.importTransfer(initial, 'phone');
   return {
+    review: (id: string) => choose(replica, id),
+    async importPhone(raw: string) {
+      if (!connection) throw Error('Unpaired');
+      await fresh();
+      const { packets } = readTransfer(raw, 'phone', { connection, vault });
+      await replica.importTransfer(packets, 'phone');
+      await fresh();
+    },
+    async browserFile() {
+      if (!connection || !current) throw Error('Unpaired');
+      await fresh();
+      const pending = new Set(current.pending);
+      if (!pending.size) throw new PilotError('No waiting changes to send.');
+      return exportTransfer('browser', connection, vault, current.packets.filter(p => pending.has(p.id)));
+    },
     paired: !!connection,
     get pending() { return connection ? replica.pending : 0; },
     view: () => replica.view(),
@@ -150,13 +180,6 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
     },
     async sync(session: DriveSession) {
       if (!connection || !current) throw Error('Unpaired');
-      const fresh = async () => {
-        // Another popup can save while a sync tab stays unlocked. Avoid
-        // a false success on a no-op pull, which performs no CAS write.
-        if ((await slot.load())?.revision !== current?.revision) {
-          throw new PilotError('Another window saved. Lock and reopen this tab before syncing.');
-        }
-      };
       await fresh();
       const pending = new Set(current.pending);
       const confirmed = current.packets.filter(p => !pending.has(p.id));

@@ -1,0 +1,86 @@
+"""Offline exchange through the same controls as a person using the built extension."""
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright, expect
+
+root = Path('dist/capture').resolve()
+payload = json.load(sys.stdin)
+password = 'disposable browser passphrase'
+origin = 'http://localhost/index.html'
+replies = {}
+
+
+def exercise(page, url, target):
+    page.set_default_timeout(12000)
+    phone = {'name': 'mnemo-phone.json', 'mimeType': 'application/json',
+             'buffer': payload['phone'].encode()}
+    page.goto(url + '#sync')
+    expect(page.locator('#pairFile')).to_be_visible()
+    page.set_input_files('#pairFile', phone)
+    page.fill('#code', payload['code'])
+    page.fill('#password', password)
+    page.fill('#repeat', password)
+    page.click('#enter')
+    expect(page.locator('#threads button')).to_have_text('Private course')
+    page.goto(url + '?capture')
+    page.fill('#password', password)
+    page.click('#enter')
+    page.select_option('#thread', 'thread')
+    page.fill('#note', 'বই পড়ি · ' + target)
+    page.click('#save')
+    expect(page.locator('#status')).to_contain_text('Saved here')
+    page.goto(url + '#sync')
+    page.fill('#password', password)
+    page.click('#enter')
+    expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+    page.set_input_files('#receive', phone)
+    expect(page.locator('#status')).to_contain_text('Phone file verified')
+    expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+    with page.expect_download() as response:
+        page.click('#send')
+    result = response.value.path().read_text()
+    assert 'বই পড়ি' not in result and password not in result and payload['code'] not in result
+    replies[target] = result
+
+
+with sync_playwright() as runner:
+    for target in sys.argv[1:]:
+        if target in ('brave', 'chromium'):
+            folder = str(root / 'chromium')
+            options = {'executable_path': os.environ['BRAVE']} if target == 'brave' else {'channel': 'chromium'}
+            with tempfile.TemporaryDirectory() as profile:
+                ctx = runner.chromium.launch_persistent_context(profile, headless=True, **options,
+                    args=['--disable-extensions-except=' + folder, '--load-extension=' + folder])
+                try:
+                    exercise(ctx.new_page(), 'chrome-extension://lodjlaigpeklkbiamkminfhignogkcnf/index.html', target)
+                    assert not ctx.service_workers
+                finally:
+                    ctx.close()
+        else:
+            engine = runner.webkit if target == 'safari' else runner.firefox
+            browser = engine.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={'width': 320, 'height': 580})
+                unexpected = []
+
+                def serve(route):
+                    url = urlsplit(route.request.url)
+                    if url.hostname == 'localhost' and url.path in ('/index.html', '/capture.css', '/capture.js'):
+                        route.fulfill(path=root / target / url.path[1:])
+                    elif url.path == '/favicon.ico':
+                        route.fulfill(status=204)
+                    else:
+                        unexpected.append(url.hostname)
+                        route.abort()
+
+                page.route('**/*', serve)
+                exercise(page, origin, target)
+                assert not unexpected
+            finally:
+                browser.close()
+print(json.dumps(replies))

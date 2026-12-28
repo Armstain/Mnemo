@@ -513,3 +513,28 @@ it('relays an authenticated offline exchange once, with explicit preview and Dri
   expect(browser.pending).toBe(0);
   expect((await peer(code)).replica.view()).toEqual(browser.view());
 });
+
+if (process.env.CAPTURE_FILE) {
+  it('pairs the built capture UI by file and imports each browser reply exactly once', async () => {
+    const code = await setup();
+    await syncNow(server.session);
+    const targets = process.env.CAPTURE_FILE!.split(',');
+    const replies = JSON.parse(execFileSync('python3', ['tests/fixtures/capture-file.py', ...targets], {
+      encoding: 'utf8', timeout: 140000, input: JSON.stringify({ phone: await phoneFile(), code }),
+    }));
+    for (const target of targets) {
+      const incoming = await previewFile(replies[target]);
+      expect(incoming.added).toBe(1);
+      await incoming.apply!();
+      expect((await previewFile(replies[target])).apply).toBeUndefined();
+    }
+    expect((await pilotStatus())?.pending).toBe(targets.length);
+    await syncNow(server.session);
+    expect((await pilotStatus())?.pending).toBe(0);
+    const records = (await peer(code)).replica.view().records;
+    for (const target of targets) {
+      expect(records.filter(r => r.entity === 'entry' && r.data.blocks.some(
+        b => b.kind === 'text' && b.markdown === 'বই পড়ি · ' + target))).toHaveLength(1);
+    }
+  }, 150000);
+}
