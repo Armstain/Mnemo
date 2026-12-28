@@ -39,3 +39,14 @@ smoke['press']('Open settings')
 smoke['find']('^Settings$')
 smoke['shot']('large-font-settings')
 print('PASS note and settings accessible by UI Automator at 130% system font scale')
+
+# Same-version lab builds only. Never uninstall or clear an incompatible notebook.
+if os.getenv('GITHUB_REF_NAME') == 'codex/mnemo-sync-phase6':
+    adb('shell', 'settings', 'put', 'system', 'font_scale', '1.0')
+    for build in ['old', 'beta']:
+        adb('install', '-r', '--no-streaming', next(Path(build).glob('*.apk')))
+        smoke['launch']()
+        smoke['find']('StudyPilot')
+        assert smoke['shell']('settings', 'get', 'global', 'airplane_mode_on').strip() == '1'
+        smoke['shot']('return-to-' + build)
+    print('PASS offline note survived rollback to Phase 5 and reinstallation of Phase 6')

@@ -1,7 +1,7 @@
 name: Sync Lab upgrade
 on:
   push:
-    branches: [codex/mnemo-sync-phase5]
+    branches: [codex/mnemo-sync-phase5, codex/mnemo-sync-phase6]
     paths: [.github/workflows/upgrade-lab.yml, scripts/upgrade-lab.py]
 permissions:
   actions: read
@@ -9,25 +9,31 @@ permissions:
 jobs:
   upgrade:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Select the latest Phase 5 APK and its last successful predecessor
+      - name: Select the branch APK and its Phase 5 baseline
         id: builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mapfile -t runs < <(gh run list --workflow build-apk.yml --branch codex/mnemo-sync-phase5 --event workflow_dispatch --limit 20 --json databaseId,conclusion --jq '.[0].databaseId, ([.[1:][] | select(.conclusion == "success")][0].databaseId)')
+          if [[ "$GITHUB_REF_NAME" == codex/mnemo-sync-phase6 ]]; then
+            current=$(gh run list --workflow build-apk.yml --branch "$GITHUB_REF_NAME" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+            baseline=$(gh run list --workflow build-apk.yml --branch codex/mnemo-sync-phase5 --event workflow_dispatch --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+            runs=("$current" "$baseline")
+          else
+            mapfile -t runs < <(gh run list --workflow build-apk.yml --branch codex/mnemo-sync-phase5 --event workflow_dispatch --limit 20 --json databaseId,conclusion --jq '.[0].databaseId, ([.[1:][] | select(.conclusion == "success")][0].databaseId)')
+          fi
           [[ "${#runs[@]}" == 2 ]]
           for run_id in "${runs[@]}"; do
             [[ "$run_id" =~ ^[0-9]+$ ]]
             gh run view "$run_id" --json headSha,headBranch,url
           done
           # The APK workflow can still be running its native build or emulator check.
-          for attempt in {1..30}; do
+          for attempt in {1..55}; do
             if gh api "repos/$GITHUB_REPOSITORY/actions/runs/${runs[0]}/artifacts" --jq '.artifacts[].name' | grep -Fx 'emulator-only.apk'; then
               break
             fi
@@ -63,7 +69,7 @@ jobs:
           done
       - name: Boot disposable Google APIs emulator
         run: bash scripts/boot-lab-emulator.sh
-      - name: Verify offline upgrade without clearing user data
+      - name: Verify offline upgrade and rollback without clearing user data
         run: python3 -u scripts/upgrade-lab.py
       - uses: actions/upload-artifact@v4
         if: always()
