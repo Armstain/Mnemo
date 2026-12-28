@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 
 from selenium import webdriver
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.firefox.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -30,11 +31,21 @@ with webdriver.Firefox(service=service, options=options) as driver:
     # the installed page through the address bar of the disposable desktop.
     def keyboard(*args):
         subprocess.run(['xdotool', *args], check=True, timeout=8)
-    keyboard('search', '--sync', '--onlyvisible', '--class', 'firefox', 'windowfocus')
-    keyboard('key', '--clearmodifiers', 'ctrl+l')
-    keyboard('type', '--delay', '15', 'moz-extension://' + identifier + '/index.html')
-    keyboard('key', 'Return')
-    WebDriverWait(driver, 12).until(lambda browser: browser.current_url.startswith('moz-extension:'))
+    url = 'moz-extension://' + identifier + '/index.html'
+    # Firefox startup UI can take focus just as the first keystrokes arrive.
+    # Retry navigation only, before entering any test data.
+    for attempt in range(3):
+        keyboard('search', '--sync', '--onlyvisible', '--class', 'firefox', 'windowfocus')
+        keyboard('key', '--clearmodifiers', 'Escape', 'ctrl+l')
+        time.sleep(.35)
+        keyboard('type', '--clearmodifiers', '--delay', '30', url)
+        keyboard('key', 'Return')
+        try:
+            WebDriverWait(driver, 6).until(lambda browser: browser.current_url == url)
+            break
+        except TimeoutException:
+            if attempt == 2:
+                raise
     # Firefox does not expose privileged extension DOM to Selenium.
     # Use the desktop keyboard and the visible text in the disposable X display.
     def screen():
