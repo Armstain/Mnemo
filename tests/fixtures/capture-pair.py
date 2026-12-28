@@ -20,12 +20,17 @@ requests = []
 account = payload["account"]
 failure = None
 attempts = []
-origin = "http://localhost/index.html"
+quick = payload.get("quick")
+origin = ("chrome-extension://lodjlaigpeklkbiamkminfhignogkcnf/index.html" if quick
+          else "http://localhost/index.html")
 
 
 def route(handler):
     req = handler.request
     url = urlsplit(req.url)
+    if url.scheme == 'chrome-extension':
+        handler.continue_()
+        return
     if url.hostname == "localhost" and url.path in ("/index.html", "/capture.css", "/capture.js"):
         handler.fulfill(path=root / url.path[1:])
         return
@@ -91,7 +96,11 @@ def route(handler):
 
 
 def start():
-    if firefox:
+    if quick:
+        options = {"executable_path": os.environ["BRAVE"]} if os.getenv("BRAVE") else {"channel": "chromium"}
+        context = runner.chromium.launch_persistent_context(folder, headless=True, **options,
+            args=["--disable-extensions-except=" + str(root), "--load-extension=" + str(root)])
+    elif firefox:
         context = runner.firefox.launch_persistent_context(folder, headless=True)
     else:
         context = runner.chromium.launch_persistent_context(folder, headless=True, executable_path=os.getenv("BRAVE"))
@@ -100,10 +109,11 @@ def start():
       const id = 'lodjlaigpeklkbiamkminfhignogkcnf';
       const redirect = 'https://' + id + '.chromiumapp.org/';
       window.browser = {
-        runtime: { id },
+        runtime: window.chrome?.runtime?.id ? chrome.runtime : { id },
         identity: {
           getRedirectURL: () => redirect,
           launchWebAuthFlow: async ({url}) => {
+            window.grants = (window.grants || 0) + 1;
             const p = new URL(url).searchParams;
             if (p.get('redirect_uri') !== redirect) throw Error();
             return redirect + '#' + new URLSearchParams({state:p.get('state'), token_type:'Bearer',
@@ -120,6 +130,82 @@ def start():
                                     json.dumps(os.environ["TEST_FIREFOX_CALLBACK"]))
     context.add_init_script(identity)
     return context
+
+
+def quick_saves():
+    global failure
+    granted = page.evaluate("window.grants")
+    expect(page.locator("#quickToggle")).to_be_visible()
+    popup = ctx.new_page()
+    popup.goto(origin)
+    expect(popup.locator("#enter")).to_have_text("Unlock")
+    popup.close()
+    page.click("#quickToggle")
+    expect(page.locator("#quickToggle")).to_have_attribute("aria-pressed", "true")
+    page.click("#transfer")
+    expect(page.locator("#status")).to_contain_text("exchange verified")
+    grants = page.evaluate("window.grants")
+    assert grants == granted  # No second picker after pairing or repeat sync.
+    for i in range(2):
+        popup = ctx.new_page()
+        popup.goto(origin)
+        expect(popup.locator("#deskTitle")).to_have_text("Quick capture")
+        expect(popup.locator("#save")).to_have_text("Save and sync")
+        popup.select_option("#thread", "thread")
+        if i:
+            failure = "revoked"
+            popup.click("#link")
+        else:
+            popup.fill("#note", "Quick note · বই পড়ি")
+        popup.click("#save")
+        expect(popup.locator("#status")).to_contain_text("Saved here")
+        popup.close()
+        if not i:
+            expect(page.locator("#status")).to_contain_text("1 upload attempt")
+    expect(page.locator("#status")).to_contain_text("Drive access is unavailable")
+    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    assert len(attempts) == 1 and page.evaluate("window.grants") == grants
+    failure = None
+    page.click("#transfer")
+    expect(page.locator("#status")).to_contain_text("exchange verified")
+    expect(page.locator("#summary")).to_contain_text("0 batches waiting")
+    assert len(attempts) == 2 and page.evaluate("window.grants") == grants + 1
+    popup = ctx.new_page()
+    popup.goto(origin)
+    expect(popup.locator("#capture")).to_be_visible()
+    popup.click("#lock")
+    for view in [page, popup]:
+        expect(view.locator("#enter")).to_have_text("Unlock")
+        expect(view.locator("body")).not_to_contain_text("Private course")
+    popup.close()
+    page.close()
+    count = len(requests)
+    for action in ('idle', 'off', 'close'):
+        owner = ctx.new_page()
+        owner.clock.install()
+        owner.goto(origin + "#sync")
+        owner.fill("#password", profile_pass)
+        owner.click("#enter")
+        owner.click("#quickToggle")
+        expect(owner.locator("#quickToggle")).to_have_attribute("aria-pressed", "true")
+        popup = ctx.new_page()
+        popup.goto(origin)
+        expect(popup.locator("#deskTitle")).to_have_text("Quick capture")
+        expect(popup.locator("#save")).to_have_text("Save on this device")
+        if action == 'idle':
+            owner.clock.fast_forward(121000)
+            expect(owner.locator("#enter")).to_have_text("Unlock")
+        elif action == 'off':
+            owner.click("#quickToggle")
+        else:
+            owner.close()
+        expect(popup.locator("#enter")).to_have_text("Unlock")
+        expect(popup.locator("body")).not_to_contain_text("Private course")
+        popup.close()
+        if not owner.is_closed():
+            owner.close()
+    assert len(requests) == count
+    assert not ctx.service_workers
 
 
 def recover_offline_append():
@@ -210,6 +296,11 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     page.click("#transfer")
     expect(page.locator("#status")).to_contain_text("exchange verified")
     expect(page.locator("#threads button")).to_have_count(1)
+    if quick:
+        quick_saves()
+        ctx.close()
+        print(json.dumps(files))
+        sys.exit(0)
     ctx.close()
     if "deleted" in payload:
         recover_offline_append()

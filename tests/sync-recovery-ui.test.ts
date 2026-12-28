@@ -15,6 +15,7 @@ const startFresh = vi.fn(() => ({
   prepare: async () => ({ threads: 1, entries: 1, outgoing: 2, bytes: 200, added: 0, changed: 0, removed: 0, reviews: 0, confirm }),
 }));
 const status = vi.fn();
+const checkHistory = vi.fn(async () => ({ records: 2, batches: 13, bytes: 4600, nextBatches: 1, nextBytes: 900 }));
 const events = new Map<string, (value?: string) => void>();
 
 vi.mock('react-native', () => ({
@@ -38,6 +39,7 @@ vi.mock('@/components/ui/Text', () => ({ Text: 'Text' }));
 vi.mock('@/components/ui/TextInput', () => ({ TextInput: 'Input' }));
 vi.mock('@/components/ui/Button', () => ({ Button: 'Button' }));
 vi.mock('@/lib/sync/pilot', () => ({
+  checkHistory,
   pilotStatus: status, viewRecoveryCode: read, disconnectPilot: disconnect,
   inspectDrive: async () => ({ account: { label: 'Test' }, startFresh }),
   syncNow: async () => ({}),
@@ -69,6 +71,17 @@ afterEach(async () => {
   await act(async () => tree.unmount());
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('only offers the local history check after sync and reports counts without revealing a code', async () => {
+  status.mockResolvedValueOnce({ account: '1234', pending: 0, review: 0, last: 140 });
+  await mount();
+  await tap('Check sync history');
+  expect(alert.mock.lastCall![1]).toContain('13 batches · 5 KB');
+  expect(alert.mock.lastCall![1]).toContain('1 batch · 1 KB');
+  expect(checkHistory).toHaveBeenCalledOnce();
+  expect(read).not.toHaveBeenCalled();
+  expect(content()).not.toContain('Check sync history');
 });
 
 it('hides the code on blur, background, manual dismissal and expiry', async () => {

@@ -55,3 +55,18 @@ it('shows the failing Drive step without exposing response data or writing anyth
     expect(session.usage.uploads).toBe(0);
   }
 });
+
+it('aborts active Drive requests on lock and refuses later requests on that grant', async () => {
+  let calls = 0;
+  const session = new DriveSession('synthetic', async (_, init) => {
+    calls++;
+    return new Promise<Response>((_, reject) => {
+      init!.signal!.addEventListener('abort', () => reject(Error('Stopped')), { once: true });
+    });
+  });
+  const pending = session.account();
+  session.close();
+  await expect(pending).rejects.toThrow();
+  await expect(session.account()).rejects.toThrow('session ended');
+  expect(calls).toBe(1);
+});

@@ -3,6 +3,7 @@ import { reviews } from '../../packages/sync-core/review';
 import { transferLimit } from '../../packages/sync-core/transfer';
 import { backupLimit, previewBackup, pairFile, cleanLink, configured, createLocal, pairing, unlock } from './notebook';
 import { canRead, connect, driveReady, openSync, readPage } from './platform';
+import { hostQuick, joinQuick, supported } from './quick';
 
 const el = id => document.getElementById(id);
 const show = (id, visible) => { el(id).hidden = !visible; };
@@ -14,6 +15,9 @@ let mode = 'local';
 let book, pair, timer, exists, recovery;
 let busy = false;
 let ended = false;
+let stopQuick, guest, grant, pairingGrant;
+let expires = 0;
+let touched = 0;
 
 function message(value, error = false) {
   if (ended) return;
@@ -25,6 +29,11 @@ function message(value, error = false) {
 function clear() {
   ended = true;
   clearTimeout(timer);
+  stopQuick?.();
+  guest?.close();
+  grant?.close();
+  pairingGrant?.close();
+  stopQuick = guest = grant = pairingGrant = undefined;
   book?.close();
   book = pair = recovery = undefined;
   show('restore', false);
@@ -39,8 +48,17 @@ function lock() {
   location.reload();
 }
 function activity() {
+  if (ended) return;
+  if ((guest || stopQuick) && expires && Date.now() >= expires) { lock(); return; }
   clearTimeout(timer);
-  if (book || pair || recovery || el('backupPass').value || el('password').value || el('repeat').value || el('code').value) timer = setTimeout(lock, 120000);
+  if (book || guest || pair || recovery || el('backupPass').value || el('password').value || el('repeat').value || el('code').value) {
+    expires = Date.now() + 120000;
+    timer = setTimeout(lock, 120000);
+    if (guest && Date.now() - touched > 1000) {
+      touched = Date.now();
+      guest.touch();
+    }
+  }
 }
 
 async function run(fn, progress = '') {
@@ -99,22 +117,29 @@ function reader(thread, records) {
   area.focus();
 }
 
-function render(selected = '') {
-  if (ended) return;
-  const view = book.view();
-  const { records, waiting } = view;
+function destinations(records) {
   const recent = new Map();
   for (const record of records) {
     const id = record.entity === 'entry' ? record.data.threadId : record.data.id;
     recent.set(id, Math.max(recent.get(id) || 0, record.data.updatedAt));
   }
-  const threads = records.filter(r => r.entity === 'thread').map(r => r.data)
+  return records.filter(r => r.entity === 'thread').map(r => r.data)
     .sort((a,b) => recent.get(b.id) - recent.get(a.id));
+}
+function options(threads, selected) {
   const destination = el('thread');
   destination.replaceChildren(new Option('New thread', ''));
   for (const thread of threads) destination.add(new Option(thread.title, thread.id));
-  destination.value = selected;
+  destination.value = threads.some(t => t.id === selected) ? selected : '';
   show('titleRow', !destination.value);
+  return destination;
+}
+function render(selected = '') {
+  if (ended) return;
+  const view = book.view();
+  const { records, waiting } = view;
+  const threads = destinations(records);
+  const destination = options(threads, selected);
   const items = reviews(view);
   const flags = items.length;
   show('send', book.pending > 0);
@@ -184,6 +209,8 @@ function opened(next) {
   text('deskTitle', restoring ? 'Local notebook' : tab ? 'Phone sync' : 'Capture');
   if (!tab && book.paired) el('shortcut').append(el('transfer'));
   show('tools', book.paired && tab);
+  show('quickPanel', book.paired && tab && supported);
+  quickHelp();
   el('recent').before(el('status'));
   show('transfer', book.paired && (!tab || driveReady));
   show('files', book.paired && tab);
@@ -193,6 +220,81 @@ function opened(next) {
   text('transfer', tab ? 'Sync now' : 'Open sync tab');
   render();
   message(book.paired && tab && driveReady ? 'Sync now exchanges waiting changes with your private Drive folder.' : '');
+}
+
+function quickHelp() {
+  el('quickToggle').setAttribute('aria-pressed', String(!!stopQuick));
+  text('quickToggle', stopQuick ? 'Turn off Quick capture' : 'Turn on Quick capture');
+  text('quickHelp', 'Anyone using this profile can see thread titles and save from the toolbar while this tab is unlocked. ' +
+    (driveReady ? 'After Sync now, new captures automatically sync to Drive in this session. ' : 'Use encrypted files for phone updates. ') +
+    'Close this tab or lock to end access. Locks after 2 minutes idle.');
+}
+
+async function exchange(session) {
+  const before = session.usage;
+  grant = session;
+  try {
+    await book.sync(session);
+    if (ended) return;
+    render();
+    message('Drive exchange verified. ' + (session.usage.requests - before.requests) + ' Drive requests · ' +
+      (session.usage.uploads - before.uploads) + ' upload attempts. Tap Sync now on Android to receive your captures.');
+  } catch (error) {
+    grant = undefined;
+    session.close();
+    throw error;
+  }
+}
+
+el('quickToggle').onclick = () => run(async () => {
+  if (stopQuick) {
+    stopQuick();
+    grant?.close();
+    stopQuick = grant = undefined;
+  } else {
+    const stop = await hostQuick({
+      current() {
+        if (ended) return false;
+        if (Date.now() >= expires) { lock(); return false; }
+        return !!stopQuick;
+      },
+      touch: activity, lock,
+      list: () => ({
+        threads: destinations(book.view().records).map(({ id, title }) => ({ id, title })),
+        automatic: !!grant,
+      }),
+      async save(input) {
+        if (busy) throw new PilotError('Phone sync is busy. Keep this popup open and retry in a moment.');
+        busy = true;
+        let selected;
+        try { selected = await book.save(input); }
+        finally { busy = false; }
+        if (!ended) {
+          render();
+          if (grant) void run(() => exchange(grant), 'Saved here. Syncing…');
+          else message('Saved here. Sync to send your changes.');
+        }
+        return selected;
+      },
+    });
+    if (ended) { stop(); return; }
+    stopQuick = stop;
+    message(grant ? 'Ready. Toolbar saves will sync to Drive.' :
+      driveReady ? 'Ready for toolbar saves. Choose Sync now to also send each save to Drive.' : 'Ready for toolbar saves.');
+  }
+  quickHelp();
+});
+
+function quickForm({ threads, selected, automatic }) {
+  options(threads, selected);
+  show('desk', true);
+  show('capture', true);
+  show('grab', canRead);
+  show('lock', true);
+  text('deskTitle', 'Quick capture');
+  text('summary', automatic ? 'Saves here first, then syncs to Drive.' : 'Saves here. Send changes in the Phone sync tab.');
+  text('save', automatic ? 'Save and sync' : 'Save on this device');
+  text('footer', 'Close the Phone sync tab or lock to end Quick capture.');
 }
 
 async function gate(target) {
@@ -239,7 +341,16 @@ el('changeFile').onclick = () => run(async () => {
 });
 el('connect').onclick = () => run(async () => {
   if (!tab) { await openSync(); return; }
-  pair = await pairing(await connect());
+  pairingGrant?.close();
+  pairingGrant = await connect();
+  if (ended) { pairingGrant.close(); return; }
+  try { pair = await pairing(pairingGrant); }
+  catch (error) {
+    pairingGrant?.close();
+    pairingGrant = undefined;
+    throw error;
+  }
+  if (ended) return;
   beginPairing(pair.label);
 }, 'Checking Drive…');
 
@@ -326,15 +437,14 @@ el('access').onsubmit = event => {
 el('thread').onchange = () => show('titleRow', !el('thread').value);
 el('transfer').onclick = () => run(async () => {
   if (!tab) { await openSync(); return; }
-  const session = await connect();
-  await book.sync(session);
-  render();
-  message('Drive exchange verified. ' + session.usage.requests + ' Drive requests · ' +
-    session.usage.uploads + ' upload attempts. Tap Sync now on Android to receive your captures.');
+  const session = grant ?? pairingGrant ?? await connect();
+  pairingGrant = undefined;
+  if (ended) session.close();
+  else await exchange(session);
 }, 'Checking Drive…');
 el('local').onclick = () => run(() => gate('local'));
 el('drive').onclick = () => run(() => gate('paired'));
-el('lock').onclick = lock;
+el('lock').onclick = () => guest ? guest.lock() : lock();
 for (const id of ['quote', 'link']) el(id).onclick = () => run(async () => {
   const page = await readPage(id === 'quote');
   const note = el('note');
@@ -349,6 +459,14 @@ el('capture').onsubmit = event => {
   event.preventDefault();
   const input = { parent: el('thread').value, title: el('title').value, note: el('note').value, url: el('url').value };
   void run(async () => {
+    if (guest) {
+      const result = await guest.save(input);
+      if (ended) return;
+      el('capture').reset();
+      quickForm(result);
+      message(result.automatic ? 'Saved here. Check Phone sync for delivery.' : 'Saved here. Open sync to send it.');
+      return;
+    }
     const selected = await book.save(input);
     if (ended) return;
     el('capture').reset();
@@ -360,7 +478,13 @@ for (const name of ['keydown', 'pointerdown', 'input']) document.addEventListene
 window.addEventListener('pagehide', clear);
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 void run(async () => {
-  if (!restoring) return gate(tab || await configured('paired') ? 'paired' : 'local');
+  if (!tab && await configured('paired')) {
+    guest = await joinQuick(lock);
+    if (ended) { guest?.close(); return; }
+    if (guest) return quickForm(guest.initial);
+    return gate('paired');
+  }
+  if (!restoring) return gate(tab ? 'paired' : 'local');
   if (await configured('local')) throw new PilotError('A local notebook already exists. Use a fresh browser profile.');
   show('restore', true);
   show('lock', true);

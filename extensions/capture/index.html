@@ -50,6 +50,10 @@
 <div class="row"><h1 id="deskTitle">Capture</h1><div id="shortcut"></div></div>
 <p id="summary"></p>
 <div id="tools" hidden><button class="primary" id="transfer">Sync now</button>
+<div id="quickPanel" hidden>
+<button id="quickToggle" aria-pressed="false" aria-describedby="quickHelp">Turn on Quick capture</button>
+<p id="quickHelp"></p>
+</div>
 <section id="files" hidden>
 <h2>Encrypted files</h2>
 <p>Import a phone file to receive updates and confirm delivered changes.</p>
@@ -81,6 +85,6 @@
 </details>
 </section>
 <p id="status" tabindex="-1" role="status" aria-atomic="true" aria-live="polite">Opening notebook…</p>
-<footer>Test notes only · Locks on close or after 2 minutes idle</footer>
+<footer id="footer">Test notes only · Locks on close or after 2 minutes idle</footer>
 </main>
 </body></html>

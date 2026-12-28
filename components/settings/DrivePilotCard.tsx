@@ -13,7 +13,7 @@ import { TextInput } from '@/components/ui/TextInput';
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { useThemeColors } from '@/hooks/use-theme';
 import { DriveSession, PilotError } from '@/packages/sync-core/drive-provider';
-import { disconnectPilot, inspectDrive, pausePilot, pilotStatus, phoneFile, previewFile, resolvePilot, syncNow, viewRecoveryCode } from '@/lib/sync/pilot';
+import { checkHistory, disconnectPilot, inspectDrive, pausePilot, pilotStatus, phoneFile, previewFile, resolvePilot, syncNow, viewRecoveryCode } from '@/lib/sync/pilot';
 
 type Setup = Awaited<ReturnType<typeof inspectDrive>>;
 type Preview = Awaited<ReturnType<Setup['prepare']>>;
@@ -237,6 +237,18 @@ export function DrivePilotCard() {
         <Detail>{state.last ? 'Last synced ' + new Date(state.last).toLocaleString() : 'First exchange pending'}</Detail>
         {usage && <Detail>Last sync attempt · {usage.requests} Drive requests · {usage.uploads} upload attempts</Detail>}
         {!state.paused && <Button disabled={blocked || state.locked} onPress={() => run(transfer)}>Sync now</Button>}
+        {!state.locked && !!state.last && !state.pending && !state.dirty && !state.review &&
+          <Button variant="quiet" disabled={blocked} onPress={() => run(async () => {
+            const result = await checkHistory();
+            const size = (n: number, bytes: number) =>
+              n + (n === 1 ? ' batch' : ' batches') + ' · ' + Math.ceil(bytes / 1024) + ' KB';
+            Alert.alert('Sync history verified',
+              'Reopened ' + result.records + (result.records === 1 ? ' record' : ' records') +
+              ' from a temporary encrypted copy on this phone.\n\n' +
+              'Current history · ' + size(result.batches, result.bytes) + '\n' +
+              'Compact copy · ' + size(result.nextBatches, result.nextBytes) + '\n\n' +
+              'This offline check kept all history and made no changes to your devices or Drive.');
+          })}>Check sync history</Button>}
         {!state.paused && !state.locked && <>
           {state.review > 0 && <>
             <Button variant="tonal" disabled={blocked || state.dirty} onPress={() => setReviewing(!reviewing)}>

@@ -78,3 +78,8 @@ input::placeholder,textarea::placeholder{color:var(--sub);opacity:.85}
 #restoreTab{display:block;margin:8px auto 0;font-size:13px}
 #restorePreview{padding:14px;background:var(--card);border:1px solid var(--line);border-radius:16px}
 #restorePreview button{width:100%}
+
+#quickPanel{margin-top:16px;border-block:1px solid var(--line);padding:4px 0}
+#quickPanel p{font-size:13px;margin-top:6px}
+#quickPanel button{background:var(--tint);color:var(--accent);margin:8px 0 2px}
+#quickPanel button[aria-pressed=true]{border-color:var(--accent)}

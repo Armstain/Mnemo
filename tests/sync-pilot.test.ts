@@ -12,7 +12,7 @@ import { hexToBytes } from '@noble/ciphers/utils.js';
 import type { Entry, MnemoItem } from '@/types/mnemo';
 import * as notebook from '@/lib/db';
 import { exportTransfer, readTransfer } from '@/packages/sync-core/transfer';
-import { previewFile, phoneFile, resolvePilot, inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot, viewRecoveryCode } from '@/lib/sync/pilot';
+import { checkHistory, previewFile, phoneFile, resolvePilot, inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot, viewRecoveryCode } from '@/lib/sync/pilot';
 
 const auth = vi.hoisted(() => vi.fn());
 const platform = vi.hoisted(() => ({ OS: 'android', Version: 34 }));
@@ -570,6 +570,28 @@ it('skips unchanged packet bodies in browser sync and checks fallback, tampering
 });
 
 if (process.env.CAPTURE_LAB === '1') {
+  it('pairs the built capture UI for quick note and link saves across popup closes', async () => {
+    const code = await setup();
+    await syncNow(server.session);
+    const files = JSON.parse(execFileSync('python3', ['tests/fixtures/capture-pair.py'], {
+      encoding: 'utf8', timeout: 150000,
+      input: JSON.stringify({ account: server.options.account, code, files: server.files, quick: true }),
+    }));
+    expect(JSON.stringify(files)).not.toContain('Quick note');
+    expect(JSON.stringify(files)).not.toContain('example.org');
+    server.files.push(...files.slice(server.files.length));
+    const incoming = await syncNow(server.session);
+    expect(incoming.added).toBe(2);
+    await incoming.apply!();
+    expect((await syncNow(server.session)).apply).toBeUndefined();
+    const entries = await notebook.getAllEntries();
+    expect(entries).toHaveLength(3);
+    expect(entries.flatMap(n => n.blocks)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'text', markdown: 'Quick note · বই পড়ি' }),
+      expect.objectContaining({ kind: 'link', url: 'https://example.org/article' }),
+    ]));
+  }, 160000);
+
   it('pairs the built capture UI and restores an offline append after phone deletion exactly once', async () => {
     const code = await setup();
     await syncNow(server.session);
@@ -857,3 +879,25 @@ if (process.env.CAPTURE_PREVIOUS) {
     expect(JSON.stringify(records)).not.toContain('Local-only draft');
   }, 135000);
 }
+
+it('rehearses an independent compact notebook offline without changing Drive, SQLite or saved secrets', async () => {
+  await setup();
+  await syncNow(server.session);
+  for (let i = 0; i < 12; i++) {
+    await notebook.updatePartialItem('thread', { title: 'বাংলা ' + i, updatedAt: i + 100 });
+  }
+  await expect(checkHistory()).rejects.toThrow('waiting');
+  await syncNow(server.session);
+  const before = () => JSON.stringify([
+    [...keys], server.files, server.session.usage,
+    db.prepare('SELECT * FROM pilot_profile').all(), db.prepare('SELECT * FROM sync_journals').all(),
+  ]);
+  const original = before();
+  server.options.offline = true;
+  const stats = await checkHistory();
+  expect(stats).toMatchObject({ records: 2, writers: 1, batches: 13, nextBatches: 1 });
+  expect(stats.nextBytes).toBeLessThan(stats.bytes);
+  expect(before()).toEqual(original);
+  expect((await notebook.getAllItems())[0]).toMatchObject({ title: 'বাংলা 11', dueDate: 999 });
+  expect(auth).not.toHaveBeenCalled();
+});

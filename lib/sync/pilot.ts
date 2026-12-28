@@ -16,6 +16,7 @@ import { DriveSession, PilotError, type Account } from '@/packages/sync-core/dri
 import { createVault, normalizeCode, parseEnvelope, recoverVault, type Envelope } from '@/packages/sync-core/vault';
 import { exportTransfer, readTransfer } from '@/packages/sync-core/transfer';
 import { choose, reviews } from '@/packages/sync-core/review';
+import { makeSnapshot, rehearseSnapshot } from '@/packages/sync-core/snapshot';
 import type { Change } from './local-changes';
 import { changesFor, project, toRows, type Rows } from './projection';
 
@@ -107,6 +108,39 @@ export function pausePilot(paused: boolean) {
   return pilotTransaction(async db => {
     await db.runAsync('UPDATE pilot_profile SET paused=? WHERE slot=1', Number(paused));
   });
+}
+
+// A local, read-only exercise. Hold the SQLite transaction only while taking
+// a consistent copy. Do not block edits or contact Drive during verification.
+export async function checkHistory() {
+  const { checkpoint, account, vault, rows } = await pilotTransaction(async (db, read) => {
+    const p = await profile(db);
+    if (!p || !p.last || p.dirty) throw new PilotError('Finish syncing before checking history.');
+    const vault = await unlock(p);
+    const checkpoint = await (await journal(db, p.device, vault)).read();
+    if (!checkpoint || checkpoint.pending.length) throw new PilotError('Sync waiting changes first.');
+    const rows = await read();
+    checkRows(rows);
+    return { checkpoint, account: p.account, vault, rows };
+  });
+  try {
+    const next = createVault(account, random);
+    const snapshot = await makeSnapshot(vault, next.vault, checkpoint, random);
+    const recovered = recoverVault(next.header, account, next.code);
+    const result = await rehearseSnapshot(recovered, snapshot, checkpoint, random, records => {
+      if (changesFor(records, rows).length) throw stale();
+    });
+    await pilotTransaction(async (db, read) => {
+      const p = await profile(db);
+      if (!p || p.device !== checkpoint.device || p.dirty ||
+          (await (await sqliteSlot(db, p.device)).load())?.revision !== checkpoint.revision ||
+          JSON.stringify(await read()) !== JSON.stringify(rows)) throw stale();
+    });
+    return result;
+  } catch (error) {
+    if (error instanceof PilotError) throw error;
+    throw new PilotError('Could not verify the compact copy. Sync and review changes first. Your history is unchanged.');
+  }
 }
 
 // Only the explicit reveal action reads this entry. No device prompt or

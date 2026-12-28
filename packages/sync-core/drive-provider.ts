@@ -28,8 +28,16 @@ export class DriveSession {
 
   constructor(private token: string, private transport: typeof fetch = globalThis.fetch.bind(globalThis)) {}
 
+  private readonly active = new Set<AbortController>();
+  close() {
+    this.token = '';
+    for (const controller of this.active) controller.abort();
+  }
+
   private async request(path: string, body?: string) {
+    if (!this.token) throw new PilotError('Drive session ended. Reconnect to sync.');
     const controller = new AbortController();
+    this.active.add(controller);
     const timeout = setTimeout(() => controller.abort(), 25000);
     try {
       this.requests++;
@@ -66,7 +74,10 @@ export class DriveSession {
     } catch (e) {
       if (e instanceof PilotError || e instanceof ExpiredCursor) throw e;
       throw new PilotError('Couldn’t reach Drive. Check your connection, then retry. Local changes are safe.');
-    } finally { clearTimeout(timeout); }
+    } finally {
+      this.active.delete(controller);
+      clearTimeout(timeout);
+    }
   }
 
   // Drive responses may include private data. Only show known stages to the user.

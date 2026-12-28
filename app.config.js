@@ -2,7 +2,7 @@
 // Local builds opt in explicitly. Keep the normal app and its storage untouched.
 module.exports = ({ config }) => {
   const pilot = process.env.MNEMO_DRIVE_PILOT === '1' ||
-    (['refs/heads/codex/mnemo-sync-phase3', 'refs/heads/codex/mnemo-sync-phase4-5', 'refs/heads/codex/mnemo-sync-phase5'].includes(process.env.GITHUB_REF) && process.env.GITHUB_WORKFLOW === 'Build APK');
+    (['refs/heads/codex/mnemo-sync-phase3', 'refs/heads/codex/mnemo-sync-phase4-5', 'refs/heads/codex/mnemo-sync-phase5', 'refs/heads/codex/mnemo-sync-phase6'].includes(process.env.GITHUB_REF) && process.env.GITHUB_WORKFLOW === 'Build APK');
   if (pilot) {
     return {
       ...config,
