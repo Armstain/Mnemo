@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, View } from 'react-native';
 import { requireNativeModule } from 'expo';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import * as DocumentPicker from 'expo-document-picker';
+import { transferLimit } from '@/packages/sync-core/transfer';
 import { Button } from '@/components/ui/Button';
 import { Surface } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
@@ -8,7 +12,7 @@ import { TextInput } from '@/components/ui/TextInput';
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { useThemeColors } from '@/hooks/use-theme';
 import { DriveSession, PilotError } from '@/packages/sync-core/drive-provider';
-import { disconnectPilot, inspectDrive, pausePilot, pilotStatus, syncNow } from '@/lib/sync/pilot';
+import { disconnectPilot, inspectDrive, pausePilot, pilotStatus, phoneFile, previewFile, resolvePilot, syncNow } from '@/lib/sync/pilot';
 
 type Setup = Awaited<ReturnType<typeof inspectDrive>>;
 type Preview = Awaited<ReturnType<Setup['prepare']>>;
@@ -35,7 +39,7 @@ function Counts({ data }: { data: Incoming | Preview }) {
       <Detail>{data.added} new · {data.matching} matching · {data.changed} updated</Detail>
       <Detail>{data.removed} removed · {data.reviews} to review</Detail>
       {data.removed > 0 && <Detail>Applying this will remove records deleted on another device. Back up first.</Detail>}
-      {data.reviews > 0 && <Detail>Competing versions stay in the encrypted history. This pilot can’t resolve them here yet.</Detail>}
+      {data.reviews > 0 && <Detail>Competing versions stay in the encrypted history. Review them after applying.</Detail>}
     </Surface>
   );
 }
@@ -51,6 +55,8 @@ export function DrivePilotCard() {
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [message, setMessage] = useState('');
+  const [files, setFiles] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [hide, setHide] = useState(false);
   useEffect(() => {
     pilotStatus().then(setState).catch(() => setMessage('Unable to read sync settings. Reopen Settings to retry.'));
@@ -60,6 +66,7 @@ export function DrivePilotCard() {
 
   function reset() {
     setInput('');
+    setReviewing(false);
     setSetup(undefined);
     setPreview(undefined);
     setIncoming(undefined);
@@ -159,6 +166,59 @@ export function DrivePilotCard() {
           state.dirty ? 'Saved on this phone. Changes need another check.' : state.pending + ' batches waiting · ' + state.review + ' to review'}</Detail>
         <Detail>{state.last ? 'Last synced ' + new Date(state.last).toLocaleString() : 'First exchange pending'}</Detail>
         {!state.paused && <Button disabled={blocked || state.locked} onPress={() => run(transfer)}>Sync now</Button>}
+        {!state.paused && !state.locked && <>
+          {state.review > 0 && <>
+            <Button variant="tonal" disabled={blocked || state.dirty} onPress={() => setReviewing(!reviewing)}>
+              {reviewing ? 'Hide changes' : 'Review changes'}
+            </Button>
+            {reviewing && !hide && state.choices.map(review => (
+              <Surface key={review.choices[0].id} tone="lowest" className="rounded-md p-4 gap-3">
+                <Text className="font-sans-semi text-fg">{review.title}</Text>
+                <Detail>{review.reason}</Detail>
+                {review.choices.map(choice => <View key={choice.id} className="gap-2">
+                  <Detail>{choice.detail}</Detail>
+                  <Button disabled={blocked || state.dirty} variant="tonal" onPress={() =>
+                    Alert.alert(choice.label + '?', 'This choice will be sent on the next sync.', [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Apply', onPress: () => run(async () => {
+                        await resolvePilot(choice.id);
+                        reloadAfterSync();
+                        setMessage('Saved on this phone. Sync to share the change.');
+                      }) },
+                    ])}>{choice.label}</Button>
+                </View>)}
+              </Surface>
+            ))}
+          </>}
+          <Button variant="tonal" disabled={blocked} onPress={() => setFiles(!files)}>
+            {files ? 'Hide file exchange' : 'Exchange with a browser'}
+          </Button>
+          {files && <>
+            <Detail>Sync first, then share the phone file with your browser. It contains encrypted history and account IDs. Keep your recovery code separate.</Detail>
+            <Button variant="quiet" disabled={blocked || !!state.pending || state.dirty || !state.last}
+              onPress={() => run(async () => {
+                const raw = await phoneFile();
+                const file = new File(Paths.cache, 'mnemo-phone.json');
+                file.create({ overwrite: true });
+                file.write(raw);
+                await Sharing.shareAsync(file.uri, { mimeType: 'application/json' });
+              })}>Export phone file</Button>
+            <Detail>Import the return file here, sync to Drive, then send a fresh phone file back to confirm delivery.</Detail>
+            <Button variant="quiet" disabled={blocked} onPress={() => run(async () => {
+              const result = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+              if (result.canceled) return;
+              const file = new File(result.assets[0].uri);
+              try {
+                if (!file.size || file.size > transferLimit) throw new PilotError('Choose a small Mnemo browser file.');
+                const next = await previewFile(await file.text());
+                if (next.apply) setIncoming(next);
+                else setMessage('This file is already on your phone.');
+              } finally {
+                if (file.uri.startsWith(Paths.cache.uri + '/') && file.exists) file.delete();
+              }
+            })}>Import browser file</Button>
+          </>}
+        </>}
         <Button disabled={busy} variant="tonal" onPress={() => run(() => pausePilot(!state.paused))}>
           {state.paused ? 'Resume sync' : 'Pause sync'}
         </Button>

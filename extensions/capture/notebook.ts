@@ -144,7 +144,7 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
     view: () => replica.view(),
     async save(input: Parameters<typeof capture>[0]) {
       const { id, edits } = capture(input, Date.now());
-      if (replica.view().records.length + edits.length > 120) throw new PilotError('This test notebook has a 120-record limit.');
+      if (replica.recordCount + edits.length > 120) throw new PilotError('This test notebook has a 120-record limit.');
       await replica.save(edits);
       return id;
     },
@@ -160,7 +160,7 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
       await fresh();
       const pending = new Set(current.pending);
       const confirmed = current.packets.filter(p => !pending.has(p.id));
-      await replica.sync(session.provider(connection.account, connection.header, confirmed, true));
+      await replica.sync(session.provider(connection.account, connection.header, confirmed, 'changes'));
       await fresh();
       if (replica.view().waiting.length) throw new PilotError('Waiting for earlier updates. Sync the other device first.');
     },

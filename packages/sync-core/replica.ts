@@ -6,6 +6,7 @@ import { replay, type View } from './replay';
 
 export type Scope = Pick<Vault, 'id' | 'epoch'>;
 export interface Provider {
+  readonly caughtUpOnRead?: boolean;
   // Adapters check the expected vault on EVERY request, including retries.
   read(scope: Scope, cursor: string | null): Promise<{ packets: Packet[]; cursor: string; more: boolean }>;
   put(scope: Scope, packet: Packet): Promise<Packet>;
@@ -19,6 +20,7 @@ export interface Checkpoint {
   device: string;
   packets: Packet[];
   pending: string[];
+  relay?: string[];
   cursor: string | null;
 }
 
@@ -48,7 +50,10 @@ function decode(vault: Vault, checkpoint: Checkpoint) {
     if (batches.has(packet.id)) throw Error('Duplicate journal packet');
     batches.set(packet.id, openBatch(vault, packet));
   }
-  if (pending.some(id => batches.get(id)?.author !== checkpoint.device) || new Set(pending).size !== pending.length) {
+  const relay = new Set(checkpoint.relay);
+  if ([...relay].some(id => !pending.includes(id)) ||
+      pending.some(id => !batches.has(id) || (!relay.has(id) && batches.get(id)?.author !== checkpoint.device)) ||
+      new Set(pending).size !== pending.length) {
     throw Error('Invalid outgoing journal');
   }
   return batches;
@@ -103,6 +108,8 @@ export class Replica {
   }
 
   view(): View { return clone(this.state); }
+  get recordCount() { return this.state.records.length; }
+  recordsFor(keys: Set<string>) { return clone(this.state.records.filter(r => keys.has(recordKey(r)))); }
   get pending() { return this.checkpoint.pending.length; }
 
   // Retired devices may review unsent records locally. They must never reuse
@@ -133,7 +140,11 @@ export class Replica {
   }
 
   private async commit(next: Checkpoint, batches: Map<string, Batch>) {
-    const state = replay([...batches.values()]);
+    const state = batches === this.batches ? this.state : replay([...batches.values()]);
+    if (next.relay) {
+      next.relay = next.relay.filter(id => next.pending.includes(id));
+      if (!next.relay.length) delete next.relay;
+    }
     next.revision = this.checkpoint.revision + 1;
     await this.journal.replace(this.checkpoint.revision, next);
     this.checkpoint = next;
@@ -192,6 +203,37 @@ export class Replica {
     return id;
   }
 
+  // Explicit exchange only. A phone file contains Drive-confirmed history.
+  // A browser file contains unconfirmed edits the phone must relay to Drive.
+  importTransfer(packets: Packet[], from: 'phone' | 'browser') {
+    const input = packets.map(copy);
+    return this.atomic(async () => {
+      const batches = new Map(this.batches);
+      const stored = new Map(this.checkpoint.packets.map(p => [p.id, p]));
+      const pending = new Set(this.checkpoint.pending);
+      const relay = new Set(this.checkpoint.relay);
+      for (const packet of input) {
+        const prior = stored.get(packet.id);
+        if (prior && !equalBytes(prior.bytes, packet.bytes)) throw Error('Conflicting packet identity');
+        if (!prior) {
+          const batch = openBatch(this.vault, packet);
+          if (batch.author === this.checkpoint.device) throw Error('Unexpected device history');
+          batches.set(packet.id, batch);
+          stored.set(packet.id, packet);
+          if (from === 'browser') {
+            pending.add(packet.id);
+            relay.add(packet.id);
+          }
+        }
+        if (from === 'phone') pending.delete(packet.id);
+      }
+      if (stored.size === this.batches.size && this.pending === pending.size) return;
+      if (stored.size > 128 || replay([...batches.values()]).waiting.length) throw Error('Missing or excessive history');
+      await this.commit({ ...this.checkpoint, packets: [...stored.values()], pending: [...pending],
+        relay: [...relay], cursor: null }, batches);
+    });
+  }
+
   private async pull(provider: Provider) {
     let cursor = this.checkpoint.cursor;
     let rescanned = false;
@@ -213,6 +255,7 @@ export class Replica {
       }
       const received = page.packets.map(copy);
       await this.atomic(async () => {
+        if (!received.length && this.checkpoint.cursor === page.cursor) return;
         const batches = new Map(this.batches);
         const packets = new Map(this.checkpoint.packets.map(p => [p.id, p]));
         const pending = new Set(this.checkpoint.pending);
@@ -226,8 +269,10 @@ export class Replica {
           }
           pending.delete(packet.id);
         }
-        if (!received.length && this.checkpoint.cursor === page.cursor) return;
-        await this.commit({ ...this.checkpoint, cursor: page.cursor, packets: [...packets.values()], pending: [...pending] }, batches);
+        const added = batches.size !== this.batches.size;
+        if (!added && pending.size === this.pending && this.checkpoint.cursor === page.cursor) return;
+        await this.commit({ ...this.checkpoint, cursor: page.cursor, packets: [...packets.values()], pending: [...pending] },
+          added ? batches : this.batches);
       });
       cursor = page.cursor;
       if (!page.more) return;
@@ -237,6 +282,7 @@ export class Replica {
 
   private async exchange(provider: Provider) {
     await this.pull(provider);
+    if (provider.caughtUpOnRead && !this.pending) return;
     for (const id of this.checkpoint.pending) {
       const packet = this.checkpoint.packets.find(p => p.id === id)!;
       const receipt = await provider.put(scopeOf(this.vault), copy(packet));

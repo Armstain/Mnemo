@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, equalBytes, hexToBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { MAX_PACKET, type Packet } from './batch';
-import type { Provider, Scope } from './replica';
+import { ExpiredCursor, type Provider, type Scope } from './replica';
 import { parseEnvelope, type Envelope } from './vault';
 
 const root = 'https://www.googleapis.com';
@@ -29,6 +29,7 @@ export class DriveSession {
         headers: { Authorization: 'Bearer ' + this.token,
           ...(body ? { 'Content-Type': 'multipart/related; boundary=mnemo_pilot_boundary' } : {}) },
       });
+      if (response.status === 410 && path.startsWith(api + '/changes?')) throw new ExpiredCursor();
       if (response.status === 401 || response.status === 403) {
         throw new PilotError('Drive access is unavailable. Reconnect the original Google account and retry.');
       }
@@ -39,7 +40,7 @@ export class DriveSession {
       if (!response.ok) throw new PilotError('Drive could not finish the request. Check storage and access.');
       return await response.text();
     } catch (e) {
-      if (e instanceof PilotError) throw e;
+      if (e instanceof PilotError || e instanceof ExpiredCursor) throw e;
       throw new PilotError('Couldn’t reach Drive. Check your connection, then retry. Local changes are safe.');
     } finally { clearTimeout(timeout); }
   }
@@ -110,9 +111,61 @@ export class DriveSession {
     }
   }
 
+  private async delta(prefix: string, cursor: string | null, verifyCurrentHeader: () => Promise<void>) {
+    const token = (value: unknown): string => {
+      if (typeof value !== 'string' || !value.length || value.length > 4000) throw Error('Invalid Drive cursor');
+      return value;
+    };
+    const saved = cursor?.match(/^drive1:(\d+):(.+)$/);
+    const now = Date.now();
+    const lastScan = Number(saved?.[1]);
+    // Get a token BEFORE listing. A concurrent upload will appear in the
+    // subsequent feed, even if it landed between two listing pages.
+    let scan = !saved || now < lastScan || now - lastScan >= 86400000;
+    let page = scan ? token(JSON.parse(await this.request(api + '/changes/startPageToken')).startPageToken)
+      : token(saved![2]);
+    const listed = scan ? await this.list(prefix, true) : [];
+    const files = new Map(listed.map(f => [f.id, f]));
+    let reconcile = false;
+    for (let i = 0; i < 20; i++) {
+      const query = '?spaces=appDataFolder&includeRemoved=true&pageSize=100&fields=' +
+        'nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,trashed,size,sha256Checksum))&pageToken=';
+      const data = JSON.parse(await this.request(api + '/changes' + query + encode(page)));
+      if (!Array.isArray(data.changes)) throw Error('Incomplete change feed');
+      for (const change of data.changes) {
+        const f = change.file;
+        if (change.removed || !f || f.trashed || typeof f.name !== 'string' || !f.name.startsWith(prefix)) {
+          // Removals need not include the old file name. A rename out of
+          // our namespace is equally ambiguous. Never translate it to a delete.
+          reconcile = true;
+          continue;
+        }
+        if (!safeId.test(f.id) || typeof f.id !== 'string' || f.id !== change.fileId ||
+            !Number.isSafeInteger(Number(f.size)) || Number(f.size) < 1) throw Error('Invalid Drive change');
+        files.set(f.id, f);
+        if (files.size > 256) throw Error('Too many changes');
+      }
+      if (data.nextPageToken) {
+        const next = token(data.nextPageToken);
+        if (next === page) throw Error('Stalled Drive change feed');
+        page = next;
+        continue;
+      }
+      const end = token(data.newStartPageToken);
+      if (reconcile) {
+        await verifyCurrentHeader();
+        scan = true;
+      }
+      return { files: reconcile ? await this.list(prefix, true) : [...files.values()], scan,
+        cursor: 'drive1:' + (scan ? now : lastScan) + ':' + end };
+    }
+    if (!scan) throw new ExpiredCursor();
+    throw new PilotError('Drive history needs a fresh scan. Retry sync.');
+  }
+
   // One immutable bearer token for this session. A new grant must start over
   // with account + header verification. Never refresh mid-transfer.
-  provider(account: string, header: Envelope, confirmed: Packet[], incremental = false): Provider {
+  provider(account: string, header: Envelope, confirmed: Packet[], incremental: boolean | 'changes' = false): Provider {
     const prefix = 'mnemo-b1-' + header.id + '-';
     const known = new Map(confirmed.map(p => [p.id, p]));
     // The browser already authenticated its local packets on unlock. Drive
@@ -141,11 +194,13 @@ export class DriveSession {
     };
     const changed = () => new PilotError('Drive history is missing or different. Sync stopped to protect your notes.');
     return {
-      // Bounded full scans avoid relying on a changes cursor for rollback
-      // detection. The second scan after writes also catches racing uploads.
-      read: async scope => {
+      caughtUpOnRead: incremental === 'changes',
+      read: async (scope, cursor) => {
         await check(scope);
-        const files = await this.list(prefix, true);
+        const page = incremental === 'changes'
+          ? await this.delta(prefix, cursor, () => this.verify(account, header))
+          : { files: await this.list(prefix, true), cursor: 'full-v1', scan: true };
+        const { files } = page;
         if (files.reduce((n,f) => n + Number(f.size), 0) > 16 * 1024 * 1024) throw Error('Pilot history full');
         const received = new Map<string, Packet>();
         for (const file of files) {
@@ -155,11 +210,13 @@ export class DriveSession {
           if (old && !equalBytes(old.bytes, p.bytes)) throw changed();
           received.set(p.id, p);
         }
-        for (const id of known.keys()) if (!received.has(id)) throw changed();
+        if (page.scan) {
+          for (const id of known.keys()) if (!received.has(id)) throw changed();
+        }
         const packets = [...received.values()].filter(p => !incremental || !known.has(p.id));
         for (const p of received.values()) known.set(p.id, p);
         if (known.size > 128) throw new PilotError('This pilot supports up to 128 batches. Export a backup.');
-        return { packets, cursor: 'full-v1', more: false };
+        return { packets, cursor: page.cursor, more: false };
       },
       put: async (scope, packet) => {
         await check(scope);

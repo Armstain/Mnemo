@@ -11,6 +11,8 @@ import { difference, recordKey } from '@/packages/sync-core/fields';
 import { encodeRecord } from '@/packages/sync-core/notebook';
 import { DriveSession, PilotError, type Account } from '@/packages/sync-core/drive-provider';
 import { createVault, normalizeCode, parseEnvelope, recoverVault, type Envelope } from '@/packages/sync-core/vault';
+import { exportTransfer, readTransfer } from '@/packages/sync-core/transfer';
+import { choose, reviews } from '@/packages/sync-core/review';
 import type { Change } from './local-changes';
 import { changesFor, project, toRows, type Rows } from './projection';
 
@@ -35,7 +37,7 @@ async function unlock(p: Profile): Promise<Vault> {
 }
 async function journal(db: SQLiteDatabase, device: string, vault: Vault) {
   const slot = await sqliteSlot(db, device);
-  return encryptedJournal({
+  const storage = encryptedJournal({
     load: slot.load,
     async swap(expected, value) {
       // Stay inside Android CursorWindow for this single-row test journal.
@@ -43,6 +45,15 @@ async function journal(db: SQLiteDatabase, device: string, vault: Vault) {
       await slot.swap(expected, value);
     },
   }, vault, device, random);
+  // Scope the cache to this one SQLite transaction, never across commands.
+  let cached: Checkpoint | undefined;
+  return {
+    async read() { return cached ??= await storage.read(); },
+    async replace(expected: number, next: Checkpoint) {
+      await storage.replace(expected, next);
+      cached = next;
+    },
+  };
 }
 
 // Called on the same connection inside the original notebook transaction.
@@ -57,7 +68,8 @@ export async function stagePilotChanges(db: SQLiteDatabase, device: string, chan
     const store = await journal(db, device, vault);
     if (!await store.read()) throw Error('Missing journal');
     const replica = await Replica.open(vault, device, store, random);
-    const edits = changesFor(replica.view().records, rows, changes);
+    const keys = new Set(changes.map(c => c.entity + '/' + c.id));
+    const edits = changesFor(replica.recordsFor(keys), rows, changes);
     if (edits.length) await replica.save(edits);
   } catch {
     await db.runAsync('UPDATE pilot_profile SET dirty=1 WHERE slot=1');
@@ -74,11 +86,11 @@ export function pilotStatus() {
       const store = await journal(db, p.device, vault);
       if (!await store.read()) throw Error();
       const replica = await Replica.open(vault, p.device, store, random);
-      const view = replica.view();
+      const choices = reviews(replica.view());
       return { ...base, pending: replica.pending, locked: false,
-        review: view.conflicts.length + view.recovered.length + view.reviewClosed.length };
+        choices, review: choices.length };
     } catch {
-      return { ...base, locked: true, pending: 0, review: 0 };
+      return { ...base, locked: true, pending: 0, review: 0, choices: [] };
     }
   });
 }
@@ -137,7 +149,7 @@ function preview(rows: Rows, replica: Replica) {
   return {
     rows: next, removed: removed.length, changed: changed.length,
     added: current.size - prior.length + removed.length, matching: prior.length - changed.length - removed.length,
-    reviews: view.conflicts.length + view.recovered.length + view.reviewClosed.length,
+    reviews: reviews(view).length,
   };
 }
 
@@ -220,7 +232,38 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
 
 // Network exchange runs on a detached snapshot. Compare versions and local
 // rows again before applying results, including after user review.
-async function exchange(session: DriveSession) {
+export function phoneFile() {
+  return pilotTransaction(async (db, read) => {
+    const p = await profile(db);
+    if (!p || p.paused || p.dirty || !p.last) throw new PilotError('Sync with Drive before exporting.');
+    const rows = await read();
+    checkRows(rows);
+    const vault = await unlock(p);
+    const store = await journal(db, p.device, vault);
+    const checkpoint = await store.read();
+    if (!checkpoint || checkpoint.pending.length) throw new PilotError('Upload waiting changes first.');
+    const replica = await Replica.open(vault, p.device, store, random);
+    if (changesFor(replica.view().records, rows).length) throw stale();
+    return exportTransfer('phone', { account: p.account, header: parseEnvelope(p.header) }, vault, checkpoint.packets);
+  });
+}
+
+export function resolvePilot(id: string) {
+  return pilotTransaction(async (db, read, apply) => {
+    const p = await profile(db);
+    if (!p || p.dirty || p.paused) throw stale();
+    const rows = await read();
+    checkRows(rows);
+    const vault = await unlock(p);
+    const replica = await Replica.open(vault, p.device, await journal(db, p.device, vault), random);
+    if (changesFor(replica.view().records, rows).length) throw stale();
+    await choose(replica, id);
+    await apply(preview(rows, replica).rows);
+  });
+}
+
+export const previewFile = (raw: string) => exchange(raw);
+async function exchange(session: DriveSession | string) {
   const { p, rows, vault, checkpoint } = await pilotTransaction(async (db, read) => {
     const p = await profile(db);
     if (!p || p.paused) throw new PilotError('Resume sync before connecting.');
@@ -237,8 +280,14 @@ async function exchange(session: DriveSession) {
   });
   const store = memory(checkpoint);
   const replica = await Replica.open(vault, p.device, store, random);
-  const confirmed = checkpoint.packets.filter(packet => !checkpoint.pending.includes(packet.id));
-  await replica.sync(session.provider(p.account, parseEnvelope(p.header), confirmed));
+  const header = parseEnvelope(p.header);
+  if (typeof session === 'string') {
+    const { packets } = readTransfer(session, 'browser', { connection: { account: p.account, header }, vault });
+    await replica.importTransfer(packets, 'browser');
+  } else {
+    const confirmed = checkpoint.packets.filter(packet => !checkpoint.pending.includes(packet.id));
+    await replica.sync(session.provider(p.account, header, confirmed, 'changes'));
+  }
   const result = (await store.read())!;
   const { rows: next, ...summary } = preview(rows, replica);
   const incoming = summary.added + summary.changed + summary.removed;
@@ -249,13 +298,14 @@ async function exchange(session: DriveSession) {
           JSON.stringify(rows) !== JSON.stringify(await read())) throw stale();
       const saved = await journal(db, p.device, vault);
       if ((await saved.read())?.revision !== checkpoint.revision) throw stale();
-      await saved.replace(checkpoint.revision, { ...result, revision: checkpoint.revision + 1 });
+      if (result !== checkpoint) await saved.replace(checkpoint.revision, { ...result, revision: checkpoint.revision + 1 });
       if (incoming) await apply(next);
-      await db.runAsync('UPDATE pilot_profile SET last=? WHERE slot=1', Date.now());
+      if (typeof session !== 'string') await db.runAsync('UPDATE pilot_profile SET last=? WHERE slot=1', Date.now());
     });
   };
-  if (!incoming) await applyChanges();
-  return { ...summary, apply: incoming ? applyChanges : undefined };
+  const needsPreview = incoming || (typeof session === 'string' && result !== checkpoint);
+  if (!needsPreview) await applyChanges();
+  return { ...summary, apply: needsPreview ? applyChanges : undefined };
 }
 
 let active: ReturnType<typeof exchange> | undefined;

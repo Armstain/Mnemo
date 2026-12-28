@@ -11,7 +11,8 @@ import { parseEnvelope, recoverVault } from '@/packages/sync-core/vault';
 import { hexToBytes } from '@noble/ciphers/utils.js';
 import type { Entry, MnemoItem } from '@/types/mnemo';
 import * as notebook from '@/lib/db';
-import { inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot } from '@/lib/sync/pilot';
+import { exportTransfer, readTransfer } from '@/packages/sync-core/transfer';
+import { previewFile, phoneFile, resolvePilot, inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot } from '@/lib/sync/pilot';
 
 let db: DatabaseSync;
 const keys = new Map<string, string>();
@@ -36,7 +37,8 @@ vi.mock('expo-sqlite', () => ({
 const json = (value: unknown) => new Response(JSON.stringify(value));
 function drive() {
   const files: { name: string; id: string; body: string }[] = [];
-  const options = { checksums: true, reads: 0, account: '12345678', status: 0, offline: false, timeout: false, incomplete: false };
+  const snapshots = new Map<string, Map<string,string>>();
+  const options = { lists: 0, feed: 0, expire: false, invalid: false, checksums: true, reads: 0, account: '12345678', status: 0, offline: false, timeout: false, incomplete: false };
   const transport: typeof fetch = async (input, init) => {
     if (options.offline) throw Error('offline');
     if (options.status) return new Response(null, { status: options.status, headers: { 'Retry-After': '30' } });
@@ -45,11 +47,34 @@ function drive() {
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer lab');
     const params = url.searchParams;
     if (url.pathname === '/drive/v3/about') return json({ user: { permissionId: options.account } });
+    const snapshot = () => {
+      const map = new Map(files.map(f => [f.id, f.name + f.body]));
+      const id = createHash('sha256').update(JSON.stringify([...map])).digest('hex');
+      snapshots.set(id, map);
+      return id;
+    };
+    if (url.pathname === '/drive/v3/changes/startPageToken') return json({ startPageToken: snapshot() });
+    if (url.pathname === '/drive/v3/changes') {
+      options.feed++;
+      expect(params.get('spaces')).toBe('appDataFolder');
+      if (options.expire) {
+        options.expire = false;
+        return new Response(null, { status: 410 });
+      }
+      if (options.invalid) return json({ changes: [] });
+      const previous = snapshots.get(params.get('pageToken')!)!;
+      const changes: unknown[] = files.filter(f => previous.get(f.id) !== f.name + f.body)
+        .map(f => ({ fileId: f.id, file: { id: f.id, name: f.name, size: String(f.body.length),
+          sha256Checksum: createHash('sha256').update(f.body).digest('hex') } }));
+      for (const id of previous.keys()) if (!files.some(f => f.id === id)) changes.push({ fileId: id, removed: true });
+      return json({ changes, newStartPageToken: snapshot() });
+    }
     if (url.pathname === '/drive/v3/files') {
       expect(params.get('spaces')).toBe('appDataFolder');
       if (!params.get('pageToken')) return json({ files: [], nextPageToken: '2+3' });
       expect(params.get('pageToken')).toBe('2+3');
       const [, op, name] = params.get('q')!.match(/^trashed = false and name (=|contains) '([a-z0-9-]+)'$/)!;
+      if (op === 'contains') options.lists++;
       return json({ incompleteSearch: options.incomplete,
         files: files.filter(f => op === '=' ? f.name === name : f.name.startsWith(name))
           .map(f => ({ id: f.id, name: f.name, size: String(f.body.length),
@@ -348,7 +373,15 @@ it('re-pairs differing notebooks with a conflict and never silently chooses the 
   const { replica } = await peer(code);
   const [conflict] = replica.view().conflicts;
   expect(conflict.alternatives.map(a => a.value).sort()).toEqual(['Offline version', 'Private course']);
-  expect((await pilotStatus())?.review).toBe(1);
+  const status = await pilotStatus();
+  expect(status?.review).toBe(1);
+  const id = status!.choices[0].choices.find(c => c.detail === 'Offline version')!.id;
+  await resolvePilot(id);
+  await expect(resolvePilot(id)).rejects.toThrow('Review changed');
+  await syncNow(server.session);
+  const remote = (await peer(code)).replica.view();
+  expect(remote.conflicts).toEqual([]);
+  expect(remote.records).toContainEqual(expect.objectContaining({ data: expect.objectContaining({ title: 'Offline version' }) }));
 });
 
 it('keeps a text-only vault unmodified on unsupported attachments or a missing header at setup', async () => {
@@ -410,3 +443,73 @@ if (process.env.CAPTURE_LAB === '1') {
     ]);
   }, 110000);
 }
+
+it('persists the feed cursor, avoids idle scans and rescans once on expiry', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const { options } = server;
+  options.lists = options.feed = options.reads = 0;
+  const rev = () => db.prepare('SELECT revision FROM sync_journals').get()?.revision;
+  const before = rev();
+  await syncNow(server.session);
+  expect(options).toMatchObject({ lists: 0, reads: 0, feed: 1 });
+  expect(rev()).toBe(before);
+  options.expire = true;
+  await syncNow(server.session);
+  expect(options).toMatchObject({ lists: 1, reads: 0, feed: 3 });
+  const refreshed = rev();
+  const { replica, provider } = await peer(code);
+  const thread = replica.view().records.find(r => r.entity === 'thread')!;
+  thread.data.title = 'Changed remotely';
+  await replica.save([{ kind: 'put', record: thread }]);
+  await replica.sync(provider);
+  options.lists = options.reads = 0;
+  options.invalid = true;
+  await expect(syncNow(server.session)).rejects.toThrow('cursor');
+  expect(rev()).toBe(refreshed);
+  options.invalid = false;
+  const next = await syncNow(server.session);
+  expect(options).toMatchObject({ lists: 0, reads: 1 });
+  expect((await notebook.getAllItems())[0].title).toBe('Private course');
+  await next.apply!();
+  expect((await notebook.getAllItems())[0].title).toBe('Changed remotely');
+});
+
+it('relays an authenticated offline exchange once, with explicit preview and Drive receipt', async () => {
+  const code = await setup();
+  await expect(phoneFile()).rejects.toThrow();
+  await syncNow(server.session);
+  const raw = await phoneFile();
+  expect(raw).not.toContain('Private course');
+  expect(raw).not.toContain(code);
+  expect(() => readTransfer(raw, 'phone', 'wrong')).toThrow();
+  await expect(previewFile(raw)).rejects.toThrow();
+  const { vault, connection, packets } = readTransfer(raw, 'phone', code);
+  const journal = new MemoryJournal();
+  const browser = await Replica.open(vault, 'reader', journal);
+  await browser.importTransfer(packets, 'phone');
+  const thread = browser.view().records.find(r => r.entity === 'thread')!;
+  thread.data.title = 'Offline relay';
+  await browser.save([{ kind: 'put', record: thread }]);
+  const state = (await journal.read())!;
+  const response = exportTransfer('browser', connection, vault, state.packets.filter(p => state.pending.includes(p.id)));
+  const bad = JSON.parse(response);
+  bad.body.packets = [];
+  await expect(previewFile(JSON.stringify(bad))).rejects.toThrow();
+  await expect(previewFile(response.replace(connection.account, '99999'))).rejects.toThrow();
+  const first = await previewFile(response);
+  expect(first.changed).toBe(1);
+  expect((await notebook.getAllItems())[0].title).toBe('Private course');
+  await first.apply!();
+  expect((await notebook.getAllItems())[0].title).toBe('Offline relay');
+  await expect(first.apply!()).rejects.toThrow('preview');
+  expect((await previewFile(response)).apply).toBeUndefined();
+  expect((await pilotStatus())?.pending).toBe(1);
+  await expect(phoneFile()).rejects.toThrow();
+  await syncNow(server.session);
+  expect((await pilotStatus())?.pending).toBe(0);
+  expect(browser.pending).toBe(1);
+  await browser.importTransfer(readTransfer(await phoneFile(), 'phone', { vault, connection }).packets, 'phone');
+  expect(browser.pending).toBe(0);
+  expect((await peer(code)).replica.view()).toEqual(browser.view());
+});

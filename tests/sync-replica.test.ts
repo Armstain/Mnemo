@@ -1,3 +1,4 @@
+import { choose, reviews } from '@/packages/sync-core/review';
 import { expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { MAX_PACKET, openBatch, sealBatch, type Packet, type Vault } from '@/packages/sync-core/batch';
@@ -359,4 +360,34 @@ it('rolls back a whole page if a fresh packet fails authentication after a good 
   expect(receiver.view().records).toEqual([thread()]);
   await receiver.sync(server);
   expect(receiver.view()).toEqual(phone.view());
+});
+
+it('restores an orphan once, with its own live parent, across both devices', async () => {
+  const { phone, browser, server } = await pair(entry('old'));
+  await phone.save([remove(thread())]);
+  await browser.save([put(entry('old','Edited offline'))]);
+  await exchange(phone, browser, server);
+  const id = reviews(phone.view())[0].choices[0].id;
+  await choose(phone, id);
+  await exchange(phone, browser, server);
+  expect(reviews(browser.view())).toEqual([]);
+  expect(getEntry(browser, id).data.threadId).toBe('thread-' + id);
+  await expect(choose(browser, id)).rejects.toThrow('Review changed');
+});
+
+it('chooses individual fields and preserves the other open review', async () => {
+  const { phone, browser, server } = await pair(entry('old'));
+  const a = entry('old', 'First');
+  const b = entry('old', 'Second');
+  a.data.nextStep = 'A';
+  b.data.nextStep = 'B';
+  await phone.save([put(a)]);
+  await browser.save([put(b)]);
+  await exchange(phone, browser, server);
+  const [one, two] = reviews(phone.view());
+  await choose(phone, one.choices.find(c => c.detail === 'First')!.id);
+  expect(reviews(phone.view())).toEqual([expect.objectContaining({ choices: two.choices })]);
+  await choose(phone, two.choices.find(c => c.detail === 'B')!.id);
+  await exchange(phone, browser, server);
+  expect(getEntry(browser,'old').data).toMatchObject({ nextStep: 'B', blocks: [{ markdown: 'First' }] });
 });

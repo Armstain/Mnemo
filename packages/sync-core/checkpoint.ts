@@ -15,7 +15,7 @@ const schema = z.object({
   scope: z.object({ id: z.string().min(1).max(256), epoch: z.number().int().positive().safe() }).strict(),
   device: z.string().min(1).max(96), cursor: z.string().max(4096).nullable(),
   revision: z.number().int().positive().safe(),
-  pending: z.array(id).max(4096),
+  pending: z.array(id).max(4096), relay: z.array(id).max(128).optional(),
   packets: z.array(z.object({ id, bytes: z.string().regex(/^[a-f0-9]+$/) }).strict()).max(4096),
 }).strict();
 

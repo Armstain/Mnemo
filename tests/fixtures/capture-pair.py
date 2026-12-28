@@ -38,6 +38,14 @@ def route(handler):
     assert req.headers.get("authorization") == "Bearer synthetic-grant"
     if url.path == "/drive/v3/about":
         data = {"user": {"permissionId": payload["account"]}}
+    elif url.path == "/drive/v3/changes/startPageToken":
+        data = {"startPageToken": str(len(files))}
+    elif url.path == "/drive/v3/changes":
+        offset = int(parse_qs(url.query)["pageToken"][0])
+        data = {"changes": [{"fileId": f["id"], "file": {
+            "id": f["id"], "name": f["name"], "size": str(len(f["body"])),
+            "sha256Checksum": hashlib.sha256(f["body"].encode()).hexdigest()
+        }} for f in files[offset:]], "newStartPageToken": str(len(files))}
     elif url.path == "/drive/v3/files":
         params = parse_qs(url.query)
         assert params["spaces"] == ["appDataFolder"]

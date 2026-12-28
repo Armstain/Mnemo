@@ -26,11 +26,14 @@ export function changesFor(before: NotebookRecord[], rows: Rows, changes?: Chang
 
 // Rebuild caches without invoking capture, AI enrichment or reminder creation.
 export function toRows(records: NotebookRecord[], local: Rows): Rows {
+  const oldEntries = new Map(local.entries.map(e => [e.id, e]));
+  const oldThreads = new Map(local.items.map(t => [t.id, t]));
+  const grouped = new Map<string, Entry[]>();
   const entries: Entry[] = [];
   const items: MnemoItem[] = [];
   for (const r of records) {
     if (r.entity !== 'entry') continue;
-    const prior = local.entries.find(e => e.id === r.data.id);
+    const prior = oldEntries.get(r.data.id);
     const blocks: Block[] = r.data.blocks.map(({ id, ...block }) => {
       const old = prior?.blocks.find(b => b.blockId === id);
       if (block.kind === 'local') {
@@ -46,13 +49,16 @@ export function toRows(records: NotebookRecord[], local: Rows): Rows {
       filing: { by: 'user' }, ...prior, nextStep: undefined, leftOff: undefined, stepDone: undefined,
       ...r.data, blocks,
     };
-    if (prior && difference(projectEntry(prior), r).length) entry.searchTerms = undefined;
+    if (prior?.searchTerms && difference(projectEntry(prior), r).length) entry.searchTerms = undefined;
     entries.push(entry);
+    const group = grouped.get(entry.threadId);
+    if (group) group.push(entry);
+    else grouped.set(entry.threadId, [entry]);
   }
   for (const r of records) {
     if (r.entity !== 'thread') continue;
-    const prior = local.items.find(t => t.id === r.data.id);
-    const children = entries.filter(e => e.threadId === r.data.id);
+    const prior = oldThreads.get(r.data.id);
+    const children = grouped.get(r.data.id) ?? [];
     const item: MnemoItem = {
       ...prior, nextStep: undefined, whereLeftOff: undefined, kind: undefined, pinned: undefined,
       starred: undefined, completedAt: undefined, ...r.data, ...deriveThreadCache(children),
