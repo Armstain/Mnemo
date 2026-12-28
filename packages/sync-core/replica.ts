@@ -1,6 +1,6 @@
 import { equalBytes, randomBytes } from '@noble/ciphers/utils.js';
-import { MAX_PACKET, openBatch, randomId, sealBatch, sees, type Batch, type Operation, type Packet, type Random, type Vault } from './batch';
-import { compare, difference, recordKey, same } from './fields';
+import { MAX_PACKET, last, openBatch, randomId, sealBatch, sees, type Batch, type Operation, type Packet, type Random, type Vault } from './batch';
+import { assemble, compare, difference, fields, recordKey, same } from './fields';
 import { decodeRecord, encodeRecord, type NotebookRecord } from './notebook';
 import { replay, type View } from './replay';
 
@@ -84,8 +84,40 @@ function prepare(view: View, edit: Edit, op: string): Operation {
   return { kind: 'put', op, record, fields: [...changed].sort(compare), resolves };
 }
 
-// The bounded pilot replays a complete encrypted journal. The materialized view,
-// deduplication set and version frontiers are derived, never separately committed.
+// Only a locally prepared insert sees the exact current vector and has
+// already checked parent liveness. Any overlap (including hidden history,
+// orphaned children and reused operation IDs) goes through normal replay.
+function projectInsert(view: View, previous: Map<string, Batch>, batch: Batch): View | undefined {
+  if (view.waiting.length || batch.changes.length > 2) return;
+  const keys = new Set<string>();
+  const operations = new Set<string>();
+  for (const change of batch.changes) {
+    if (change.kind !== 'put' || change.resolves.length || operations.has(change.op)) return;
+    keys.add(recordKey(change.record));
+    operations.add(change.op);
+  }
+  for (const prior of previous.values()) {
+    for (const change of prior.changes) {
+      if (operations.has(change.op) || keys.has(keyOf(change))) return;
+      if (change.kind === 'put' && change.record.entity === 'entry' &&
+          keys.has('thread/' + change.record.data.threadId)) return;
+    }
+  }
+  // No previous versions, tombstones or concurrent steps can involve these
+  // new IDs. Apply the same field normalization and ordering as replay.
+  const records = view.records.slice();
+  for (const change of batch.changes) {
+    if (change.kind !== 'put') return;
+    const { record } = change;
+    records.push(assemble(record.entity, record.data.id, record.data.updatedAt, fields(record)));
+  }
+  records.sort((a, b) => compare(recordKey(a), recordKey(b)));
+  const vector = new Map(view.vector).set(batch.author, last(batch));
+  return { ...view, records, vector: [...vector].sort(([a], [b]) => compare(a, b)) };
+}
+
+// Only encrypted packets and the checkpoint are durable. Reopen and remote
+// imports rebuild the view from the authenticated history.
 export class Replica {
   private state: View;
   private tail = Promise.resolve();
@@ -139,8 +171,8 @@ export class Replica {
     return next;
   }
 
-  private async commit(next: Checkpoint, batches: Map<string, Batch>) {
-    const state = batches === this.batches ? this.state : replay([...batches.values()]);
+  private async commit(next: Checkpoint, batches: Map<string, Batch>, inserted?: View) {
+    const state = inserted ?? (batches === this.batches ? this.state : replay([...batches.values()]));
     if (next.relay) {
       next.relay = next.relay.filter(id => next.pending.includes(id));
       if (!next.relay.length) delete next.relay;
@@ -181,8 +213,10 @@ export class Replica {
         version: 1, id, author: device, first: (new Map(seen).get(device) ?? 0) + 1,
         seen, changes: prepared, time,
       }, this.random);
-      const batches = new Map(this.batches).set(id, openBatch(this.vault, packet));
-      await this.commit({ ...this.checkpoint, packets: [...packets, packet], pending: [...pending, id] }, batches);
+      const batch = openBatch(this.vault, packet);
+      const batches = new Map(this.batches).set(id, batch);
+      await this.commit({ ...this.checkpoint, packets: [...packets, packet], pending: [...pending, id] },
+        batches, projectInsert(this.state, this.batches, batch));
     });
   }
 

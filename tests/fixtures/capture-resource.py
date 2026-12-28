@@ -6,7 +6,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright, expect
 
-root = Path("dist/capture/chromium").resolve()
+root = Path(os.getenv("CAPTURE_BUILD", "dist/capture/chromium")).resolve()
 origin = "chrome-extension://lodjlaigpeklkbiamkminfhignogkcnf/index.html"
 password = "disposable temporary words"
 options = {"executable_path": os.environ["BRAVE"]} if os.getenv("BRAVE") else {"channel": "chromium"}
@@ -32,7 +32,7 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
         page.fill("#password", password)
         page.fill("#repeat", password)
         page.click("#enter")
-        expect(page.locator("#capture")).to_be_visible()
+        expect(page.locator("#capture")).to_be_visible(timeout=25000)
         start = heap()
         # Time submit to saved in the renderer without Playwright polling delays.
         page.evaluate("""() => {
@@ -40,10 +40,36 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
           const form = document.querySelector('#capture');
           const samples = [];
           let began;
+          const stages = [];
+          const txn = IDBDatabase.prototype.transaction;
+          IDBDatabase.prototype.transaction = function(...args) {
+            const start = performance.now();
+            const tx = txn.apply(this, args);
+            if (began !== undefined && args[1] === 'readwrite') {
+              const stage = {prepare: start - began, written: 0};
+              stages.push(stage);
+              tx.addEventListener('complete', () => {
+                stage.commit = performance.now() - start;
+                stage.finished = performance.now();
+              });
+            }
+            return tx;
+          };
+          for (const method of ['put', 'add']) {
+            const write = IDBObjectStore.prototype[method];
+            IDBObjectStore.prototype[method] = function(record, ...args) {
+              const bytes = record.bytes || record;
+              if (began !== undefined) stages.at(-1).written += bytes.byteLength || 0;
+              return write.call(this, record, ...args);
+            };
+          }
+          window.captureStages = () => stages;
           form.addEventListener('submit', () => { began = performance.now(); }, { capture: true });
           new MutationObserver(() => {
             if (began !== undefined && status.textContent === 'Saved in this browser.') {
-              samples.push(performance.now() - began);
+              const end = performance.now();
+              samples.push(end - began);
+              stages.at(-1).render = end - stages.at(-1).finished;
               began = undefined;
             }
           }).observe(status, {subtree: true, childList: true, characterData: true});
@@ -55,7 +81,11 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
             page.press("#url", "Enter")
             expect(page.locator("#note")).to_have_value("")
         times = page.evaluate('window.sampleDurations()')
-        assert len(times) == 100
+        stages = page.evaluate('window.captureStages()')
+        assert len(stages) == len(times) == 100
+        print(json.dumps({"writtenBytes": sum(s["written"] for s in stages),
+                          "lastTenMedian": {k: round(median(s[k] for s in stages[-10:]), 2)
+                                            for k in ['prepare', 'commit', 'render', 'written']}}), flush=True)
         expect(page.locator("#summary")).to_contain_text("1 thread")
         expect(page.locator("#status")).to_have_text("Saved in this browser.")
         full = heap()

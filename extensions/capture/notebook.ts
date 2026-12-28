@@ -3,7 +3,8 @@ import { randomId, type Packet, type Vault } from '../../packages/sync-core/batc
 import { encryptedJournal } from '../../packages/sync-core/checkpoint';
 import { DriveSession, PilotError } from '../../packages/sync-core/drive-provider';
 import { indexedDBSlot } from '../../packages/sync-core/indexeddb-slot';
-import { Replica, type Edit } from '../../packages/sync-core/replica';
+import { captureJournal, portableCheckpoint } from './journal';
+import { Replica, type Checkpoint, type Edit } from '../../packages/sync-core/replica';
 import { choose } from '../../packages/sync-core/review';
 import { exportTransfer, readTransfer, type Connection } from '../../packages/sync-core/transfer';
 import { recoverVault } from '../../packages/sync-core/vault';
@@ -43,7 +44,7 @@ async function prepare(mode: Mode, passphrase: string, vault: Vault, connection?
   // cannot replace an existing profile or reuse its device counter.
   const slot = await indexedDBSlot(device);
   try {
-    const journal = encryptedJournal(slot, vault, device);
+    const journal = captureJournal(slot, vault, device);
     await journal.replace(0, { version: 1, revision: 1, device, scope: { id: vault.id, epoch: vault.epoch },
       cursor: null, pending: [], packets: [] });
     const book = await openNotebook(profile, slot, initial);
@@ -103,13 +104,12 @@ async function lockedProfile(mode: Mode) {
 const signature = new TextEncoder().encode('mnemo-local-v1\n');
 export const backupLimit = 1500000;
 
-async function localBackup(slot: Awaited<ReturnType<typeof indexedDBSlot>>, revision: number) {
+async function localBackup(vault: Vault, current: Checkpoint) {
   const profile = await lockedProfile('local');
-  const stored = await slot.load();
-  if (!stored || stored.revision !== revision) throw new PilotError('Another window saved. Reopen before backing up.');
+  const stored = await portableCheckpoint(vault, current);
   const header = new DataView(new ArrayBuffer(10));
   header.setUint16(0, profile.length);
-  header.setFloat64(2, revision);
+  header.setFloat64(2, current.revision);
   const file = concatBytes(signature, new Uint8Array(header.buffer), profile, stored.bytes);
   if (file.length > backupLimit) throw new PilotError('Backup exceeds the beta size limit.');
   return file;
@@ -193,7 +193,7 @@ export function capture(input: { parent: string; title: string; note: string; ur
 async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof indexedDBSlot>>, initial?: Packet[]) {
   const { connection, device } = profile;
   const vault = { id: profile.id, epoch: connection?.header.epoch ?? 1, key: hexToBytes(profile.key) };
-  const journal = encryptedJournal(slot, vault, device);
+  const journal = captureJournal(slot, vault, device);
   let current = await journal.read();
   if (!current) throw new PilotError('Missing encrypted data. Keep this profile and check your backup.');
   const replica = await Replica.open(vault, device, {
@@ -234,7 +234,10 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
     paired: !!connection,
     async backup() {
       if (connection || !current) throw Error('Only local notebooks support this backup.');
-      return localBackup(slot, current.revision);
+      await fresh();
+      const file = await localBackup(vault, current);
+      await fresh();
+      return file;
     },
     get pending() { return connection ? replica.pending : 0; },
     view: () => replica.view(),

@@ -667,12 +667,13 @@ if (process.env.CAPTURE_PREVIOUS) {
       encoding: 'utf8', timeout: 120000, input: JSON.stringify({ phone: await phoneFile(), code }),
     });
     const changes = await previewFile(raw);
-    expect(changes.added).toBe(1);
+    expect(changes.added).toBe(2);
     await changes.apply!();
     await syncNow(server.session);
     expect((await previewFile(raw)).apply).toBeUndefined();
     const records = (await peer(code)).replica.view().records;
-    expect(records).toHaveLength(3);
+    expect(records).toHaveLength(4);
+    expect(JSON.stringify(records)).toContain('Second paired capture');
     expect(JSON.stringify(records)).toContain('Offline during upgrade · পড়ি');
     expect(JSON.stringify(records)).not.toContain('Local-only draft');
   }, 135000);

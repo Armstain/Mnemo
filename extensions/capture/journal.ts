@@ -1,0 +1,74 @@
+import { equalBytes } from '@noble/ciphers/utils.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import type { Packet, Vault } from '../../packages/sync-core/batch';
+import { encryptedJournal, type Stored } from '../../packages/sync-core/checkpoint';
+import type { IndexedSlot } from '../../packages/sync-core/indexeddb-slot';
+import type { Checkpoint, Journal } from '../../packages/sync-core/replica';
+
+// Body rows contain only the existing sealed sync packets. The encrypted
+// index authenticates the order, IDs, digests, pending queue and cursor.
+// A distinct device context prevents an older reader mistaking the index
+// for a complete notebook. Export still writes the portable v1 checkpoint.
+export function captureJournal(slot: IndexedSlot, vault: Vault, device: string): Journal {
+  const indexDevice = 'capture/index/v2/' + device;
+  let persisted: Packet[] = [];
+  let digests: Packet[] = [];
+  let revision = 0;
+  return {
+    async read() {
+      const { head, bodies } = await slot.snapshot();
+      if (!head) return;
+      const indexed = head.layout === 'indexed';
+      const journal = encryptedJournal({
+        async load() { return head; },
+        async swap() { throw Error('Read-only snapshot'); },
+      }, vault, indexed ? indexDevice : device);
+      const data = await journal.read();
+      if (!data || data.device !== (indexed ? indexDevice : device) ||
+          data.packets.length > 128 || bodies.length !== (indexed ? data.packets.length : 0)) {
+        throw Error('Incomplete capture history');
+      }
+      const packets = indexed ? data.packets.map(({ id, bytes }, i) => {
+        const body = bodies[i];
+        if (!(body instanceof Uint8Array) || !equalBytes(sha256(body), bytes)) throw Error('Damaged capture history');
+        return { id, bytes: body };
+      }) : data.packets;
+      if (packets.reduce((n, p) => n + p.bytes.length, 0) > 700000) throw Error('Oversized capture history');
+      revision = data.revision;
+      persisted = indexed ? packets : [];
+      digests = indexed ? data.packets : [];
+      return { ...data, packets, device };
+    },
+    async replace(expected, next) {
+      if (expected !== revision || next.device !== device || next.packets.length > 128 ||
+          next.packets.length < persisted.length || persisted.some((packet, i) => packet !== next.packets[i])) {
+        throw Error('Expected an append-only capture journal');
+      }
+      // The first edit of a v1 notebook migrates its entire history in this
+      // transaction. Future commits write only new bodies and the small index.
+      const added = next.packets.slice(persisted.length);
+      const index = digests.concat(added.map(p => ({ id: p.id, bytes: sha256(p.bytes) })));
+      const journal = encryptedJournal({
+        async load() { throw Error('Write-only index'); },
+        swap: (prior, head) => slot.append(prior, head, {
+          start: persisted.length, bodies: added.map(p => p.bytes),
+        }),
+      }, vault, indexDevice);
+      await journal.replace(expected, { ...next, device: indexDevice, packets: index });
+      revision = next.revision;
+      persisted = next.packets;
+      digests = index;
+    },
+  };
+}
+
+export async function portableCheckpoint(vault: Vault, current: Checkpoint): Promise<Stored> {
+  let stored: Stored | undefined;
+  const journal = encryptedJournal({
+    async load() { return undefined; },
+    async swap(_, next) { stored = next; },
+  }, vault, current.device);
+  await journal.replace(current.revision - 1, current);
+  if (!stored) throw Error('Missing export');
+  return stored;
+}

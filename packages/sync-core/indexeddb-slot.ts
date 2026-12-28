@@ -1,6 +1,16 @@
 import type { StorageSlot, Stored } from './checkpoint';
 
-export async function indexedDBSlot(name: string): Promise<StorageSlot & { close(): void }> {
+type Head = Stored & { layout?: 'indexed' };
+type Append = { start: number; bodies: Uint8Array[] };
+type Edit = { expected: number; next: Head; append?: Append };
+
+export interface IndexedSlot extends StorageSlot {
+  close(): void;
+  snapshot(): Promise<{ head?: Head; bodies: Uint8Array[] }>;
+  append(expected: number, next: Stored, append: Append): Promise<void>;
+}
+
+export async function indexedDBSlot(name: string): Promise<IndexedSlot> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('mnemo-sync-pilot', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('journals');
@@ -9,27 +19,41 @@ export async function indexedDBSlot(name: string): Promise<StorageSlot & { close
   });
   db.onversionchange = () => db.close();
 
-  function transaction(edit?: { expected: number; next: Stored }): Promise<Stored | undefined> {
-    return new Promise((resolve, reject) => {
+  function transaction(edit?: Edit, snapshot = false) {
+    return new Promise<{ head?: Head; bodies: Uint8Array[] }>((resolve, reject) => {
       const tx = db.transaction('journals', edit ? 'readwrite' : 'readonly', { durability: 'strict' });
       const store = tx.objectStore('journals');
       const request = store.get(name);
-      let stale = false;
+      // Composite keys sort separately from the original profile and journal
+      // string keys. Read the index and its immutable bodies in one snapshot.
+      const rows = snapshot ? store.getAll(IDBKeyRange.bound([name, 0], [name, 128]), 129) : undefined;
+      let failure: unknown;
       request.onsuccess = () => {
         if (!edit) return;
-        if ((request.result?.revision ?? 0) !== edit.expected) {
-          stale = true;
+        try {
+          if ((request.result?.revision ?? 0) !== edit.expected) throw Error('Stale journal writer');
+          if (edit.append) {
+            const { start, bodies } = edit.append;
+            for (let i = 0; i < bodies.length; i++) store.add(bodies[i], [name, start + i]);
+          }
+          store.put(edit.next, name);
+        } catch (error) {
+          failure = error;
           tx.abort();
-        } else store.put(edit.next, name);
+        }
       };
-      tx.onabort = () => reject(stale ? Error('Stale journal writer') : tx.error);
-      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(failure ?? tx.error ?? Error('Journal transaction aborted'));
+      tx.oncomplete = () => resolve({ head: request.result, bodies: rows?.result ?? [] });
     });
   }
 
   return {
-    load: () => transaction(),
+    async load() { return (await transaction()).head; },
     async swap(expected, next) { await transaction({ expected, next }); },
+    snapshot: () => transaction(undefined, true),
+    async append(expected, next, append) {
+      await transaction({ expected, next: { ...next, layout: 'indexed' }, append });
+    },
     close: () => db.close(),
   };
 }

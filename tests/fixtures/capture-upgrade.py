@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             shutil.rmtree(folder)
         shutil.copytree(source, folder)
         manifest = json.loads((folder / 'manifest.json').read_text())
-        assert manifest['version'] == ('0.4.5' if old else '0.5.0')
+        assert manifest['version'] in (('0.4.5', '0.5.0') if old else ('0.5.1',))
         ctx = runner.chromium.launch_persistent_context(str(Path(tmp) / 'profile'), offline=True,
             headless=True, **options, args=['--disable-extensions-except=' + str(folder),
                                            '--load-extension=' + str(folder)])
@@ -66,10 +66,51 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             page.click('#threads button')
             expect(page.locator('#reader')).to_contain_text(local_note)
             expect(page.locator('#backup')).to_be_visible()
+            # Abort after the first body has been added but before committing
+            # the index. IndexedDB must roll back the entire v1 migration.
+            page.evaluate('''() => {
+              const put = IDBObjectStore.prototype.put;
+              IDBObjectStore.prototype.put = function(value, key) {
+                if (value.layout === 'indexed') {
+                  IDBObjectStore.prototype.put = put;
+                  this.transaction.abort();
+                  return;
+                }
+                return put.call(this, value, key);
+              };
+            }''')
+            page.fill('#note', 'Retry after interrupted migration')
+            page.click('#save')
+            expect(page.locator('#status')).to_contain_text('Couldn’t commit')
+            expect(page.locator('#note')).to_have_value('Retry after interrupted migration')
+            page.reload()
+            page.click('#local')
+            page.fill('#password', password)
+            page.press('#password', 'Enter')
+            page.click('#threads button')
+            expect(page.locator('#reader')).to_contain_text(local_note)
+            expect(page.locator('#reader')).not_to_contain_text('Retry after interrupted migration')
+            page.fill('#note', 'Retry after interrupted migration')
+            page.click('#save')
+            expect(page.locator('#status')).to_contain_text('Saved in this browser')
+            page.reload()
+            page.click('#local')
+            page.fill('#password', password)
+            page.press('#password', 'Enter')
+            page.click('#threads button')
+            expect(page.locator('#reader')).to_contain_text(local_note)
+            expect(page.locator('#reader')).to_contain_text('Retry after interrupted migration')
+            page.goto(origin + '?paired')
+            page.fill('#password', password)
+            page.press('#password', 'Enter')
+            page.select_option('#thread', 'thread')
+            page.fill('#note', 'Second paired capture')
+            page.click('#save')
+            expect(page.locator('#summary')).to_contain_text('2 batches waiting')
             page.goto(origin + '?view#sync')
             page.fill('#password', password)
             page.press('#password', 'Enter')
-            expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+            expect(page.locator('#summary')).to_contain_text('2 batches waiting')
             expect(page.locator('#backup')).to_be_hidden()
             page.click('#threads button')
             expect(page.locator('#reader')).to_contain_text(paired_note)

@@ -54,3 +54,43 @@ jobs:
         run: |
           python3 -m pip install selenium==4.35.0 pillow==11.3.0
           FIREFOX="$(command -v firefox)" GECKODRIVER="$(command -v geckodriver)" xvfb-run -a python3 tests/fixtures/firefox-smoke.py
+      - name: Build a test-only Firefox OAuth client and inspect the public callback
+        run: |
+          MNEMO_FIREFOX_CLIENT_ID=123456-fixture.apps.googleusercontent.com node scripts/build-capture.mjs
+          FIREFOX="$(command -v firefox)" GECKODRIVER="$(command -v geckodriver)" xvfb-run -a python3 tests/fixtures/firefox-callback.py
+      - name: Test Firefox pairing with a simulated grant and Drive service
+        run: CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'pairs the built capture UI, restarts offline'
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2d956820d72a388971904692bdb9667a94f03862
+          path: previous
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: |
+          npm ci
+          node scripts/build-capture.mjs
+          (cd previous && ln -s ../node_modules node_modules && node scripts/build-capture.mjs)
+          python3 -m pip install playwright==1.56.0
+          python3 -m playwright install --with-deps chromium
+          mv previous "$RUNNER_TEMP/previous"
+      - name: Check interrupted IndexedDB migration and offline delivery
+        run: CAPTURE_PREVIOUS="$RUNNER_TEMP/previous/dist/capture/chromium" npx vitest run tests/sync-pilot.test.ts -t 'upgrades an offline'
+      - name: Compare three runs per build on the same Chromium runner
+        run: |
+          for build in previous current current previous previous current; do
+            echo "Testing $build"
+            dir="$PWD/dist/capture/chromium"
+            if [ "$build" = previous ]; then dir="$RUNNER_TEMP/previous/dist/capture/chromium"; fi
+            CAPTURE_BUILD="$dir" python3 tests/fixtures/capture-resource.py | tee -a "$build.jsonl"
+          done
+          python3 tests/fixtures/capture-compare.py

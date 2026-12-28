@@ -13,7 +13,8 @@ from playwright.sync_api import expect, sync_playwright
 
 payload = json.load(sys.stdin)
 files = payload["files"]
-root = Path("dist/capture/chromium").resolve()
+firefox = bool(os.getenv("TEST_FIREFOX_CALLBACK"))
+root = Path("dist/capture", "firefox" if firefox else "chromium").resolve()
 profile_pass = "disposable test passphrase"
 requests = []
 origin = "http://localhost/index.html"
@@ -72,9 +73,12 @@ def route(handler):
 
 
 def start():
-    context = runner.chromium.launch_persistent_context(folder, headless=True, executable_path=os.getenv("BRAVE"))
+    if firefox:
+        context = runner.firefox.launch_persistent_context(folder, headless=True)
+    else:
+        context = runner.chromium.launch_persistent_context(folder, headless=True, executable_path=os.getenv("BRAVE"))
     context.route("**/*", route)
-    context.add_init_script("""
+    identity = """
       const id = 'lodjlaigpeklkbiamkminfhignogkcnf';
       const redirect = 'https://' + id + '.chromiumapp.org/';
       window.browser = {
@@ -91,7 +95,12 @@ def start():
         tabs: {query: async () => [{id: 2, title: 'Article', url: 'https://example.org/article?secret=one#private'}]},
         scripting: {executeScript: async () => [{result:'Browser thought'}]}
       };
-    """)
+    """
+    if firefox:
+        identity = identity.replace("'lodjlaigpeklkbiamkminfhignogkcnf'", "'capture-lab@mnemo.invalid'")
+        identity = identity.replace("'https://' + id + '.chromiumapp.org/'",
+                                    json.dumps(os.environ["TEST_FIREFOX_CALLBACK"]))
+    context.add_init_script(identity)
     return context
 
 
