@@ -25,11 +25,12 @@ def open_view():
     p.goto(url)
     return p
 
-def wait_state(state):
+def wait_state(state, expected=None):
     ctx.pages[0].wait_for_timeout(120)
     for _ in range(200):
         if worker.evaluate("async () => (await chrome.storage.session.get('state')).state") == state:
-            return
+            if expected is None or len(files()) == expected:
+                return
         ctx.pages[0].wait_for_timeout(100)
     raise AssertionError('Worker did not reach ' + state)
 
@@ -66,8 +67,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     page.close()
     count = len(files())
     menu('selection')
-    wait_state('synced')
-    assert len(files()) == count + 1
+    wait_state('synced', count + 1)
     page = open_view()
     expect(page.locator('#capture')).to_be_visible()
     page.select_option('#category', 'ideas')
@@ -75,8 +75,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     page.click('#save')
     expect(page.locator('#status')).to_contain_text('Saved here')
     page.close()
-    wait_state('synced')
-    assert len(files()) == count + 2
+    wait_state('synced', count + 2)
     assert worker.evaluate('pickers === 0')
     ctx.close()
 
@@ -96,8 +95,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     wait_state('reconnect')
     assert len(files()) == count + 2
     worker.evaluate("() => {self.wrong=false; wakeAlarm({name:'mnemo-pull'})}")
-    wait_state('synced')
-    assert len(files()) == count + 3
+    wait_state('synced', count + 3)
     assert worker.evaluate('pickers === 0')
     page = open_view()
     expect(page.locator('#summary')).to_contain_text('0 batches waiting')

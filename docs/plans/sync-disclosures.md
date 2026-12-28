@@ -8,6 +8,8 @@ Save notes, selections and links in a searchable, encrypted browser notebook. Fi
 
 - The toolbar command and active tab permissions let you request the current page link or selected text. A selection is read only when you ask. Check the result before saving.
 - The Chromium build uses browser identity and access to Google's API host for Google sign-in and the hidden app-data folder in your own Drive. It does not request general Drive file access. The default Firefox beta uses encrypted file exchange.
+- Choosing a browser context menu command passes the requested page, link or selection to Mnemo. Locked profiles show a preview. Trusted profiles save directly. The event worker uses alarms for automatic Drive exchanges while trusted and memory-only session storage for status and a temporary Google grant.
+- Remembering a notebook is optional. This stores a non-extractable unlock key in the browser profile. Anyone who can use the profile can read that notebook after a restart. Choose **Lock & forget** to remove remembered access and stop automatic browser sync. Keep the passphrase for future unlocks.
 - A passphrase protects the local encrypted notebook. Quick capture is optional. While it is active, someone using the same profile can see thread titles, save notes and open the unlocked library. Close the sync tab or lock to end the session. Uninstalling the extension or erasing browser data can remove unsynced notes.
 
 ## Android sync notice

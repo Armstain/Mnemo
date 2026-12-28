@@ -27,7 +27,7 @@ export function background() {
   const clips = new Map();
   let active, scheduled;
   let again = false;
-  let failures = 0;
+
   const badge = text => action.setBadgeText({ text });
   async function report(state) {
     await storage.session.set({ state });
@@ -43,7 +43,7 @@ export function background() {
     if (alarms) await Promise.all([alarms.clear(periodic), alarms.clear(retry)]);
     return false;
   }
-  async function exchange() {
+  async function exchange(allowRetry) {
     const access = await trust();
     if (!driveReady || access?.mode !== 'paired') return;
     const current = async () => (await trust())?.id === access.id;
@@ -60,7 +60,6 @@ export function background() {
       await book.sync(session);
       if (!await current()) return;
       await cacheGrant(access.id, verifiedGrant(session));
-      failures = 0;
       await alarms.clear(retry);
       await report('synced');
     } catch (error) {
@@ -71,9 +70,9 @@ export function background() {
       if (denied) await storage.session.remove('drive');
       const offline = globalThis.navigator?.onLine === false;
       await report(denied || (!session && !offline) ? 'reconnect' : 'waiting');
-      if (!denied && (session || offline) && !await alarms.get(retry)) {
+      if (allowRetry && !denied && (session || offline) && !await alarms.get(retry)) {
         const seconds = Number(error.message?.match(/Retry in (\d+) seconds/)?.[1]);
-        const delayInMinutes = Math.max(Math.ceil((seconds || 0) / 60), 2 ** ++failures);
+        const delayInMinutes = Math.max(Math.ceil((seconds || 0) / 60), 2);
         if (delayInMinutes < 30) await alarms.create(retry, { delayInMinutes });
       }
     } finally {
@@ -84,10 +83,10 @@ export function background() {
   }
   // Fold simultaneous wakeups together. A save during an in-flight request
   // gets another pass with a newly opened journal and fresh revision.
-  function sync() {
+  function sync(allowRetry = true) {
     if (scheduled) { again = true; return scheduled; }
     scheduled = (async () => {
-      do { again = false; await exchange(); } while (again);
+      do { again = false; await exchange(allowRetry); } while (again);
     })().finally(() => { scheduled = undefined; });
     return scheduled;
   }
@@ -152,7 +151,7 @@ export function background() {
   });
   runtime.onStartup.addListener(start);
   alarms?.onAlarm.addListener(alarm => {
-    if (alarm.name === periodic || alarm.name === retry) void sync();
+    if (alarm.name === periodic || alarm.name === retry) void sync(alarm.name !== retry);
   });
   contextMenus.onClicked.addListener((info, tab) => {
     void menu(info, tab).catch(() => report('clip-error'));

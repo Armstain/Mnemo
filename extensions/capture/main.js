@@ -76,7 +76,9 @@ export function start() {
     changes.postMessage('locked');
     el('trustPanel').open = false;
     accessUI();
-    await cacheGrant(target.id, verifiedGrant(grant));
+    // Pairing has already verified the account and vault. Reuse its grant
+    // for this session if the user opts in before the first manual exchange.
+    await cacheGrant(target.id, verifiedGrant(grant ?? pairingGrant)).catch(() => {});
     message(autoDrive() ? 'Auto-sync is on. You can close this tab.' : 'This browser will remember your notebook.');
     void wake('enabled');
   });
@@ -430,7 +432,7 @@ export function start() {
     show('lock', true);
     text('transfer', tab ? 'Sync now' : 'Open sync tab');
     workspace(tab);
-    message(!access && book.paired && tab && driveReady ? 'Sync once to check Drive and enable automatic sends during Quick capture.' : '');
+    message('');
     if (clip) {
       for (const key of ['note', 'title', 'url']) el(key).value = clip[key];
       clip = undefined;
@@ -441,7 +443,7 @@ export function start() {
   function quickHelp() {
     el('quickToggle').setAttribute('aria-pressed', String(!!stopQuick));
     text('quickToggle', stopQuick ? 'Turn off Quick capture' : 'Turn on Quick capture');
-    text('quickHelp', 'While unlocked, anyone in this profile can see titles and save from the toolbar. ' +
+    text('quickHelp', 'Temporary access while this tab stays open. Anyone using this profile can see titles and save. ' +
       (driveReady ? grant ? 'Drive connected. ' : 'Sync once for automatic sends. ' : 'Use encrypted files for phone updates. ') +
       'Locks after 2 minutes idle.');
   }
@@ -541,7 +543,7 @@ export function start() {
     show('gate', true);
     show('access', !needConnection);
     show('modes', !tab);
-    show('startQuick', !tab && paired && exists && supported);
+    show('startQuick', !tab && !clipId && paired && exists && supported);
     show('restoreTab', !tab && !exists && !paired);
     show('connect', needConnection && (!tab || driveReady));
     text('connect', tab ? 'Choose Google account' : 'Open pairing tab');

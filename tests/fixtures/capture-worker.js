@@ -1,7 +1,7 @@
 // Loaded only in a disposable copy of the installed extension. No actual
 // Google sessions or network requests are used by this worker.
 (() => {
-  const { identity, contextMenus, alarms, storage } = chrome;
+  const { identity, contextMenus, alarms, storage } = globalThis.chrome;
   const menuListener = contextMenus.onClicked.addListener.bind(contextMenus.onClicked);
   contextMenus.onClicked.addListener = fn => { self.pressMenu = fn; menuListener(fn); };
   const alarmListener = alarms.onAlarm.addListener.bind(alarms.onAlarm);
