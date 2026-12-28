@@ -7,6 +7,7 @@ const probe = Constants.expoConfig?.extra?.mnemoDrivePilot !== true && Platform.
 if (probe) {
   registerRootComponent(require('./phase0/ProbeScreen').default);
 } else {
+  if (Platform.OS === 'android' && Constants.expoConfig?.extra?.mnemoDrivePilot === true) require('./lib/sync/worker');
   require('expo-router/entry');
 }
 

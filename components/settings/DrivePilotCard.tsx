@@ -13,7 +13,8 @@ import { TextInput } from '@/components/ui/TextInput';
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { useThemeColors } from '@/hooks/use-theme';
 import { DriveSession, PilotError } from '@/packages/sync-core/drive-provider';
-import { checkHistory, disconnectPilot, inspectDrive, pausePilot, pilotStatus, phoneFile, previewFile, resolvePilot, syncNow, viewRecoveryCode } from '@/lib/sync/pilot';
+import { onSyncEvent } from '@/lib/sync/events';
+import { prepareRotation, setAutomatic, checkHistory, disconnectPilot, inspectDrive, pausePilot, pilotStatus, phoneFile, previewFile, resolvePilot, syncNow, viewRecoveryCode } from '@/lib/sync/pilot';
 
 type Setup = Awaited<ReturnType<typeof inspectDrive>>;
 type Preview = Awaited<ReturnType<Setup['prepare']>>;
@@ -78,6 +79,8 @@ export function DrivePilotCard() {
   const [setup, setSetup] = useState<Setup>();
   const [preview, setPreview] = useState<Preview>();
   const [incoming, setIncoming] = useState<Incoming>();
+  const [rotation, setRotation] = useState<Awaited<ReturnType<typeof prepareRotation>>>();
+  const [devices, setDevices] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -101,10 +104,16 @@ export function DrivePilotCard() {
       if (value !== 'active') setRevealed('');
     });
     const blur = AppState.addEventListener('blur', () => setRevealed(''));
-    return () => { sub.remove(); blur.remove(); };
+    const stop = onSyncEvent(event => {
+      if (!lock.current && event !== 'ready') void pilotStatus().then(value => {
+        if (!lock.current) setState(value);
+      }).catch(() => {});
+    });
+    return () => { stop(); sub.remove(); blur.remove(); };
   }, []);
 
   function reset() {
+    setRotation(undefined);
     setRevealed('');
     setInput('');
     setReviewing(false);
@@ -180,7 +189,7 @@ export function DrivePilotCard() {
   return (
     <Surface tone="soft" className="rounded-lg p-5 gap-3">
       <Text className="font-sans-semi text-body text-fg">Encrypted Google Drive sync</Text>
-      <Detail>Private beta · Use disposable notes only. Sync runs here when you request it.</Detail>
+      <Detail>Private beta · Use disposable notes only. When connected, text and categories sync automatically. Audio and reminders stay on this phone.</Detail>
       {pendingDelete && <Detail>Finish Undo before syncing.</Detail>}
       {state === null && !setup && !preview && <>
         <Detail>Off. Your notes stay on this phone. Only hidden Drive app data is requested.</Detail>
@@ -230,11 +239,35 @@ export function DrivePilotCard() {
         })}>Apply to this phone</Button>
         <Button variant="quiet" disabled={busy} onPress={reset}>Review later</Button>
       </>}
-      {state && !incoming && <View className="gap-3">
+      {rotation && <>
+        <Detail>Keep your previous recovery code. Save this new one separately. Only devices you pair with it will see future changes.</Detail>
+        {!hide && focused && <PrivateCode code={rotation.code} />}
+        <TextInput accessibilityLabel="Last eight characters of new code" placeholder="Last eight characters"
+          autoCapitalize="none" autoCorrect={false} secureTextEntry autoComplete="off" importantForAutofill="no"
+          value={input} maxLength={12} editable={!busy} onChangeText={setInput}
+          className="font-sans text-body rounded-md px-4 h-12" style={{ color: colors.fg, backgroundColor: colors.surfaceLowest }} />
+        <Button disabled={blocked || !input.trim()} onPress={() => run(async () => {
+          await rotation.confirm(input);
+          reset();
+          setDevices(false);
+          setMessage('Verified the new vault. Pair each trusted browser in a fresh profile with the new code.');
+        })}>Move and resume sync</Button>
+        {cancel}
+      </>}
+      {state && !rotation && !incoming && <View className="gap-3">
         <Detail>Drive account ending in {state.account} · {state.paused ? 'Paused' : 'Connected'}</Detail>
         <Detail>{state.locked ? 'Phone key or journal unavailable. Keep a backup.' :
           state.dirty ? 'Saved on this phone. Changes need another check.' : state.pending + ' batches waiting · ' + state.review + ' to review'}</Detail>
         <Detail>{state.last ? 'Last synced ' + new Date(state.last).toLocaleString() : 'First exchange pending'}</Detail>
+        <Detail>{state.paused ? 'Automatic checks paused.' :
+          !state.automatic ? 'Manual sync only.' :
+          state.attention === 'account' ? 'Tap Sync now to reconnect Google. Automatic checks will resume afterward.' :
+          state.attention === 'review' ? 'Tap Sync now to review deletions or conflicting changes.' :
+          state.attention === 'retry' ? 'Saved here. Mnemo will retry when it can reach Drive.' :
+          'Auto-sync is on. Android schedules background checks. Deletions and conflicts need review.'}</Detail>
+        <Button variant="tonal" disabled={busy || state.locked} onPress={() => run(() => setAutomatic(!state.automatic))}>
+          {state.automatic ? 'Turn off auto-sync' : 'Turn on auto-sync'}
+        </Button>
         {usage && <Detail>Last sync attempt · {usage.requests} Drive requests · {usage.uploads} upload attempts</Detail>}
         {!state.paused && <Button disabled={blocked || state.locked} onPress={() => run(transfer)}>Sync now</Button>}
         {!state.locked && !!state.last && !state.pending && !state.dirty && !state.review &&
@@ -310,6 +343,23 @@ export function DrivePilotCard() {
           <Detail>Keep it private and outside Drive. This code hides after 30 seconds.</Detail>
           <Button disabled={busy} variant="quiet" onPress={() => setRevealed('')}>Hide code</Button>
         </> : <Button disabled={busy} variant="tonal" onPress={reveal}>View recovery code</Button>}
+        {!state.locked && <Button variant="quiet" disabled={busy} onPress={() => setDevices(!devices)}>
+          {devices ? 'Hide device activity' : 'Device activity and new vault'}
+        </Button>}
+        {devices && <>
+          <Detail>Last edits by writer. Read-only devices and Google permissions aren’t listed.</Detail>
+          {state.writers?.map(({ suffix, current, time }, i) => <Detail key={i}>
+            {current ? 'This phone' : 'Writer · ' + suffix} · {new Date(time).toLocaleString()}
+          </Detail>)}
+          <Detail>To exclude old devices from future changes, remove their Google access first. Sync all trusted devices, save your old code, then pause this phone. A new vault copies current notes with a fresh key. Old copies and late edits stay separate.</Detail>
+          <Button variant="tonal" disabled={blocked || !state.paused || !state.last || state.locked || state.dirty || !!state.pending || !!state.review}
+            onPress={() => Alert.alert('Move to a new vault?', 'Your old vault stays in Drive. Pair trusted browsers in fresh profiles. Keep both recovery codes.', [
+              { text: 'Cancel', style: 'cancel' }, { text: 'Continue', onPress: () => run(async () => {
+                setInput('');
+                setRotation(await prepareRotation(await connect()));
+              }) },
+            ])}>Create new key and compact history</Button>
+        </>}
         <Button disabled={busy} variant="quiet" onPress={disconnect}>Disconnect</Button>
       </View>}
       {busy && <ActivityIndicator color={colors.accent} />}

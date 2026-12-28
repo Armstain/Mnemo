@@ -4,7 +4,10 @@ import { useLocalDay } from '@/hooks/use-local-day';
 import { addDays } from '@/utils/time';
 import { FlatList, Pressable, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useLocalSearchParams } from 'expo-router';
+import Constants from 'expo-constants';
+import { onSyncEvent } from '@/lib/sync/events';
+import type { Location } from '@/packages/sync-core/location';
+import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { MotiView } from 'moti';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -29,11 +32,34 @@ import { KINDS, type ThreadKind, CATEGORIES, type Category, type MnemoItem } fro
 import { openThread } from '@/lib/navigation';
 import { capitalize } from '@/utils/text';
 
+const lab = Constants.expoConfig?.extra?.mnemoDrivePilot === true;
+const labels = { local: 'Phone only', waiting: 'Waiting for Drive', drive: 'Phone + Drive', check: 'Check sync' };
+const places = Object.keys(labels) as Location[];
 const SEARCH_FILTERS = [{ key: 'all' as const, label: 'All' }, ...STATUS_FILTERS];
 
 export default function LibraryScreen() {
   const enter = useEnter();
   const { items, entries, isLoaded } = useMnemoStore();
+  const focused = useIsFocused();
+  const [where, setWhere] = useState<Map<string, Location> | null>();
+  const [place, setPlace] = useState<Location>();
+  useEffect(() => {
+    if (!lab || !focused || !isLoaded) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let revision = 0;
+    function refresh() {
+      const id = ++revision;
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const next = await import('@/lib/sync/pilot').then(m => m.pilotLocations()).catch(() => undefined);
+        if (revision === id) setWhere(next);
+      }, 180);
+    }
+    const stop = onSyncEvent(refresh);
+    refresh();
+    return () => { revision++; clearTimeout(timer); stop(); };
+  }, [focused, isLoaded, items, entries]);
+  const location = useCallback((id: string) => where === null ? 'local' : where?.get(id) ?? 'check', [where]);
   const deleteThread = useDeleteThread();
   // AI on or off, and search by meaning, change what's offered.
   const { meaningSearch } = usePreferences();
@@ -51,6 +77,7 @@ export default function LibraryScreen() {
     setSearchQuery(query);
   }
   function clearFilters() {
+    setPlace(undefined);
     setSelectedCategory('all');
     setKind(undefined);
     setSearchStatus('all');
@@ -68,7 +95,7 @@ export default function LibraryScreen() {
     }
   }, [categoryParam]);
 
-  const { deferredQuery, period, words, totals, inPeriod, ranked, filteredItems } = useLibrarySearch({
+  const { deferredQuery, period, words, totals, inPeriod, ranked, filteredItems: matches } = useLibrarySearch({
     items,
     entries,
     query: searchQuery,
@@ -78,6 +105,7 @@ export default function LibraryScreen() {
     ai,
   });
 
+  const filteredItems = place ? matches.filter(item => location(item.id) === place) : matches;
   // Rows play their entrance when the screen first appears, not again on every filter tap
   // (ten animated rings redrawing at once was most of the lag).
   const [entered, setEntered] = useState(false);
@@ -111,10 +139,12 @@ export default function LibraryScreen() {
             onPress={() => openThread(item.id, 'library')}
             onSwipeDelete={() => deleteThread(item)}
           />
+          {lab && <Text className="font-sans-medium text-xs mb-1" style={{ marginLeft: 54,
+            color: location(item.id) === 'drive' ? colors.accent : colors.fgSecondary }}>{labels[location(item.id)]}</Text>}
         </View>
       );
     },
-    [today, yesterday, deferredQuery, filteredItems, entered, deleteThread, words],
+    [today, yesterday, deferredQuery, filteredItems, entered, deleteThread, words, location],
   );
 
   if (!isLoaded) {
@@ -148,6 +178,19 @@ export default function LibraryScreen() {
         keyboardDismissMode="on-drag"
         ListHeaderComponent={
           <>
+            {lab && (showFilters || place) && <View className="flex-row flex-wrap gap-2 mb-2">
+              {places.map(key => {
+                const count = matches.filter(item => location(item.id) === key).length;
+                if (!count && key !== place) return null;
+                return <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: place === key }}
+                  className="rounded-full px-3 justify-center h-11" style={{ backgroundColor: place === key ? colors.step : colors.surface }}
+                  onPress={() => setPlace(key === place ? undefined : key)}>
+                  <Text className="font-sans-semi text-sm" style={{ color: place === key ? colors.accent : colors.fgSecondary }}>
+                    {place === key ? '✓ ' : ''}{labels[key]} · {count}
+                  </Text>
+                </Pressable>;
+              })}
+            </View>}
             {showFilters ? (
               <View className="flex-row items-center justify-between">
                 {KINDS.map((k) => (

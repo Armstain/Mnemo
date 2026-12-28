@@ -22,6 +22,8 @@ function sameHeader(a: Envelope | undefined, b: Envelope) {
 
 // Session-local counts only. Never retain identifiers, request URLs or bodies.
 export class DriveSession {
+  private verified?: { id: string; email: string };
+  accountHint(id: string) { return this.verified?.id === id ? this.verified.email : ''; }
   private requests = 0;
   private uploads = 0;
   get usage() { return { requests: this.requests, uploads: this.uploads }; }
@@ -31,6 +33,7 @@ export class DriveSession {
   private readonly active = new Set<AbortController>();
   close() {
     this.token = '';
+    this.verified = undefined;
     for (const controller of this.active) controller.abort();
   }
 
@@ -94,6 +97,8 @@ export class DriveSession {
     const { user } = await this.json(api + '/about?fields=user(permissionId,emailAddress)',
       'Drive returned an unreadable account response. Reconnect and try again. (D01)');
     if (typeof user?.permissionId !== 'string' || !safeId.test(user.permissionId)) throw new PilotError('Cannot verify Drive account. Reconnect the original Google account. (D02)');
+    this.verified = typeof user.emailAddress === 'string' && user.emailAddress.includes('@') ?
+      { id: user.permissionId, email: user.emailAddress } : undefined;
     return { id: user.permissionId, label: typeof user.emailAddress === 'string' && user.emailAddress || 'Drive account ending in ' + user.permissionId.slice(-4) };
   }
 

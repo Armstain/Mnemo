@@ -144,8 +144,20 @@ export class Replica {
   recordsFor(keys: Set<string>) { return clone(this.state.records.filter(r => keys.has(recordKey(r)))); }
   get pending() { return this.checkpoint.pending.length; }
 
+  writers() {
+    const latest = new Map<string, number>();
+    for (const batch of this.batches.values()) latest.set(batch.author, Math.max(batch.time, latest.get(batch.author) ?? 0));
+    return Array.from(latest, ([id, time]) => ({ suffix: id.slice(-6), current: id === this.checkpoint.device, time }));
+  }
+
   // Retired devices may review unsent records locally. They must never reuse
   // the old writer sequence in a new epoch or automatically replay deletions.
+  parentOfEntry(id: string) {
+    for (const batch of this.batches.values()) for (const op of batch.changes) {
+      if (op.kind === 'put' && op.record.entity === 'entry' && op.record.data.id === id) return op.record.data.threadId;
+    }
+  }
+
   pendingChanges(): Operation[] {
     return clone(this.checkpoint.pending.flatMap(id => this.batches.get(id)!.changes));
   }

@@ -4,7 +4,9 @@ import * as Crypto from 'expo-crypto';
 import { authenticateAsync } from 'expo-local-authentication';
 import { Platform } from 'react-native';
 import { requireNativeModule } from 'expo';
-import { bytesToHex, hexToBytes } from '@noble/ciphers/utils.js';
+import { bytesToHex, equalBytes, hexToBytes } from '@noble/ciphers/utils.js';
+import { syncEvent } from './events';
+import { locations, type Location } from '@/packages/sync-core/location';
 import { pilotTransaction } from '@/lib/db';
 import { randomId, type Packet, type Vault } from '@/packages/sync-core/batch';
 import { encryptedJournal } from '@/packages/sync-core/checkpoint';
@@ -16,15 +18,16 @@ import { DriveSession, PilotError, type Account } from '@/packages/sync-core/dri
 import { createVault, normalizeCode, parseEnvelope, recoverVault, type Envelope } from '@/packages/sync-core/vault';
 import { exportTransfer, readTransfer } from '@/packages/sync-core/transfer';
 import { choose, reviews } from '@/packages/sync-core/review';
-import { makeSnapshot, rehearseSnapshot } from '@/packages/sync-core/snapshot';
+import { makeSnapshot, readSnapshot, rehearseSnapshot } from '@/packages/sync-core/snapshot';
 import type { Change } from './local-changes';
 import { changesFor, project, toRows, type Rows } from './projection';
 
 const random = (n: number) => Crypto.getRandomValues(new Uint8Array(n));
 const secret = (device: string) => 'mnemo.sync.v1.' + device;
+const hint = (device: string) => 'mnemo.account.v1.' + device;
 const recoverySecret = (device: string) => 'mnemo.recovery.v1.' + device;
 async function forgetSecrets(device: string) {
-  await Promise.all([secret(device), recoverySecret(device)].map(key => SecureStore.deleteItemAsync(key)));
+  await Promise.all([secret(device), recoverySecret(device), hint(device)].map(key => SecureStore.deleteItemAsync(key)));
 }
 
 type Profile = {
@@ -33,11 +36,59 @@ type Profile = {
 const schema = `CREATE TABLE IF NOT EXISTS pilot_profile (
   slot INTEGER PRIMARY KEY CHECK(slot=1), device TEXT NOT NULL, account TEXT NOT NULL,
   header TEXT NOT NULL, paused INTEGER DEFAULT 0, dirty INTEGER DEFAULT 0, last INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS pilot_auto (
+  device TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, attention TEXT
 )`;
 async function profile(db: SQLiteDatabase) {
   await db.execAsync(schema);
   return db.getFirstAsync<Profile>('SELECT * FROM pilot_profile WHERE slot=1');
 }
+async function options(db: SQLiteDatabase, device: string) {
+  return await db.getFirstAsync<{ enabled: number; attention?: string }>(
+    'SELECT enabled,attention FROM pilot_auto WHERE device=?', device) ?? { enabled: 1 };
+}
+
+export async function automaticEnabled() {
+  return pilotTransaction(async db => {
+    const p = await profile(db);
+    return !!p && !p.paused && !!(await options(db, p.device)).enabled;
+  });
+}
+
+let unattended: DriveSession | undefined;
+let generation = 0;
+function interrupt() {
+  generation++;
+  unattended?.close();
+}
+export async function setAutomatic(enabled: boolean) {
+  interrupt();
+  await pilotTransaction(async db => {
+    const p = await profile(db);
+    if (!p) throw stale();
+    await db.runAsync('INSERT OR REPLACE INTO pilot_auto(device,enabled) VALUES(?,?)', p.device, Number(enabled));
+  });
+  syncEvent('settings');
+}
+
+export function pilotLocations() {
+  return pilotTransaction(async (db, read) => {
+    const p = await profile(db);
+    if (!p) return null;
+    const vault = await unlock(p);
+    const store = await journal(db, p.device, vault);
+    if (!await store.read()) throw stale();
+    const replica = await Replica.open(vault, p.device, store, random);
+    const view = replica.view();
+    const result = locations(replica, view.records, true);
+    const rows = await read();
+    if (p.dirty || view.waiting.length) return new Map(rows.items.map(i => [i.id, 'check' as Location]));
+    for (const i of rows.items) if (!result.has(i.id)) result.set(i.id, 'local');
+    return result;
+  });
+}
+
 async function unlock(p: Profile): Promise<Vault> {
   const raw = await SecureStore.getItemAsync(secret(p.device));
   if (!raw) throw new PilotError('Phone key unavailable. Back up your notes, disconnect and use the recovery code.');
@@ -89,7 +140,8 @@ export function pilotStatus() {
   return pilotTransaction(async db => {
     const p = await profile(db);
     if (!p) return null;
-    const base = { paused: !!p.paused, last: p.last, dirty: !!p.dirty, account: p.account.slice(-4) };
+    const mode = await options(db, p.device);
+    const base = { automatic: !!mode.enabled, attention: mode.attention, paused: !!p.paused, last: p.last, dirty: !!p.dirty, account: p.account.slice(-4) };
     try {
       const vault = await unlock(p);
       const store = await journal(db, p.device, vault);
@@ -97,17 +149,19 @@ export function pilotStatus() {
       const replica = await Replica.open(vault, p.device, store, random);
       const choices = reviews(replica.view());
       return { ...base, pending: replica.pending, locked: false,
-        choices, review: choices.length };
+        writers: replica.writers(), choices, review: choices.length };
     } catch {
-      return { ...base, locked: true, pending: 0, review: 0, choices: [] };
+      return { ...base, locked: true, pending: 0, review: 0, writers: [], choices: [] };
     }
   });
 }
 
-export function pausePilot(paused: boolean) {
-  return pilotTransaction(async db => {
+export async function pausePilot(paused: boolean) {
+  interrupt();
+  await pilotTransaction(async db => {
     await db.runAsync('UPDATE pilot_profile SET paused=? WHERE slot=1', Number(paused));
   });
+  syncEvent('settings');
 }
 
 // A local, read-only exercise. Hold the SQLite transaction only while taking
@@ -175,13 +229,15 @@ export async function viewRecoveryCode() {
 }
 
 export async function disconnectPilot() {
+  interrupt();
   const device = await pilotTransaction(async db => {
     const p = await profile(db);
     if (!p) return;
     await db.runAsync('DELETE FROM sync_journals WHERE name=?', p.device);
-    await db.execAsync('DELETE FROM pilot_profile; DELETE FROM vault_state; DELETE FROM pending_ops;');
+    await db.execAsync('DELETE FROM pilot_auto; DELETE FROM pilot_profile; DELETE FROM vault_state; DELETE FROM pending_ops;');
     return p.device;
   });
+  syncEvent('settings');
   if (device) await forgetSecrets(device);
 }
 
@@ -295,6 +351,8 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
         // leaves the old vault and notebook untouched. Retries use the same IDs.
         await SecureStore.setItemAsync(secret(device), bytesToHex(vault.key));
         await SecureStore.setItemAsync(recoverySecret(device), code);
+        const email = session.accountHint(account.id);
+        if (email) await SecureStore.setItemAsync(hint(device), email).catch(() => {});
         if (original) await session.createSeparateVault(account.id, original, header);
         else await session.verify(account.id, header, fresh);
         await pilotTransaction(async (db, read, apply) => {
@@ -305,6 +363,7 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
           await (await journal(db, device, vault)).replace(0, merged);
           if (packets.length) await apply(next);
         });
+        syncEvent('settings');
       } catch (e) {
         await forgetSecrets(device);
         confirming = false;
@@ -347,10 +406,12 @@ export function resolvePilot(id: string) {
 }
 
 export const previewFile = (raw: string) => exchange(raw);
-async function exchange(session: DriveSession | string) {
+async function exchange(session: DriveSession | string, background?: { device: string; version: number }) {
   const { p, rows, vault, checkpoint } = await pilotTransaction(async (db, read) => {
     const p = await profile(db);
     if (!p || p.paused) throw new PilotError('Resume sync before connecting.');
+    if (background && (background.device !== p.device || background.version !== generation ||
+        !(await options(db, p.device)).enabled)) throw stale();
     const rows = await read();
     checkRows(rows);
     const vault = await unlock(p);
@@ -380,20 +441,163 @@ async function exchange(session: DriveSession | string) {
       const current = await profile(db);
       if (!current || current.device !== p.device || current.paused || current.dirty ||
           JSON.stringify(rows) !== JSON.stringify(await read())) throw stale();
+      if (background && (background.version !== generation || !(await options(db, p.device)).enabled)) throw stale();
       const saved = await journal(db, p.device, vault);
       if ((await saved.read())?.revision !== checkpoint.revision) throw stale();
       if (result !== checkpoint) await saved.replace(checkpoint.revision, { ...result, revision: checkpoint.revision + 1 });
       if (incoming) await apply(next);
-      if (typeof session !== 'string') await db.runAsync('UPDATE pilot_profile SET last=? WHERE slot=1', Date.now());
+      if (typeof session !== 'string') {
+        await db.runAsync('UPDATE pilot_profile SET last=? WHERE slot=1', Date.now());
+        await db.runAsync('UPDATE pilot_auto SET attention=NULL WHERE device=?', p.device);
+        const email = session.accountHint(p.account);
+        if (email && !background) await SecureStore.setItemAsync(hint(p.device), email).catch(() => {});
+      }
     });
+    syncEvent(background ? incoming ? 'import' : 'status' : 'manual');
   };
-  const needsPreview = incoming || (typeof session === 'string' && result !== checkpoint);
+  const needsPreview = incoming || (background && summary.reviews) || (typeof session === 'string' && result !== checkpoint);
   if (!needsPreview) await applyChanges();
   return { ...summary, apply: needsPreview ? applyChanges : undefined };
 }
 
 let active: ReturnType<typeof exchange> | undefined;
 export function syncNow(session: DriveSession) {
+  if (unattended) return Promise.reject(new PilotError('Automatic sync is running. Wait a moment.'));
   if (!active) active = exchange(session).finally(() => { active = undefined; });
   return active;
+}
+
+
+type GetSession = (email: string) => Promise<DriveSession | null>;
+let job: Promise<string> | undefined;
+export function automaticSync(authorize: GetSession, safeToImport = () => true): Promise<string> {
+  if (!job) job = attemptAutomatic(authorize, safeToImport).finally(() => { job = undefined; });
+  return job;
+}
+
+async function attemptAutomatic(authorize: GetSession, safeToImport: () => boolean) {
+  const version = generation;
+  const device = await pilotTransaction(async db => {
+    const p = await profile(db);
+    if (!p || p.paused || active) return;
+    const mode = await options(db, p.device);
+    if (!mode.enabled || mode.attention === 'review' || mode.attention === 'account' ||
+        await db.getFirstAsync('SELECT 1 FROM pending_deletes LIMIT 1')) return;
+    return p.device;
+  });
+  if (!device) return 'skipped';
+  async function attention(reason: string) {
+    if (generation !== version) return 'skipped';
+    await pilotTransaction(async db => {
+      const p = await profile(db);
+      if (p && device && p.device === device && !p.paused && (await options(db, device)).enabled && version === generation) {
+        await db.runAsync('INSERT OR REPLACE INTO pilot_auto(device,enabled,attention) VALUES(?,1,?)', device, reason);
+      }
+    });
+    syncEvent('status');
+    return reason;
+  }
+  try {
+    const session = await authorize(await SecureStore.getItemAsync(hint(device)) ?? '');
+    if (version !== generation || active) { session?.close(); return 'skipped'; }
+    if (!session) return attention('account');
+    unattended = session;
+    const incoming = await exchange(session, { device, version });
+    if (!incoming.apply) return 'current';
+    if (incoming.removed || incoming.reviews) return attention('review');
+    if (!safeToImport()) return 'deferred';
+    await incoming.apply();
+    return 'imported';
+  } catch {
+    return attention('retry');
+  } finally {
+    unattended?.close();
+    unattended = undefined;
+  }
+}
+
+// Fork once into a fresh key and namespace. No delete or mutable pointer on
+// Drive: old clients continue to see the old vault, never the new key.
+export async function prepareRotation(session: DriveSession) {
+  const before = generation;
+  await viewRecoveryCode();
+  const { p, old, checkpoint, rows } = await pilotTransaction(async (db, read) => {
+    const p = await profile(db);
+    if (!p || !p.paused || !p.last || p.dirty || before !== generation) throw stale();
+    const old = await unlock(p);
+    const checkpoint = await (await journal(db, p.device, old)).read();
+    if (!checkpoint || checkpoint.pending.length) throw stale();
+    const rows = await read();
+    checkRows(rows);
+    return { p, old, checkpoint, rows };
+  });
+  const original = parseEnvelope(p.header);
+  async function verifySource() {
+    const remote = session.provider(p.account, original, checkpoint.packets, true);
+    if ((await remote.read(checkpoint.scope, null)).packets.length) {
+      throw new PilotError('Other devices changed this vault. Resume, sync and review before moving.');
+    }
+  }
+  async function unchanged(db: SQLiteDatabase, current: Rows) {
+    const profileNow = await profile(db);
+    if (before !== generation || profileNow?.device !== p.device || !profileNow.paused || profileNow.dirty ||
+        (await (await sqliteSlot(db, p.device)).load())?.revision !== checkpoint.revision ||
+        JSON.stringify(rows) !== JSON.stringify(current)) throw stale();
+  }
+  await verifySource();
+  const next = createVault(p.account, random);
+  const data = readSnapshot(next.vault, await makeSnapshot(old, next.vault, checkpoint, random), checkpoint);
+  if (changesFor(data.records, rows).length) throw stale();
+  const device = randomId(random);
+  const store = memory();
+  const writer = await Replica.open(next.vault, device, store, random);
+  if (data.records.length) await writer.save(data.records.map(record => ({ kind: 'put', record })));
+  const packets = (await store.read())?.packets ?? [];
+  if (packets.reduce((n, packet) => n + packet.bytes.length, 0) > 700000) throw stale();
+  let locked = false;
+  return {
+    code: next.code,
+    async confirm(input: string) {
+      if (locked) throw stale();
+      if (normalizeCode(input) !== next.code.slice(-8)) throw new PilotError('Check the last eight characters.');
+      locked = true;
+      try {
+        await verifySource();
+        await pilotTransaction(async (db, read) => unchanged(db, await read()));
+        await SecureStore.setItemAsync(secret(device), bytesToHex(next.vault.key));
+        await SecureStore.setItemAsync(recoverySecret(device), next.code);
+        const email = session.accountHint(p.account);
+        if (email) await SecureStore.setItemAsync(hint(device), email);
+        await session.createSeparateVault(p.account, original, next.header);
+        const scope = { id: next.vault.id, epoch: next.vault.epoch };
+        const destination = session.provider(p.account, next.header, []);
+        for (const packet of packets) await destination.put(scope, packet);
+        // Reread bytes independently, without using the upload cache.
+        const result = await session.provider(p.account, next.header, []).read(scope, null);
+        if (result.packets.length !== packets.length || result.packets.some((packet, i) =>
+            packet.id !== packets[i].id || !equalBytes(packet.bytes, packets[i].bytes))) throw stale();
+        const saved: Checkpoint = { version: 1, device, scope, revision: 1, packets: result.packets, pending: [], cursor: null };
+        const reader = await Replica.open(recoverVault(next.header, p.account, next.code), device, memory(saved), random);
+        if (changesFor(reader.view().records, rows).length || reader.recordCount !== data.records.length) throw stale();
+        await verifySource();
+        await pilotTransaction(async (db, read) => {
+          await unchanged(db, await read());
+          await (await journal(db, device, next.vault)).replace(0, saved);
+          await db.runAsync('UPDATE pilot_profile SET device=?,header=?,last=?,paused=0 WHERE slot=1',
+            device, JSON.stringify(next.header), Date.now());
+          await db.runAsync('UPDATE vault_state SET vault_id=?,device_id=?,sequence=0 WHERE slot=1', 'pilot-' + next.vault.id, device);
+          await db.runAsync('UPDATE pilot_auto SET device=?,attention=NULL WHERE device=?', device, p.device);
+          await db.runAsync('DELETE FROM sync_journals WHERE name=?', p.device);
+        });
+      } catch (error) {
+        locked = false;
+        await forgetSecrets(device).catch(() => {});
+        throw error;
+      }
+      interrupt();
+      session.close();
+      syncEvent('settings');
+      await forgetSecrets(p.device).catch(() => {});
+    },
+  };
 }

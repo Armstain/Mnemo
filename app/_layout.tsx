@@ -26,6 +26,7 @@ import "../global.css";
 import { isOnboarded } from '@/lib/onboarding';
 import { NudgeScheduler } from '@/components/NudgeScheduler';
 import { PlaceReminderSync } from '@/components/PlaceReminderSync';
+import ExpoConfig from 'expo-constants';
 import { AutoBackup } from '@/components/AutoBackup';
 import { ReminderActions } from '@/components/ReminderActions';
 import { installGlobalErrorLog } from '@/lib/errors';
@@ -108,6 +109,9 @@ export const NavThemes = {
   },
 };
 
+const AutoSync = Platform.OS === 'android' && ExpoConfig.expoConfig?.extra?.mnemoDrivePilot === true
+  ? require('@/components/AutomaticSync').AutomaticSync : null;
+
 export default function RootLayout() {
   const [loaded, error] = useFonts({
     Literata_400Regular,
@@ -156,6 +160,7 @@ function RootLayoutNav() {
   return (
     <SafeAreaProvider>
       <MnemoStoreProvider>
+        {AutoSync && <AutoSync />}
         <UndoToastProvider>
         <ThemeProvider value={NavThemes[theme]}>
           <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />

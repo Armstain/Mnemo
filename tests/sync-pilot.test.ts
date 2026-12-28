@@ -12,7 +12,7 @@ import { hexToBytes } from '@noble/ciphers/utils.js';
 import type { Entry, MnemoItem } from '@/types/mnemo';
 import * as notebook from '@/lib/db';
 import { exportTransfer, readTransfer } from '@/packages/sync-core/transfer';
-import { checkHistory, previewFile, phoneFile, resolvePilot, inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot, viewRecoveryCode } from '@/lib/sync/pilot';
+import { prepareRotation, automaticSync, pilotLocations, setAutomatic, checkHistory, previewFile, phoneFile, resolvePilot, inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot, viewRecoveryCode } from '@/lib/sync/pilot';
 
 const auth = vi.hoisted(() => vi.fn());
 const platform = vi.hoisted(() => ({ OS: 'android', Version: 34 }));
@@ -109,7 +109,7 @@ function drive() {
     if (files.find(f => url.pathname === '/drive/v3/files/' + f.id)?.name.startsWith('mnemo-b1-')) options.reads++;
     return new Response(files.find(f => url.pathname === '/drive/v3/files/' + f.id)!.body);
   };
-  return { files, options, session: new DriveSession('lab', transport) };
+  return { files, options, transport, session: new DriveSession('lab', transport) };
 }
 
 let server: ReturnType<typeof drive>;
@@ -900,4 +900,106 @@ it('rehearses an independent compact notebook offline without changing Drive, SQ
   expect(before()).toEqual(original);
   expect((await notebook.getAllItems())[0]).toMatchObject({ title: 'বাংলা 11', dueDate: 999 });
   expect(auth).not.toHaveBeenCalled();
+});
+
+const silent = async () => new DriveSession('lab', server.transport);
+it('reports storage by parent, coalesces wakes and recovers after an offline edit', async () => {
+  expect(await pilotLocations()).toBeNull();
+  const get = vi.fn(silent);
+  expect(await automaticSync(get)).toBe('skipped');
+  await setup();
+  expect((await pilotLocations())?.get('thread')).toBe('waiting');
+  expect(await Promise.all([automaticSync(get), automaticSync(get)])).toEqual(['current', 'current']);
+  expect(get).toHaveBeenCalledTimes(1);
+  expect((await pilotLocations())?.get('thread')).toBe('drive');
+  await notebook.commitCapture(note('later'));
+  server.options.offline = true;
+  expect(await automaticSync(get)).toBe('retry');
+  expect((await pilotLocations())?.get('thread')).toBe('waiting');
+  server.options.offline = false;
+  expect(await automaticSync(get)).toBe('current');
+  expect((await pilotLocations())?.get('thread')).toBe('drive');
+  expect((await pilotStatus())?.pending).toBe(0);
+});
+
+it('avoids interactive prompts, wrong accounts, pause and disabled sync, even during consent', async () => {
+  await setup();
+  const get = vi.fn(silent);
+  expect(await automaticSync(async () => null)).toBe('account');
+  expect(await automaticSync(get)).toBe('skipped');
+  await syncNow(server.session);
+  await notebook.commitCapture(note('later'));
+  const count = server.files.length;
+  server.options.account = '55556666';
+  expect(await automaticSync(get)).toBe('retry');
+  server.options.account = '12345678';
+  await pausePilot(true);
+  expect(await automaticSync(get)).toBe('skipped');
+  await pausePilot(false);
+  expect(await automaticSync(async () => { await setAutomatic(false); return silent(); })).toBe('skipped');
+  expect(await automaticSync(get)).toBe('skipped');
+  expect(get).toHaveBeenCalledTimes(1);
+  expect(server.files).toHaveLength(count);
+  await setAutomatic(true);
+  expect(await automaticSync(get)).toBe('current');
+});
+
+it('defers changes in editors, imports once and holds remote deletion for review', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const { replica, provider } = await peer(code);
+  const record = replica.view().records.find(r => r.entity === 'thread')!;
+  record.data.category = 'work';
+  await replica.save([{ kind: 'put', record }]);
+  await replica.sync(provider);
+  expect(await automaticSync(silent, () => false)).toBe('deferred');
+  expect((await notebook.getAllItems())[0].category).toBe('study');
+  expect(await automaticSync(silent)).toBe('imported');
+  expect(await automaticSync(silent)).toBe('current');
+  expect((await notebook.getAllItems())[0].category).toBe('work');
+  await replica.save([{ kind: 'delete', entity: 'thread', id: 'thread' }]);
+  await replica.sync(provider);
+  expect(await automaticSync(silent)).toBe('review');
+  expect(await automaticSync(silent)).toBe('skipped');
+  expect(await notebook.getAllItems()).toHaveLength(1);
+});
+
+it('requires a verified new key, preserves the old vault and never sends future changes to it', async () => {
+  const old = await setup();
+  await syncNow(server.session);
+  const { replica, provider } = await peer(old);
+  await notebook.commitCapture(note('before'));
+  await syncNow(server.session);
+  await pausePilot(true);
+  auth.mockResolvedValue({ success: true });
+  const move = await prepareRotation(await silent());
+  expect(move.code).not.toBe(old);
+  await expect(move.confirm('invalid')).rejects.toThrow('eight');
+  await move.confirm(move.code.slice(-8));
+  expect(await viewRecoveryCode()).toBe(move.code);
+  expect((await pilotStatus())?.paused).toBe(false);
+  expect((await pilotLocations())?.get('thread')).toBe('drive');
+  await notebook.commitCapture(note('future'));
+  expect(await automaticSync(silent)).toBe('current');
+  await replica.sync(provider);
+  expect(replica.view().records.some(r => r.data.id === 'before')).toBe(true);
+  expect(replica.view().records.some(r => r.data.id === 'future')).toBe(false);
+  const { vault, header } = await server.session.openWithCode(server.options.account, parseEnvelope(server.files[0].body), move.code);
+  const browser = await Replica.open(vault, 'new-reader', new MemoryJournal());
+  await browser.sync(server.session.provider(server.options.account, header, []));
+  expect(browser.view().records.some(r => r.data.id === 'future')).toBe(true);
+});
+
+it('stops a vault move if a peer writes during confirmation', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const { replica, provider } = await peer(code);
+  await pausePilot(true);
+  auth.mockResolvedValue({ success: true });
+  const move = await prepareRotation(await silent());
+  await replica.save([{ kind: 'delete', entity: 'thread', id: 'thread' }]);
+  await replica.sync(provider);
+  await expect(move.confirm(move.code.slice(-8))).rejects.toThrow('Other devices');
+  expect(await viewRecoveryCode()).toBe(code);
+  expect((await pilotStatus())?.paused).toBe(true);
 });

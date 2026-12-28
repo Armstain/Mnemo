@@ -1,5 +1,6 @@
 package expo.modules.mnemoprobe
 
+import android.accounts.Account
 import android.app.Activity
 import android.app.KeyguardManager
 import android.view.WindowManager
@@ -69,6 +70,27 @@ class MnemoProbeModule : Module() {
       } catch (_: Exception) {
         unlock = null
         promise.resolve(false)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    // A headless WorkManager task must never open an account picker.
+    AsyncFunction("authorizeQuietly") { email: String, promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null || context.packageName != PROBE_PACKAGE || pending != null) {
+        promise.resolve(null)
+        return@AsyncFunction
+      }
+      try {
+        val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(APP_DATA)))
+        if (email.isNotEmpty()) request.setAccount(Account(email, "com.google"))
+        Identity.getAuthorizationClient(context.applicationContext).authorize(request.build())
+          .addOnFailureListener { promise.resolve(null) }
+          .addOnSuccessListener { result ->
+            val granted = !result.hasResolution() && result.grantedScopes?.contains(APP_DATA) == true
+            promise.resolve(if (granted) result.accessToken else null)
+          }
+      } catch (_: Exception) {
+        promise.resolve(null)
       }
     }.runOnQueue(Queues.MAIN)
 
