@@ -29,6 +29,11 @@ assert smoke['shell']('settings', 'get', 'global', 'airplane_mode_on').strip() =
 smoke['launch']()
 smoke['find']('StudyPilot')
 print('PASS offline note survived the upgrade and another force-stop')
+smoke['press']('Library')
+smoke['find']('StudyPilot')
+smoke['find']('Phone only')
+smoke['shot']('offline-library')
+print('PASS local storage shown in the upgraded Library')
 
 # Read and operate the upgraded Home screen at a larger system font size.
 adb('shell', 'settings', 'put', 'system', 'font_scale', '1.3')

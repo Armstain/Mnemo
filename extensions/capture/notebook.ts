@@ -1,4 +1,6 @@
 import { bytesToHex, concatBytes, hexToBytes, randomBytes } from '@noble/ciphers/utils.js';
+import { CATEGORIES, type Category } from '../../types/mnemo';
+import { locations } from '../../packages/sync-core/location';
 import { randomId, type Packet, type Vault } from '../../packages/sync-core/batch';
 import { encryptedJournal } from '../../packages/sync-core/checkpoint';
 import { DriveSession, PilotError } from '../../packages/sync-core/drive-provider';
@@ -167,7 +169,12 @@ export function cleanLink(input: string) {
   return url.href;
 }
 
-export function capture(input: { parent: string; title: string; note: string; url: string }, now: number) {
+function valid(category: Category) {
+  if (!CATEGORIES.includes(category)) throw new PilotError('Choose a category.');
+  return category;
+}
+
+export function capture(input: { category?: Category; parent: string; title: string; note: string; url: string }, now: number) {
   const id = input.parent || randomId();
   const url = cleanLink(input.url);
   const text = input.note.trim();
@@ -176,7 +183,7 @@ export function capture(input: { parent: string; title: string; note: string; ur
   if (title.length > 160 || text.length > 8192) throw new PilotError('Shorten your title or selection.');
   const edits: Edit[] = [];
   if (!input.parent) edits.push({ kind: 'put', record: { version: 1, entity: 'thread', data: {
-    id, title, category: 'general', tags: [], status: 'active', createdAt: now, updatedAt: now,
+    id, title, category: valid(input.category ?? 'general'), tags: [], status: 'active', createdAt: now, updatedAt: now,
   } } });
   const blocks: Extract<NotebookRecord, { entity: 'entry' }>['data']['blocks'] = [];
   if (text) blocks.push({ id: randomId(), kind: 'text', markdown: text });
@@ -238,6 +245,26 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
     },
     get pending() { return connection ? replica.pending : 0; },
     view: () => replica.view(),
+    locations: (records: NotebookRecord[]) => locations(replica, records, !!connection),
+    destination: connection?.account.slice(-4),
+    async copy(records: NotebookRecord[]) {
+      if (!connection || !records.length) throw Error();
+      await fresh();
+      const view = replica.view();
+      if (view.records.length + records.length > 120) throw new PilotError('This test notebook has a 120-record limit.');
+      const seen = new Set([...view.deleted, ...view.records.map(r => r.entity + '/' + r.data.id)]);
+      if (records.some(r => seen.has(r.entity + '/' + r.data.id))) throw new PilotError('Already copied or removed here. Nothing changed.');
+      await replica.save(records.map(record => ({ kind: 'put', record })));
+    },
+    async categorize(id: string, category: Category) {
+      await fresh();
+      const thread = replica.view().records.find(record => record.entity === 'thread' && record.data.id === id);
+      if (thread?.entity !== 'thread') throw new PilotError('Open this thread again.');
+      if (thread.data.category === category) return;
+      thread.data.category = valid(category);
+      thread.data.updatedAt = Date.now();
+      await replica.save([{ kind: 'put', record: thread }]);
+    },
     async save(input: Parameters<typeof capture>[0]) {
       const { id, edits } = capture(input, Date.now());
       if (replica.recordCount + edits.length > 120) throw new PilotError('This test notebook has a 120-record limit.');

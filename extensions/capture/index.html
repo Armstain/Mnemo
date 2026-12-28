@@ -17,12 +17,13 @@
 <b>Mnemo</b><small>BETA</small>
 <button class="text" id="lock" hidden>Lock</button></header>
 <nav aria-label="Notebook" hidden id="modes">
-<button id="local" aria-pressed="true">Local</button>
+<button id="local" aria-pressed="true">Device only</button>
 <button id="drive" aria-pressed="false">Phone sync</button>
 </nav>
 <section id="gate" hidden>
 <h1 id="heading"></h1>
 <p id="intro"></p>
+<button id="startQuick" hidden>Open sync &amp; Quick capture</button>
 <button id="connect" class="primary" hidden>Choose Google account</button>
 <div id="byFile" hidden>
 <p>In Sync Lab, choose Exchange with a browser, then Export phone file.</p>
@@ -52,36 +53,70 @@
 </div>
 </section>
 <section id="desk" hidden>
-<div class="row"><h1 id="deskTitle">Capture</h1><div id="shortcut"></div></div>
+<div class="row"><h1 id="deskTitle">Capture</h1><div id="shortcut"><button id="showLibrary" hidden>Library</button></div></div>
 <p id="summary"></p>
+<nav id="views" aria-label="Workspace" hidden>
+<button id="write" aria-pressed="true">Capture</button>
+<button id="browse" aria-pressed="false">Library</button>
+</nav>
 <div id="tools" hidden><button class="primary" id="transfer">Sync now</button>
 <div id="quickPanel" hidden>
 <button id="quickToggle" aria-pressed="false" aria-describedby="quickHelp">Turn on Quick capture</button>
 <p id="quickHelp"></p>
 </div>
-<section id="files" hidden>
-<h2>Encrypted files</h2>
+<details id="bring" hidden>
+<summary>Copy a device-only thread</summary>
+<p>Unlock your separate device notebook to choose one thread. The original stays here.</p>
+<form id="fromDevice" autocomplete="off">
+<label>Device notebook passphrase<input type="password" id="localPass" autocomplete="off" maxlength="256" required></label>
+<button>Choose thread</button>
+</form>
+<div id="previewCopy" hidden>
+<label>Thread to copy<select id="source"></select></label>
+<p id="target"></p>
+<button id="copy">Copy to phone sync</button>
+</div>
+</details>
+<details id="files" hidden><summary>Encrypted file exchange</summary>
+
 <p>Import a phone file to receive updates and confirm delivered changes.</p>
 <label>Phone file<input type="file" id="receive" accept=".json,application/json"></label>
 <button id="send" hidden>Download browser file</button>
 <p id="return" hidden>Import this file on Android, sync to Drive, then bring a fresh phone file back here.</p>
-</section>
+</details>
 </div>
 <section id="reviews" hidden><h2>Review changes</h2><div id="choices"></div></section>
 <form id="capture" autocomplete="off" hidden>
 <div id="grab" class="row" hidden>
 <button type="button" id="quote">Use selection</button><button type="button" id="link">Use page link</button>
 </div>
+<div class="fields">
 <label>Save to<select id="thread"></select></label>
-<label id="titleRow">Title<input id="title" dir="auto" maxlength="160" placeholder="Optional"></label>
-<label>Note or quote<textarea id="note" dir="auto" maxlength="8192" rows="3" placeholder="What do you want to remember?"></textarea></label>
-<label>Link<input type="url" id="url" placeholder="https://" maxlength="4096" spellcheck="false"></label>
+<label id="categoryRow">Category<select id="category"></select></label>
+</div>
+<label id="titleRow" class="bare"><input aria-label="Title" id="title" dir="auto" maxlength="160" placeholder="Title (optional)"></label>
+<label class="bare"><textarea aria-label="Note or quote" id="note" dir="auto" maxlength="8192" rows="3" placeholder="What do you want to remember?"></textarea></label>
+<label class="bare"><input type="url" aria-label="Link" id="url" placeholder="Paste a link (optional)" maxlength="4096" spellcheck="false"></label>
 <button class="primary" id="save">Save on this device</button>
 </form>
 <section id="recent" hidden>
-<h2>Resume</h2>
-<div id="threads"></div>
+<div class="row"><h2 id="listTitle">Recent</h2><button id="seeAll" class="text">View library</button></div>
+<div id="filters" hidden>
+<input type="search" id="search" autocomplete="off" spellcheck="false" aria-label="Search notes and links" placeholder="Search notes and links">
+<div class="fields">
+<select id="filterCategory" aria-label="Filter by category"></select>
+<select id="filterPlace" aria-label="Filter by storage"></select>
+</div>
+<p id="scope"></p>
+</div>
 <div id="reader" hidden tabindex="-1"></div>
+<div id="filing" hidden>
+<div class="fields"><label>Category<select id="move"></select></label><button id="file">Save category</button></div>
+<button id="append" class="text">Add a note here</button>
+</div>
+<div id="threads"></div>
+<p id="empty" hidden>No matches. Try another category or search.</p>
+<button class="text" id="switch" hidden></button>
 </section>
 <details id="backup" hidden>
 <summary>Encrypted browser backup</summary>

@@ -83,6 +83,7 @@ def recover(ctx, raw):
     page.click('#threads button')
     expect(page.locator('#reader')).to_contain_text(note)
     expect(page.locator('#reader a')).to_have_attribute('href', source)
+    page.click('#append')
     page.fill('#note', 'After restore')
     page.click('#save')
     expect(page.locator('#status')).to_contain_text('Saved in this browser')

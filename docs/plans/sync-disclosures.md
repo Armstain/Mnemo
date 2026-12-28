@@ -1,0 +1,23 @@
+# Mnemo sync disclosures for review
+
+These drafts cover the sync features. Review the complete app, third-party dependencies and production configuration before submitting store forms.
+
+## Browser listing
+
+Save notes, selections and links in a searchable, encrypted browser notebook. File threads by category and check whether changes are on this device or waiting to sync. Optional Google Drive pairing exchanges encrypted text with Android. The extension does not collect browsing history or change browser bookmarks.
+
+- The toolbar command and active tab permissions let you request the current page link or selected text. A selection is read only when you ask. Check the result before saving.
+- The Chromium build uses browser identity and access to Google's API host for Google sign-in and the hidden app-data folder in your own Drive. It does not request general Drive file access. The default Firefox beta uses encrypted file exchange.
+- A passphrase protects the local encrypted notebook. Quick capture is optional. While it is active, someone using the same profile can see thread titles, save notes and open the unlocked library. Close the sync tab or lock to end the session. Uninstalling the extension or erasing browser data can remove unsynced notes.
+
+## Android sync notice
+
+Sync is optional. Pairing enables automatic checks after edits, when you return and when Android permits background work. You can switch to manual sync or pause. Android stores the sync key, recovery code and a verified account hint in protected storage. The ordinary phone database is separate and retains its existing protections.
+
+Google receives encrypted notebook data, version information and account and connection metadata. Text, categories, links, tags, next steps, supported structured blocks and deletion history can be included. Phone reminders, place settings, drafts and recordings stay on the phone. Files and sync are for disposable text notebooks in the beta. Neither Google access nor a Google password replaces the recovery code.
+
+## Retention and removal
+
+Disconnecting removes the phone's pairing and leaves the phone notebook and Drive history intact. Retiring a device with a new vault protects future writes only. Previous generations and copies remain until removed separately. After backing up and checking other devices, disconnect all clients, remove the app's hidden data through Google Drive's Manage apps controls where available, and revoke Google access. Deleting app data or a browser profile separately removes that device's local copy. Revocation alone does not erase cloud history, downloaded copies or exported backups.
+
+Before publication, provide a public privacy policy and support contact. Confirm actual store data categories, consent text, OAuth domain ownership, scopes, release certificates, browser IDs and deletion instructions in the signed builds. Test staged updates and recovery with disposable accounts before opening a cohort.

@@ -1,3 +1,4 @@
+import { CATEGORIES } from '../../types/mnemo';
 import { PilotError } from '../../packages/sync-core/drive-provider';
 import { reviews } from '../../packages/sync-core/review';
 import { transferLimit } from '../../packages/sync-core/transfer';
@@ -12,6 +13,12 @@ const restoring = location.hash === '#restore';
 const tab = location.hash === '#sync' || restoring;
 document.body.classList.toggle('tab', tab);
 let mode = 'local';
+let library = tab;
+const storage = { local: 'Device only', waiting: 'Waiting for Drive', drive: 'Device + Drive', check: 'Check sync' };
+const capital = s => s[0].toUpperCase() + s.slice(1);
+for (const id of ['category', 'move']) {
+  for (const value of CATEGORIES) el(id).add(new Option(capital(value), value));
+}
 let book, pair, timer, exists, recovery;
 let busy = false;
 let ended = false;
@@ -28,6 +35,7 @@ function message(value, error = false) {
 
 function clear() {
   ended = true;
+  hidePreview();
   clearTimeout(timer);
   stopQuick?.();
   guest?.close();
@@ -40,6 +48,9 @@ function clear() {
   text('counts', '');
   document.querySelectorAll('input,textarea').forEach(field => { field.value = ''; });
   for (const id of ['choices', 'reader', 'threads', 'thread', 'intro', 'summary', 'status']) text(id, '');
+  for (const id of ['filterCategory', 'filterPlace', 'scope', 'listTitle']) text(id, '');
+  el('search').oninput = el('filterPlace').onchange = el('filterCategory').onchange = null;
+  el('file').onclick = el('append').onclick = null;
   show('desk', false);
   show('gate', false);
 }
@@ -95,8 +106,8 @@ function reader(thread, records) {
   }
   const notes = records.filter(r => r.entity === 'entry' && r.data.threadId === thread.id)
     .sort((a,b) => b.data.createdAt - a.data.createdAt);
-  for (const { data } of notes.slice(0, 5)) {
-    for (const block of data.blocks.slice(0, 10)) {
+  for (const { data } of notes) {
+    for (const block of data.blocks) {
       const p = document.createElement('p');
       if (block.kind === 'link') {
         const a = document.createElement('a');
@@ -106,13 +117,13 @@ function reader(thread, records) {
         a.rel = 'noopener noreferrer';
         p.append(a);
       } else if (block.kind === 'text') p.textContent = block.markdown;
-      else if (block.kind === 'checklist') p.textContent = block.items.slice(0, 25)
+      else if (block.kind === 'checklist') p.textContent = block.items
         .map(row => (row.checked ? '✓ ' : '○ ') + row.text).join('\n');
       else p.textContent = 'Open on your phone for this block.';
       area.append(p);
     }
   }
-  if (notes.length > 5) area.append('Showing the latest five notes.');
+  if (!notes.length) area.append('No note text in this thread.');
   show('reader', true);
   area.focus();
 }
@@ -131,7 +142,7 @@ function options(threads, selected) {
   destination.replaceChildren(new Option('New thread', ''));
   for (const thread of threads) destination.add(new Option(thread.title, thread.id));
   destination.value = threads.some(t => t.id === selected) ? selected : '';
-  show('titleRow', !destination.value);
+  destination.onchange();
   return destination;
 }
 function render(selected = '') {
@@ -143,6 +154,7 @@ function render(selected = '') {
   const items = reviews(view);
   const flags = items.length;
   show('send', book.pending > 0);
+  if (!driveReady || (book.pending && !grant)) el('files').open = true;
   show('return', book.pending > 0);
   show('reviews', tab && flags > 0);
   const panel = el('choices');
@@ -175,26 +187,116 @@ function render(selected = '') {
   text('summary', (book.paired ? book.pending + (book.pending === 1 ? ' batch waiting · ' : ' batches waiting · ') : 'Local only · ') + threads.length +
     (threads.length === 1 ? ' thread' : ' threads') + (flags ? ' · ' + flags + ' changes need review' : '') +
     (waiting.length ? ' · Missing updates, sync again' : ''));
-  el('threads').replaceChildren();
-  show('reader', false);
-  text('reader', '');
-  show('recent', threads.length > 0);
-  for (const thread of threads.slice(0, 5)) {
-    const button = document.createElement('button');
-    const name = document.createElement('span');
-    name.textContent = thread.title;
-    button.append(name);
-    button.dir = 'auto';
-    button.onclick = () => {
-      if (busy) return;
-      destination.value = thread.id;
-      show('titleRow', false);
-      reader(thread, records);
-    };
-    el('threads').append(button);
+  show('recent', true);
+  const places = book.locations(records);
+  const place = id => waiting.length || flags ? 'check' : places.get(id);
+  const count = (items, label, key) => {
+    const select = el(key);
+    const old = select.value;
+    select.replaceChildren(new Option(label, ''));
+    for (const [id, name] of items) {
+      const n = threads.filter(t => (key === 'filterCategory' ? t.category : place(t.id)) === id).length;
+      if (n || key === 'filterCategory') select.add(new Option(name + ' · ' + n, id));
+    }
+    if ([...select.options].some(o => o.value === old)) select.value = old;
+  };
+  count(CATEGORIES.map(key => [key, capital(key)]), 'All categories', 'filterCategory');
+  count(Object.entries(storage), 'All storage', 'filterPlace');
+  text('scope', book.paired ? 'Device + Drive means both have the latest synced text.' :
+    'Device only · These notes stay in this browser.');
+  text('switch', book.paired ? 'Lock & open device-only notes' : 'Lock & open phone sync');
+  const content = new Map();
+  if (library) for (const { entity, data } of records) {
+    const id = entity === 'entry' ? data.threadId : data.id;
+    const body = entity === 'entry' ? data.blocks.map(b => b.markdown || b.url || b.items?.map(i => i.text).join(' ') || '').join(' ')
+      : [data.title, data.category, ...data.tags, data.nextStep, data.whereLeftOff].join(' ');
+    content.set(id, (content.get(id) || '') + ' ' + body.toLowerCase());
   }
+  function list() {
+    if (ended) return;
+    const category = el('filterCategory').value;
+    const source = el('filterPlace').value;
+    const query = el('search').value.trim().toLowerCase();
+    const matches = library ? threads.filter(t => (!category || category === t.category) &&
+      (!source || place(t.id) === source) && content.get(t.id).includes(query)) : threads.slice(0, 3);
+    show('reader', false);
+    show('filing', false);
+    text('reader', '');
+    text('listTitle', library ? matches.length + (matches.length === 1 ? ' thread' : ' threads') : 'Recent');
+    show('empty', !matches.length);
+    if (!threads.length) text('empty', 'Your first note or link will appear here.');
+    else text('empty', 'No matches. Try another category or search.');
+    el('threads').replaceChildren();
+    for (const thread of matches) {
+      const row = document.createElement('div');
+      const button = document.createElement('button');
+      const name = document.createElement('span');
+      name.textContent = thread.title;
+      name.dir = 'auto';
+      button.append(name);
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const tag = document.createElement('span');
+      tag.textContent = capital(thread.category);
+      const badge = document.createElement('span');
+      badge.className = place(thread.id);
+      badge.textContent = storage[badge.className];
+      meta.id = 'meta-' + el('threads').childElementCount;
+      button.setAttribute('aria-describedby', meta.id);
+      meta.append(tag, badge);
+      row.append(button, meta);
+      button.onclick = () => {
+        if (busy) return;
+        reader(thread, records);
+        show('filing', true);
+        el('move').value = thread.category;
+        el('file').onclick = () => run(async () => {
+          const value = el('move').value;
+          await book.categorize(thread.id, value);
+          el('filterCategory').value = '';
+          el('filterPlace').value = '';
+          render(destination.value);
+          message('Filed in ' + capital(value) + '. ' + (book.paired ? 'Saved here.' : 'Device only.'));
+          if (stopQuick && grant) await exchange(grant);
+        });
+        el('append').onclick = () => {
+          destination.value = thread.id;
+          destination.onchange();
+          workspace(false);
+          el('note').focus();
+        };
+      };
+      el('threads').append(row);
+    }
+  }
+  el('search').oninput = el('filterPlace').onchange = el('filterCategory').onchange = list;
+  list();
 }
 
+function workspace(browse) {
+  library = browse;
+  show('views', !restoring);
+  show('capture', !library && !restoring);
+  show('filters', library);
+  show('seeAll', !library);
+  show('switch', library && !tab);
+  el('browse').setAttribute('aria-pressed', String(library));
+  el('write').setAttribute('aria-pressed', String(!library));
+  if (!tab) text('deskTitle', library ? 'Library' : 'Capture');
+  render(el('thread').value);
+}
+el('browse').onclick = el('seeAll').onclick = () => { workspace(true); el('search').focus(); };
+el('write').onclick = () => { workspace(false); el('note').focus(); };
+el('switch').onclick = () => {
+  const target = book.paired ? '#device' : '#phone';
+  if (hasDraft() && !window.confirm('Discard this unsaved draft and lock?')) return;
+  clear();
+  location.hash = target;
+  location.reload();
+};
+function hasDraft() {
+  return ['title', 'note', 'url'].some(id => el(id).value.trim());
+}
 function opened(next) {
   if (ended) { next.close(); return; }
   book = next;
@@ -209,6 +311,7 @@ function opened(next) {
   text('deskTitle', restoring ? 'Local notebook' : tab ? 'Phone sync' : 'Capture');
   if (!tab && book.paired) el('shortcut').append(el('transfer'));
   show('tools', book.paired && tab);
+  if (book.paired && tab) void configured('local').then(ok => { if (!ended) show('bring', ok); }).catch(() => {});
   show('quickPanel', book.paired && tab && supported);
   quickHelp();
   el('recent').before(el('status'));
@@ -218,16 +321,16 @@ function opened(next) {
   show('grab', canRead && !tab);
   show('lock', true);
   text('transfer', tab ? 'Sync now' : 'Open sync tab');
-  render();
-  message(book.paired && tab && driveReady ? 'Sync now exchanges waiting changes with your private Drive folder.' : '');
+  workspace(tab);
+  message(book.paired && tab && driveReady ? 'Sync once to check Drive and enable automatic sends during Quick capture.' : '');
 }
 
 function quickHelp() {
   el('quickToggle').setAttribute('aria-pressed', String(!!stopQuick));
   text('quickToggle', stopQuick ? 'Turn off Quick capture' : 'Turn on Quick capture');
-  text('quickHelp', 'Anyone using this profile can see thread titles and save from the toolbar while this tab is unlocked. ' +
-    (driveReady ? 'After Sync now, new captures automatically sync to Drive in this session. ' : 'Use encrypted files for phone updates. ') +
-    'Close this tab or lock to end access. Locks after 2 minutes idle.');
+  text('quickHelp', 'While unlocked, anyone in this profile can see titles and save from the toolbar. ' +
+    (driveReady ? grant ? 'Drive connected. ' : 'Sync once for automatic sends. ' : 'Use encrypted files for phone updates. ') +
+    'Locks after 2 minutes idle.');
 }
 
 async function exchange(session) {
@@ -236,11 +339,13 @@ async function exchange(session) {
   try {
     await book.sync(session);
     if (ended) return;
-    render();
+    render(el('thread').value);
+    quickHelp();
     message('Drive exchange verified. ' + (session.usage.requests - before.requests) + ' Drive requests · ' +
-      (session.usage.uploads - before.uploads) + ' upload attempts. Tap Sync now on Android to receive your captures.');
+      (session.usage.uploads - before.uploads) + ' upload attempts. Android will check automatically if auto-sync is on.');
   } catch (error) {
     grant = undefined;
+    quickHelp();
     session.close();
     throw error;
   }
@@ -259,6 +364,13 @@ el('quickToggle').onclick = () => run(async () => {
         return !!stopQuick;
       },
       touch: activity, lock,
+      async browse() {
+        if (busy) return;
+        workspace(true);
+        const { tabs } = globalThis.browser ?? globalThis.chrome;
+        const current = await tabs.getCurrent();
+        if (current) await tabs.update(current.id, { active: true });
+      },
       list: () => ({
         threads: destinations(book.view().records).map(({ id, title }) => ({ id, title })),
         automatic: !!grant,
@@ -270,7 +382,7 @@ el('quickToggle').onclick = () => run(async () => {
         try { selected = await book.save(input); }
         finally { busy = false; }
         if (!ended) {
-          render();
+          render(el('thread').value);
           if (grant) void run(() => exchange(grant), 'Saved here. Syncing…');
           else message('Saved here. Sync to send your changes.');
         }
@@ -292,6 +404,8 @@ function quickForm({ threads, selected, automatic }) {
   show('grab', canRead);
   show('lock', true);
   text('deskTitle', 'Quick capture');
+  show('showLibrary', true);
+  el('showLibrary').onclick = () => guest.browse();
   text('summary', automatic ? 'Saves here first, then syncs to Drive.' : 'Saves here. Send changes in the Phone sync tab.');
   text('save', automatic ? 'Save and sync' : 'Save on this device');
   text('footer', 'Close the Phone sync tab or lock to end Quick capture.');
@@ -309,6 +423,7 @@ async function gate(target) {
   show('gate', true);
   show('access', !needConnection);
   show('modes', !tab);
+  show('startQuick', !tab && paired && exists && supported);
   show('restoreTab', !tab && !exists && !paired);
   show('connect', needConnection && (!tab || driveReady));
   text('connect', tab ? 'Choose Google account' : 'Open pairing tab');
@@ -434,7 +549,58 @@ el('access').onsubmit = event => {
     else if (mode === 'local') opened(await createLocal(password));
   }, 'Opening…');
 };
-el('thread').onchange = () => show('titleRow', !el('thread').value);
+function hidePreview() {
+  el('localPass').value = '';
+  text('source', '');
+  text('target', '');
+  el('copy').onclick = null;
+  show('previewCopy', false);
+  show('fromDevice', true);
+}
+el('bring').ontoggle = () => { if (!el('bring').open) hidePreview(); };
+el('fromDevice').onsubmit = event => {
+  event.preventDefault();
+  const pass = el('localPass').value;
+  hidePreview();
+  void run(async () => {
+    const local = await unlock('local', pass);
+    const { records } = local.view();
+    local.close();
+    if (ended || !el('bring').open) return;
+    const threads = destinations(records);
+    if (!threads.length) throw new PilotError('No device-only threads.');
+    for (const t of threads) {
+      const count = records.filter(r => r.entity === 'entry' && r.data.threadId === t.id).length;
+      el('source').add(new Option(t.title + ' · ' + capital(t.category) + ' · ' + count + ' notes', t.id));
+    }
+    text('target', 'Account ending in ' + book.destination + '. This copy goes to Drive on the next sync. Later edits stay separate.');
+    show('fromDevice', false);
+    show('previewCopy', true);
+    el('copy').onclick = () => run(async () => {
+      const id = el('source').value;
+      await book.copy(records.filter(r => (r.entity === 'thread' ? r.data.id : r.data.threadId) === id));
+      if (ended) return;
+      hidePreview();
+      el('bring').open = false;
+      for (const key of ['filterCategory', 'filterPlace', 'search']) el(key).value = '';
+      workspace(true);
+      message('Copied here. Waiting for sync.');
+      if (stopQuick && grant) await exchange(grant);
+    });
+  });
+};
+el('startQuick').onclick = () => run(() => openSync());
+el('thread').onchange = () => {
+  const fresh = !el('thread').value;
+  show('titleRow', fresh);
+  show('categoryRow', fresh);
+};
+el('note').onkeydown = event => {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+    event.preventDefault();
+    el('capture').requestSubmit();
+  }
+};
 el('transfer').onclick = () => run(async () => {
   if (!tab) { await openSync(); return; }
   const session = grant ?? pairingGrant ?? await connect();
@@ -457,7 +623,7 @@ for (const id of ['quote', 'link']) el(id).onclick = () => run(async () => {
 });
 el('capture').onsubmit = event => {
   event.preventDefault();
-  const input = { parent: el('thread').value, title: el('title').value, note: el('note').value, url: el('url').value };
+  const input = { category: el('category').value, parent: el('thread').value, title: el('title').value, note: el('note').value, url: el('url').value };
   void run(async () => {
     if (guest) {
       const result = await guest.save(input);
@@ -472,12 +638,15 @@ el('capture').onsubmit = event => {
     el('capture').reset();
     render(selected);
     message(book.paired ? 'Saved here. Open sync to send it.' : 'Saved in this browser.');
+    if (stopQuick && grant) await exchange(grant);
   }, 'Saving…');
 };
 for (const name of ['keydown', 'pointerdown', 'input']) document.addEventListener(name, activity, { passive: true });
 window.addEventListener('pagehide', clear);
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 void run(async () => {
+  if (location.hash === '#device') return gate('local');
+  if (location.hash === '#phone') return gate('paired');
   if (!tab && await configured('paired')) {
     guest = await joinQuick(lock);
     if (ended) { guest?.close(); return; }

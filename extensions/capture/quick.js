@@ -6,7 +6,7 @@ const runtime = (globalThis.browser ?? globalThis.chrome)?.runtime;
 const name = 'mnemo-quick-v1';
 export const supported = !!(runtime?.connect && runtime.onConnect && navigator.locks);
 
-export function hostQuick({ current, touch, list, save, lock }) {
+export function hostQuick({ current, touch, list, save, lock, browse }) {
   return new Promise((resolve, reject) => {
     navigator.locks.request(name, { ifAvailable: true }, lease => {
       if (!lease) throw new PilotError('Turn off Quick capture in the other sync tab first.');
@@ -28,6 +28,7 @@ export function hostQuick({ current, touch, list, save, lock }) {
             if (!ports.has(port) || !current()) return;
             if (message.type === 'lock') return lock();
             touch();
+            if (message.type === 'library') return browse();
             if (message.type !== 'save' || saving) return;
             saving = true;
             try {
@@ -75,6 +76,7 @@ export async function joinQuick(onLock) {
         joined = true;
         resolve({
           initial: message,
+          browse: () => port.postMessage({ type: 'library' }),
           touch: () => port.postMessage({ type: 'touch' }),
           lock: () => port.postMessage({ type: 'lock' }),
           close: () => port.disconnect(),

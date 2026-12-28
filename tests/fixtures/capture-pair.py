@@ -145,6 +145,8 @@ def quick_saves():
     page.click("#transfer")
     expect(page.locator("#status")).to_contain_text("exchange verified")
     grants = page.evaluate("window.grants")
+    expect(page.locator("#threads .meta")).to_contain_text("Study")
+    expect(page.locator("#threads .meta")).to_contain_text("Device + Drive")
     assert grants == granted  # No second picker after pairing or repeat sync.
     for i in range(2):
         popup = ctx.new_page()
@@ -164,11 +166,15 @@ def quick_saves():
             expect(page.locator("#status")).to_contain_text("1 upload attempt")
     expect(page.locator("#status")).to_contain_text("Drive access is unavailable")
     expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    expect(page.locator("#threads .meta")).to_contain_text("Waiting for Drive")
+    page.select_option("#filterPlace", "waiting")
+    expect(page.locator("#threads button")).to_have_text("Private course")
     assert len(attempts) == 1 and page.evaluate("window.grants") == grants
     failure = None
     page.click("#transfer")
     expect(page.locator("#status")).to_contain_text("exchange verified")
     expect(page.locator("#summary")).to_contain_text("0 batches waiting")
+    expect(page.locator("#threads .meta")).to_contain_text("Device + Drive")
     assert len(attempts) == 2 and page.evaluate("window.grants") == grants + 1
     popup = ctx.new_page()
     popup.goto(origin)
@@ -221,6 +227,38 @@ def quick_saves():
             owner.close()
     assert len(requests) == count
     assert not ctx.service_workers
+
+    # Device notes are invisible in a paired profile until an explicit copy.
+    device = ctx.new_page()
+    device.goto(origin + "#device")
+    device.fill("#password", profile_pass)
+    device.fill("#repeat", profile_pass)
+    device.click("#enter")
+    device.select_option("#category", "health")
+    device.fill("#title", "Lab device thread")
+    device.fill("#note", "Keep this original")
+    device.click("#save")
+    expect(device.locator("#threads .meta")).to_contain_text("Device only")
+    owner = ctx.new_page()
+    owner.goto(origin + "#sync")
+    owner.fill("#password", profile_pass)
+    owner.click("#enter")
+    expect(owner.locator("#threads button")).to_have_count(1)
+    for attempt in range(2):
+        owner.click("#bring summary")
+        owner.fill("#localPass", profile_pass)
+        owner.press("#localPass", "Enter")
+        expect(owner.locator("#source option")).to_contain_text("Health")
+        expect(owner.locator("#threads button")).to_have_count(1 + attempt)
+        owner.click("#copy")
+        expect(owner.locator("#threads button")).to_have_count(2)
+        if attempt:
+            expect(owner.locator("#status")).to_contain_text("Already copied")
+    expect(device.locator("#threads .meta")).to_contain_text("Device only")
+    expect(owner.locator("#summary")).to_contain_text("1 batch waiting")
+    assert len(requests) == count
+    owner.close()
+    device.close()
 
 
 def recover_offline_append():
