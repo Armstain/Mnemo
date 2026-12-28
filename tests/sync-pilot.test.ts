@@ -1003,3 +1003,26 @@ it('stops a vault move if a peer writes during confirmation', async () => {
   expect(await viewRecoveryCode()).toBe(code);
   expect((await pilotStatus())?.paused).toBe(true);
 });
+
+if (process.env.CAPTURE_LAB === '1') {
+  it('pairs the built capture UI for trusted background sync, menu saves and lock across restarts', async () => {
+    const code = await setup();
+    await syncNow(server.session);
+    const files = JSON.parse(execFileSync('python3', ['tests/fixtures/capture-auto.py'], {
+      encoding: 'utf8', timeout: 190000, input: JSON.stringify({ phone: await phoneFile(), code,
+        files: server.files, account: server.options.account }),
+    }));
+    expect(JSON.stringify(files)).not.toMatch(/Passage|toolbar|example\.(net|org)/);
+    server.files.push(...files.slice(server.files.length));
+    const incoming = await syncNow(server.session);
+    expect(incoming.added).toBe(6);
+    await incoming.apply!();
+    expect((await syncNow(server.session)).apply).toBeUndefined();
+    expect((await notebook.getAllItems()).some(item => item.category === 'ideas')).toBe(true);
+    expect((await notebook.getAllEntries()).flatMap(entry => entry.blocks)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'text', markdown: 'Passage · বই' }),
+      expect.objectContaining({ kind: 'link', url: 'https://example.net/link' }),
+      expect.objectContaining({ kind: 'link', url: 'https://example.org/read' }),
+    ]));
+  }, 200000);
+}

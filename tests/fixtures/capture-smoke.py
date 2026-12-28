@@ -11,8 +11,11 @@ password = "disposable lab test passphrase"
 quote = "বই পড়ি – selected text"
 for target in ("chromium", "firefox"):
     manifest = json.loads((root / target / "manifest.json").read_text())
-    assert not {"background", "content_scripts", "web_accessible_resources"} & set(manifest)
-    assert set(manifest["permissions"]) <= {"activeTab", "scripting", "identity"}
+    assert not {"content_scripts", "web_accessible_resources"} & set(manifest)
+    assert manifest["background"] == ({"service_worker": "capture.js"} if target == "chromium"
+                                       else {"scripts": ["capture.js"], "persistent": False})
+    assert set(manifest["permissions"]) == ({"activeTab", "scripting", "contextMenus", "storage"} |
+                                             ({"identity", "alarms"} if manifest.get("host_permissions") else set()))
     assert manifest.get("host_permissions", []) in ([], ["https://www.googleapis.com/*"])
     assert manifest["commands"]["_execute_action"]
     assert manifest["action"]["default_popup"] == "index.html"
@@ -107,9 +110,11 @@ with sync_playwright() as runner:
         try:
             page = context.new_page()
             exercise(page, "chrome-extension://" + extension_id + "/index.html")
-            assert not context.service_workers
+            assert len(context.service_workers) <= 1
+            assert all(worker.url.endswith('/capture.js') for worker in context.service_workers)
+            assert page.evaluate("async () => (await chrome.alarms.getAll()).length") == 0
             expect(page.locator("#drive")).to_be_visible()
-            print("PASS installed", engine, "extension, pinned ID, no idle workers")
+            print("PASS installed", engine, "extension, pinned ID, no alarms before opt-in")
         finally:
             context.close()
             profile_dir.cleanup()

@@ -48,7 +48,7 @@ async function prepare(mode: Mode, passphrase: string, vault: Vault, connection?
     const journal = captureJournal(slot, vault, device);
     await journal.replace(0, { version: 1, revision: 1, device, scope: { id: vault.id, epoch: vault.epoch },
       cursor: null, pending: [], packets: [] });
-    const book = await openNotebook(profile, slot, initial);
+    const book = await openNotebook(profile, slot, key, initial);
     const pointer = await profileSlot(mode);
     try { await pointer.swap(0, { revision: 1, bytes }); }
     finally { pointer.close(); }
@@ -79,14 +79,14 @@ export async function pairing(session: DriveSession) {
   };
 }
 
-async function decryptProfile(mode: Mode, passphrase: string, bytes: Uint8Array) {
+async function decryptProfile(mode: Mode, passphrase: string | CryptoKey, bytes: Uint8Array) {
   if (bytes.length < 45 || bytes.length > 4096) throw Error();
-  const key = await wrappingKey(passphrase, bytes.slice(0, 16));
+  const key = typeof passphrase === 'string' ? await wrappingKey(passphrase, bytes.slice(0, 16)) : passphrase;
   const data = await crypto.subtle.decrypt({ name: 'AES-GCM', additionalData: context(mode),
     iv: new Uint8Array(bytes.slice(16, 28)) }, key, new Uint8Array(bytes.subarray(28)));
   const profile: Profile = JSON.parse(new TextDecoder().decode(data));
   if (!!profile.connection !== (mode === 'paired')) throw Error();
-  return profile;
+  return { profile, key };
 }
 
 async function lockedProfile(mode: Mode) {
@@ -123,7 +123,7 @@ export async function previewBackup(bytes: Uint8Array, passphrase: string) {
     const end = start + header.getUint16(0);
     const revision = header.getFloat64(2);
     if (!Number.isSafeInteger(revision) || revision < 1 || end >= bytes.length) throw Error();
-    const profile = await decryptProfile('local', passphrase, bytes.subarray(start, end));
+    const { profile } = await decryptProfile('local', passphrase, bytes.subarray(start, end));
     const vault = { id: profile.id, key: hexToBytes(profile.key), epoch: 1 };
     const journal = encryptedJournal({
       async load() { return { revision, bytes: bytes.subarray(end) }; },
@@ -149,12 +149,13 @@ export async function previewBackup(bytes: Uint8Array, passphrase: string) {
   } catch { throw new PilotError('Check the browser passphrase and backup file. Nothing was restored.'); }
 }
 
-export async function unlock(mode: Mode, passphrase: string) {
-  let profile: Profile;
-  try { profile = await decryptProfile(mode, passphrase, await lockedProfile(mode)); }
+export async function unlock(mode: Mode, passphrase: string | CryptoKey) {
+  let opened;
+  try { opened = await decryptProfile(mode, passphrase, await lockedProfile(mode)); }
   catch { throw new PilotError('Couldn’t unlock. Check your browser passphrase.'); }
+  const { profile, key } = opened;
   const slot = await indexedDBSlot(profile.device);
-  try { return await openNotebook(profile, slot); }
+  try { return await openNotebook(profile, slot, key); }
   catch (error) { slot.close(); throw error; }
 }
 
@@ -194,7 +195,7 @@ export function capture(input: { category?: Category; parent: string; title: str
   return { id, edits };
 }
 
-async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof indexedDBSlot>>, initial?: Packet[]) {
+async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof indexedDBSlot>>, key: CryptoKey, initial?: Packet[]) {
   const { connection, device } = profile;
   const vault = { id: profile.id, epoch: connection?.header.epoch ?? 1, key: hexToBytes(profile.key) };
   const journal = captureJournal(slot, vault, device);
@@ -220,6 +221,10 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
   };
   if (initial) await replica.importTransfer(initial, 'phone');
   return {
+    // WebCrypto keeps this key non-extractable. The encrypted profile is
+    // still the sole on-disk source of the vault key.
+    unlockKey: key,
+    get revision() { return current!.revision; },
     review: (id: string) => choose(replica, id),
     async importPhone(raw: string) {
       if (!connection) throw Error('Unpaired');

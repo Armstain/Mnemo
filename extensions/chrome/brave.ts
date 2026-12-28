@@ -2,12 +2,12 @@ import { scope } from '../../packages/sync-core/drive';
 
 type WebIdentity = {
   getRedirectURL(): string;
-  launchWebAuthFlow(options: { url: string; interactive: true }): Promise<string | undefined>;
+  launchWebAuthFlow(options: { url: string; interactive: boolean; abortOnLoadForNonInteractive?: boolean; timeoutMsForNonInteractive?: number }): Promise<string | undefined>;
 };
 
 // Browser-only development clients use this flow with a registered redirect.
 // The identity API intercepts the callback. Never forward its URL to the UI.
-export async function authorizeBrave(identity: WebIdentity, extensionId: string, client: string, firefox = false) {
+export async function authorizeBrave(identity: WebIdentity, extensionId: string, client: string, firefox = false, silent = false) {
   const redirect = identity.getRedirectURL();
   const allowed = firefox
     ? /^https:\/\/[a-z0-9-]+\.extensions\.allizom\.org\/$/.test(redirect)
@@ -19,12 +19,15 @@ export async function authorizeBrave(identity: WebIdentity, extensionId: string,
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
     client_id: client, redirect_uri: redirect, response_type: 'token',
-    scope, state, prompt: 'select_account',
+    scope, state, prompt: silent ? 'none' : 'select_account',
   }).toString();
 
   let response: URL;
   try {
-    const result = await identity.launchWebAuthFlow({ url: url.href, interactive: true });
+    const result = await identity.launchWebAuthFlow({
+      url: url.href, interactive: !silent,
+      ...(silent && !firefox ? { abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 12000 } : {}),
+    });
     response = new URL(result ?? '');
   } catch {
     throw Error('Google sign-in did not finish. Check the Web client, redirect URI and test account, then retry.');

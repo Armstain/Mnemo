@@ -130,3 +130,8 @@ summary{cursor:pointer;color:var(--accent);font-weight:600;padding:4px 0}
 }
 #bring{padding:8px 0;font-size:13px}
 #bring p{margin-bottom:8px}
+#trustPanel{margin:8px 0;padding:6px 12px;background:var(--tint);border-radius:15px;font-size:13px}
+#trustPanel summary{min-height:30px}
+#trustPanel p{color:var(--ink);margin:4px 0 10px}
+#enableTrust{color:var(--on);background:var(--accent);margin-bottom:6px}
+#autoState{color:var(--accent);font-size:12px;font-weight:600;margin:-8px 0 10px}

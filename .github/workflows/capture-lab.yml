@@ -56,6 +56,8 @@ jobs:
         run: |
           python3 -m pip install selenium==4.35.0 pillow==11.3.0
           FIREFOX="$(command -v firefox)" GECKODRIVER="$(command -v geckodriver)" xvfb-run -a python3 tests/fixtures/firefox-smoke.py
+      - name: Right-click a page in an installed Brave profile
+        run: BRAVE="$(command -v brave-browser)" xvfb-run -a python3 tests/fixtures/capture-native-menu.py
       - name: Build a test-only Firefox OAuth client and inspect the public callback
         run: |
           MNEMO_FIREFOX_CLIENT_ID=123456-fixture.apps.googleusercontent.com node scripts/build-capture.mjs

@@ -1,4 +1,5 @@
 import { copyFile, mkdir, readFile, writeFile, stat } from 'node:fs/promises';
+import { PNG } from 'pngjs';
 import { build } from 'vite';
 import { generateImageAsync } from '@expo/image-utils';
 
@@ -15,7 +16,12 @@ const icons = {};
 async function mark(theme, size) {
   const { source } = await generateImageAsync({ projectRoot: process.cwd(), cacheType: 'mnemo-capture' },
     { src: 'assets/Mnemo_logo_' + theme + '.png', width: size, height: size, resizeMode: 'contain' });
-  return source;
+  // A fixed PNG filter compresses the flat brand marks more efficiently.
+  // This is build-time only and preserves the exact RGBA pixels.
+  const pixels = PNG.sync.read(source);
+  const packed = PNG.sync.write(pixels, { filterType: 0, deflateStrategy: 0, deflateLevel: 9 });
+  if (!PNG.sync.read(packed).data.equals(pixels.data)) throw Error('Logo changed during compression');
+  return packed;
 }
 const darkMark = await mark('dark', 48);
 for (const size of [16, 32, 48, 128]) {
@@ -27,11 +33,12 @@ for (const [browser, client] of Object.entries(clients)) {
   if (client && !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error('Expected a public client ID');
   const manifest = {
     icons: iconPaths,
-    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.6.2',
+    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.7.0',
     description: 'Save text and links in a locked notebook. For disposable test notes only.',
     action: { default_icon: iconPaths, default_title: 'Save to Mnemo', default_popup: 'index.html' },
     commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+M' } } },
-    permissions: ['activeTab', 'scripting', ...(client ? ['identity'] : [])],
+    permissions: ['activeTab', 'scripting', 'contextMenus', 'storage', ...(client ? ['identity', 'alarms'] : [])],
+    background: browser === 'chromium' ? { service_worker: 'capture.js' } : { scripts: ['capture.js'], persistent: false },
     ...(client ? { host_permissions: ['https://www.googleapis.com/*'] } : {}),
     ...(browser === 'chromium' ? {
       key: (await readFile('extensions/chrome/public-key.txt', 'utf8')).trim(), minimum_chrome_version: '120',
@@ -45,7 +52,7 @@ for (const [browser, client] of Object.entries(clients)) {
     __CAPTURE_CLIENT__: JSON.stringify(client), __CAPTURE_BROWSER__: JSON.stringify(browser),
   }, build: {
     outDir, emptyOutDir: true, minify: true, target: ['chrome120', 'firefox128', 'safari17'],
-    lib: { entry: src + '/main.js', formats: ['iife'], name: 'MnemoCapture', fileName: () => 'capture.js' },
+    lib: { entry: src + '/entry.js', formats: ['iife'], name: 'MnemoCapture', fileName: () => 'capture.js' },
   } });
   await writeFile(outDir + '/logo-dark.png', darkMark);
   for (const [size, png] of Object.entries(icons)) await writeFile(outDir + '/icon-' + size + '.png', png);

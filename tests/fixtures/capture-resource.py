@@ -95,7 +95,7 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
         page.click("#lock")
         expect(page.locator("#enter")).to_have_text("Unlock", timeout=20000)
         locked = heap()
-        assert not external and not ctx.service_workers
+        assert not external and all(w.url.endswith("/capture.js") for w in ctx.service_workers)
         print(json.dumps({"notes": 100, "emptyHeapMiB": start, "filledHeapMiB": full, "lockedHeapMiB": locked,
                           "p95SaveMs": round(sorted(times)[94], 1), "firstTenMedianMs": round(median(times[:10]), 1), "lastTenMedianMs": round(median(times[-10:]), 1),
                           "idleTaskMsOver5s": round(idle * 1000, 2), "httpRequests": len(external),

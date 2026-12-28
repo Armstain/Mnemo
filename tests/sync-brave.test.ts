@@ -8,7 +8,7 @@ const client = '123456-lab.apps.googleusercontent.com';
 function signIn(change: (url: URL) => void = () => {}) {
   const identity = {
     getRedirectURL: () => redirect,
-    launchWebAuthFlow: vi.fn(async ({ url }: { url: string; interactive: true }) => {
+    launchWebAuthFlow: vi.fn(async ({ url }: { url: string; interactive: boolean }) => {
       const target = new URL(url);
       const params = target.searchParams;
       const result = new URL(redirect);
@@ -63,4 +63,15 @@ it('keeps callback details out of errors when sign-in fails', async () => {
   const { identity, run } = signIn();
   identity.launchWebAuthFlow.mockRejectedValueOnce(Error('private callback'));
   await expect(run()).rejects.toThrow(/^Google sign-in did not finish/);
+});
+
+it('requests a noninteractive grant with no consent UI for background sync', async () => {
+  const { identity } = signIn();
+  await expect(authorizeBrave(identity, id, client, false, true)).resolves.toBe('sample-token');
+  const opts = identity.launchWebAuthFlow.mock.calls[0][0];
+  expect(opts.interactive).toBe(false);
+  expect(new URL(opts.url).searchParams.get('prompt')).toBe('none');
+  const denied = signIn(url => { url.hash = 'error=login_required'; });
+  await expect(authorizeBrave(denied.identity, id, client, false, true)).rejects.toThrow();
+  expect(denied.identity.launchWebAuthFlow).toHaveBeenCalledTimes(1);
 });

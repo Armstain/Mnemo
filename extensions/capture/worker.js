@@ -1,0 +1,160 @@
+import { DriveSession } from '../../packages/sync-core/drive-provider';
+import { cleanLink, unlock } from './notebook';
+import { connect, driveReady, verifiedGrant } from './platform';
+import { api, cacheGrant, changes, trust } from './trust';
+
+const periodic = 'mnemo-pull';
+const retry = 'mnemo-retry';
+const menus = [
+  ['page', 'Save page to Mnemo'],
+  ['link', 'Save link to Mnemo'],
+  ['selection', 'Save selection to Mnemo'],
+];
+export function clipInput(info, tab) {
+  const link = info.menuItemId === 'link';
+  const address = link ? info.linkUrl : info.pageUrl;
+  if (!address || !/^https?:/i.test(address)) throw Error();
+  const url = new URL(cleanLink(address));
+  url.search = '';
+  url.hash = '';
+  const note = info.menuItemId === 'selection' ? info.selectionText?.trim() : '';
+  if (info.menuItemId === 'selection' && (!note || note.length > 8192)) throw Error();
+  return { title: link ? url.hostname : (tab.title || '').slice(0, 160), url: url.href, note, parent: '' };
+}
+
+export function background() {
+  const { runtime, alarms, storage, action, contextMenus } = api;
+  const clips = new Map();
+  let active, scheduled;
+  let again = false;
+  let failures = 0;
+  const badge = text => action.setBadgeText({ text });
+  async function report(state) {
+    await storage.session.set({ state });
+    changes.postMessage(state);
+    await badge(state === 'synced' ? '' : state === 'local' ? '✓' : state === 'waiting' ? '…' : '!');
+  }
+  async function schedule() {
+    const access = await trust();
+    if (driveReady && access?.mode === 'paired') {
+      if (!await alarms.get(periodic)) await alarms.create(periodic, { periodInMinutes: 30 });
+      return true;
+    }
+    if (alarms) await Promise.all([alarms.clear(periodic), alarms.clear(retry)]);
+    return false;
+  }
+  async function exchange() {
+    const access = await trust();
+    if (!driveReady || access?.mode !== 'paired') return;
+    const current = async () => (await trust())?.id === access.id;
+    let book, session;
+    try {
+      if (globalThis.navigator?.onLine === false) throw Error();
+      const { drive } = await storage.session.get('drive');
+      const cached = drive?.id === access.id && drive.until > Date.now();
+      session = cached ? new DriveSession(drive.token) : await connect(true);
+      if (!await current()) return;
+      active = session;
+      book = await unlock(access.mode, access.key);
+      if (!await current()) return;
+      await book.sync(session);
+      if (!await current()) return;
+      await cacheGrant(access.id, verifiedGrant(session));
+      failures = 0;
+      await alarms.clear(retry);
+      await report('synced');
+    } catch (error) {
+      if (!await current()) return;
+      // Silent authorization may fail when cookies expire. Never open a
+      // consent dialog from a startup, alarm or context-menu event.
+      const denied = session && /Drive access is unavailable|original Google account|different Google account/i.test(error.message);
+      if (denied) await storage.session.remove('drive');
+      const offline = globalThis.navigator?.onLine === false;
+      await report(denied || (!session && !offline) ? 'reconnect' : 'waiting');
+      if (!denied && (session || offline) && !await alarms.get(retry)) {
+        const seconds = Number(error.message?.match(/Retry in (\d+) seconds/)?.[1]);
+        const delayInMinutes = Math.max(Math.ceil((seconds || 0) / 60), 2 ** ++failures);
+        if (delayInMinutes < 30) await alarms.create(retry, { delayInMinutes });
+      }
+    } finally {
+      session?.close();
+      active = undefined;
+      book?.close();
+    }
+  }
+  // Fold simultaneous wakeups together. A save during an in-flight request
+  // gets another pass with a newly opened journal and fresh revision.
+  function sync() {
+    if (scheduled) { again = true; return scheduled; }
+    scheduled = (async () => {
+      do { again = false; await exchange(); } while (again);
+    })().finally(() => { scheduled = undefined; });
+    return scheduled;
+  }
+  async function start() {
+    if (await schedule()) await sync();
+  }
+  async function menu(info, tab) {
+    if (tab?.incognito || !menus.some(([id]) => id === info.menuItemId)) return;
+    const input = clipInput(info, tab);
+    const access = await trust();
+    if (!access) {
+      // Deliver directly to an extension page. The URL holds only a short-
+      // lived random handle. No selections or URLs enter browser storage.
+      const id = crypto.randomUUID();
+      clips.set(id, input);
+      setTimeout(() => clips.delete(id), 25000);
+      await api.tabs.create({ url: runtime.getURL('index.html') + '#clip-' + id });
+      return;
+    }
+    const book = await unlock(access.mode, access.key);
+    try {
+      if ((await trust())?.id !== access.id) throw Error();
+      await book.save(input);
+    } finally { book.close(); }
+    if ((await trust())?.id !== access.id) return;
+    if (driveReady && access.mode === 'paired') {
+      await report('waiting');
+      await sync();
+    } else await report('local');
+  }
+  async function handle(message) {
+    if (message.type === 'clip') {
+      const input = clips.get(message.id);
+      clips.delete(message.id);
+      return input ?? null;
+    }
+    if (message.type === 'forget') {
+      active?.close();
+      again = false;
+      await storage.session.remove(['drive', 'state']);
+      await schedule();
+      await badge('');
+      return;
+    }
+    if (message.type === 'enabled') return start();
+    if (message.type === 'save') return sync();
+    if (message.type === 'verified' && await trust()) return report('synced');
+    if (message.type === 'seen') return badge('');
+  }
+  runtime.onMessage.addListener((message, sender, respond) => {
+    if (sender.id !== runtime.id || sender.url?.split(/[?#]/)[0] !== runtime.getURL('index.html') || sender.tab?.incognito) return;
+    handle(message).then(value => respond(value ?? true), () => respond(false));
+    return true;
+  });
+  runtime.onInstalled.addListener(() => {
+    // The callback API also works on Chromium versions before menu promises.
+    globalThis.chrome.contextMenus.removeAll(() => {
+      for (const [id, title] of menus) contextMenus.create({ id, title, contexts: [id],
+        documentUrlPatterns: ['https://*/*', 'http://*/*'] });
+    });
+    void start();
+  });
+  runtime.onStartup.addListener(start);
+  alarms?.onAlarm.addListener(alarm => {
+    if (alarm.name === periodic || alarm.name === retry) void sync();
+  });
+  contextMenus.onClicked.addListener((info, tab) => {
+    void menu(info, tab).catch(() => report('clip-error'));
+  });
+}

@@ -226,7 +226,7 @@ def quick_saves():
         if not owner.is_closed():
             owner.close()
     assert len(requests) == count
-    assert not ctx.service_workers
+    assert all(w.url.endswith("/capture.js") for w in ctx.service_workers)
 
     # Device notes are invisible in a paired profile until an explicit copy.
     device = ctx.new_page()

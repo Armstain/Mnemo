@@ -73,7 +73,7 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
             page.click('#exportBackup')
         backup = download.value.path().read_bytes()
         assert password.encode() not in backup and marker.encode() not in backup
-        assert not ctx.service_workers
+        assert all(w.url.endswith("/capture.js") for w in ctx.service_workers)
     finally:
         ctx.close()
 
@@ -92,7 +92,7 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
         page.click('#threads button')
         expect(page.locator('#reader')).to_contain_text('Saved passage ' + str(number - 1) + ' ·')
         expect(page.locator('#reader')).not_to_contain_text(marker)
-        assert not external and not ctx.service_workers
+        assert not external and all(w.url.endswith("/capture.js") for w in ctx.service_workers)
     finally:
         ctx.close()
 print('PASS idle lock, full-journal refusal with draft intact and recovery of', number + 1, 'notes in 0.5.0')

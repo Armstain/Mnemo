@@ -108,7 +108,7 @@ with sync_playwright() as runner:
                         backup = export(context.new_page())
                     else:
                         recover(context, backup)
-                    assert not context.service_workers
+                    assert all(w.url.endswith("/capture.js") for w in context.service_workers)
                 finally:
                     context.close()
         assert not traffic

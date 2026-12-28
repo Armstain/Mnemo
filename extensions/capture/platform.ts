@@ -25,12 +25,19 @@ export function openSync(section: 'sync' | 'restore' = 'sync') {
   return extension.tabs.create({ url: extension.runtime.getURL('index.html') + '#' + section });
 }
 
-export async function connect() {
+// Tokens are eligible for the extension's memory-only session cache only
+// after a successful exchange with the paired vault.
+const grants = new WeakMap<DriveSession, { token: string; until: number }>();
+export const verifiedGrant = (session: DriveSession) => grants.get(session);
+
+export async function connect(silent = false) {
   const identity = extension?.identity;
   if (!extension || !identity || !driveReady) throw new PilotError('Drive is unavailable in this build.');
   try {
-    const token = await authorizeBrave(identity, extension.runtime.id, __CAPTURE_CLIENT__, __CAPTURE_BROWSER__ === 'firefox');
-    return new DriveSession(token);
+    const token = await authorizeBrave(identity, extension.runtime.id, __CAPTURE_CLIENT__, __CAPTURE_BROWSER__ === 'firefox', silent);
+    const session = new DriveSession(token);
+    grants.set(session, { token, until: Date.now() + 45 * 60000 });
+    return session;
   } catch {
     throw new PilotError('Sign-in did not finish. Check the browser registration and Google test account.');
   }

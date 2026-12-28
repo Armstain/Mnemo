@@ -68,7 +68,7 @@ with sync_playwright() as runner:
                     args=['--disable-extensions-except=' + folder, '--load-extension=' + folder])
                 try:
                     exercise(ctx.new_page(), 'chrome-extension://lodjlaigpeklkbiamkminfhignogkcnf/index.html', target)
-                    assert not ctx.service_workers
+                    assert all(w.url.endswith("/capture.js") for w in ctx.service_workers)
                 finally:
                     ctx.close()
         else:
