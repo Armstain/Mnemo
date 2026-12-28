@@ -78,10 +78,9 @@ with webdriver.Firefox(service=service, options=options) as driver:
     key('Tab')
     type_text('TemporaryLabWords42')
     key('Return')
-    verify('new thread', 'note or quote')
-    # With the access form hidden, tab order starts at Lock, then the
-    # two page tools, destination, title and note. Select the note by label
-    # on the screen so this works with or without activeTab support.
+    verify('new thread', 'category')
+    # Start at the category selector to avoid browser-dependent page tools.
+    # Title and note are the next two editable fields.
     def click_label(label, offset):
         image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
         stream = io.BytesIO()
@@ -97,7 +96,8 @@ with webdriver.Firefox(service=service, options=options) as driver:
                 return
         raise AssertionError((label, screen()[:900]))
 
-    click_label('quote', 42)
+    click_label('category', 36)
+    key('Escape', 'Tab', 'Tab')
     type_text('Study article')
     key('Tab', 'Tab', 'Return')
     verify('saved in this browser', '1 thread')
