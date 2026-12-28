@@ -79,6 +79,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
                 return put.call(this, value, key);
               };
             }''')
+            expect(page.locator('#thread')).to_have_value('')
+            page.click('#append')
             page.fill('#note', 'Retry after interrupted migration')
             page.click('#save')
             expect(page.locator('#status')).to_contain_text('Couldn’t commit')
@@ -90,6 +92,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             page.click('#threads button')
             expect(page.locator('#reader')).to_contain_text(local_note)
             expect(page.locator('#reader')).not_to_contain_text('Retry after interrupted migration')
+            expect(page.locator('#thread')).to_have_value('')
+            page.click('#append')
             page.fill('#note', 'Retry after interrupted migration')
             page.click('#save')
             expect(page.locator('#status')).to_contain_text('Saved in this browser')

@@ -52,6 +52,8 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
         unlock(page)
         page.click('#threads button')
         expect(page.locator('#reader')).to_contain_text('Offline note')
+        expect(page.locator('#thread')).to_have_value('')
+        page.click('#append')
         for number in range(40):
             marker = 'Saved passage ' + str(number) + ' · '
             note = marker + 'ব' * 8100
