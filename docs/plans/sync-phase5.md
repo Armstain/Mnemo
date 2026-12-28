@@ -4,11 +4,29 @@ Use disposable notes in **Mnemo Sync Lab** and **Mnemo Capture Lab**. Keep the o
 
 ## Install or update
 
-1. Back up any lab notes and keep the vault recovery code private. Install the **ARM64** build from [Build APK](https://github.com/Armstain/Mnemo/actions/runs/52232154922) over the previous Sync Lab. Its package is `com.mnemo.app.syncprobe`. If Android asks to remove an app, cancel and check the package and certificate first. Never install the emulator build on a phone.
-2. Get the matching [Capture Lab ZIPs](https://github.com/Armstain/Mnemo/actions/runs/52232149504). In Brave, extract the Chromium ZIP to a permanent folder. Open `brave://extensions`, enable developer mode and choose **Load unpacked**. For an existing Phase 4.5 or Phase 5 Capture Lab install, replace the files in its original folder and choose **Reload**. Removing the extension or clearing its browser profile can erase local notes. The old Phase 0 sample extension uses the same ID. Give that experiment its own profile.
+1. Back up any lab notes and keep the vault recovery code private. Install the **ARM64** build from [Build APK](https://github.com/Armstain/Mnemo/actions/runs/52244268779) over the previous Sync Lab. Its package is `com.mnemo.app.syncprobe`. If Android asks to remove an app, cancel and check the package and certificate first. Never install the emulator build on a phone.
+2. Get the matching [Capture Lab ZIPs](https://github.com/Armstain/Mnemo/actions/runs/52244262705). In Brave, extract the Chromium ZIP to a permanent folder. Open `brave://extensions`, enable developer mode and choose **Load unpacked**. For an existing Phase 4.5 or Phase 5 Capture Lab install, replace the files in its original folder and choose **Reload**. Removing the extension or clearing its browser profile can erase local notes. The old Phase 0 sample extension uses the same ID. Give that experiment its own profile.
 3. Firefox users can load the Firefox ZIP under `about:debugging#/runtime/this-firefox` as a temporary add-on. It can disappear on restart. Use encrypted file exchange. Direct Firefox sign-in needs a registered callback and a configured build.
 
-**Before upgrading Capture Lab to 0.5.1**, export the local notebook as a `.mnemo-local` file from 0.5.0 and keep the passphrase separately. For a paired notebook, sync or download the pending encrypted browser file first. Close all extension tabs before reloading. The first successful journal write upgrades storage. An old version cannot open that updated profile. To rehearse a rollback, restore the encrypted local backup into a separate empty profile. Keep the upgraded profile intact.
+**Before upgrading from Capture Lab 0.5.0**, export the local notebook as a `.mnemo-local` file from 0.5.0 and keep the passphrase separately. For a paired notebook, sync or download the pending encrypted browser file first. Close all extension tabs before reloading. The first successful journal write upgrades storage. An old version cannot open that updated profile. To rehearse a rollback, restore the encrypted local backup into a separate empty profile. Keep the upgraded profile intact.
+
+## Recovery update · Capture Lab 0.5.4
+
+Update both the [ARM64 Sync Lab APK](https://github.com/Armstain/Mnemo/actions/runs/52244268779) and [Capture Lab](https://github.com/Armstain/Mnemo/actions/runs/52244262705) from commit `da6e65b`. Back up the visible notebook first under **Settings → Backup → Encrypted backup → Export**. Save that file and its passphrase separately. Close pairing tabs before reloading the extension in the original folder.
+
+### If the phone is disconnected and you lost the original code
+
+1. Open **Settings → Sync & devices → Set up sync**. Select the same Google account as before. At the recovery prompt, tap **Forgot recovery code?**.
+2. Read the warning. A separate vault starts with eligible notes on this phone only. The existing vault stays in Drive and still requires its own original code. Other devices paired to it continue to use that vault.
+3. Choose **Get new code**. Save all 32 characters privately outside Drive. Screen capture is blocked on this screen. Enter the last eight characters and choose **Preview sync**.
+4. Check the account and local note counts. Cancel if the counts look wrong. Confirm with **Create vault & sync**. Check for zero waiting batches after the exchange. If a connection drops, keep this code and retry the same preview or choose **Sync now** if already connected.
+5. In an unpaired Brave profile running 0.5.4, choose **Phone sync → Open pairing tab → Choose Google account**. Use the same account, the new code and a browser passphrase. Choose **Pair this browser → Sync now**. A profile already paired to another vault can stay there. Use a separate browser profile for the new vault.
+
+### View the code or disconnect
+
+For connections made in this update, **View recovery code** uses Android authentication. Set a screen lock before testing. The code is stored separately in Android SecureStore. The phone checks the saved code against its vault after authentication. **Hide code**, switching away or waiting 30 seconds hides the revealed code. Existing connections from earlier builds have no saved recovery code. Keep them connected if the original code is missing and back up first.
+
+**Disconnect** shows a warning and offers **Cancel**, **View code** or **Disconnect anyway**. Disconnecting removes this device’s saved recovery code, sync key, local history and upload queue. Visible notes and Drive files remain. Choose **Pause sync** if you want to keep the connection. A separate vault never edits the original vault or migrates its remote-only notes.
 
 ## First live test
 
