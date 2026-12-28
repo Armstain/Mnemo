@@ -546,14 +546,22 @@ export function getAllEntries(): Promise<Entry[]> {
 }
 
 export function insertEntry(entry: Entry): Promise<void> {
-  return saveThreadsAndEntries([], [entry]);
+  return transaction(async db => {
+    await db.runAsync(`INSERT INTO entries ${ENTRY_VALUES}`, entryToParams(entry));
+    await recordChanges(db, [{ entity: 'entry', id: entry.id, kind: 'put' }]);
+  });
 }
 
-/** Bulk merge. Neither a new capture nor an append may replace an existing ID. */
+export class RestoreBlocked extends Error {}
+
+/** A file restore must never generate outgoing edits or revive a synced deletion. */
 export function saveThreadsAndEntries(items: MnemoItem[], entries: Entry[]): Promise<void> {
   return transaction(async db => {
-    if (items.length && await db.getFirstAsync('SELECT 1 FROM pending_deletes LIMIT 1')) {
-      throw Error('Finish Undo before importing a backup');
+    if (await db.getFirstAsync("SELECT 1 FROM vault_state WHERE vault_id LIKE 'pilot-%'")) {
+      throw new RestoreBlocked('This notebook is paired. Restore into a separate unpaired lab, or finish syncing and disconnect first. You can still export a backup.');
+    }
+    if (await db.getFirstAsync('SELECT 1 FROM pending_deletes LIMIT 1')) {
+      throw new RestoreBlocked('Finish Undo before importing a backup.');
     }
     for (const item of items) await db.runAsync(`INSERT OR REPLACE INTO items ${ITEM_VALUES}`, itemToParams(item));
     for (const entry of entries) await db.runAsync(`INSERT OR REPLACE INTO entries ${ENTRY_VALUES}`, entryToParams(entry));

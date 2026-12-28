@@ -1,7 +1,7 @@
 name: Capture Lab
 on:
   push:
-    branches: [codex/mnemo-sync-phase4, codex/mnemo-sync-phase4-5]
+    branches: [codex/mnemo-sync-phase4, codex/mnemo-sync-phase4-5, codex/mnemo-sync-phase5]
 permissions:
   contents: read
 jobs:
@@ -20,7 +20,7 @@ jobs:
       - run: node scripts/build-capture.mjs
       - name: Check manifests and compressed size
         run: |
-          for browser in chromium firefox safari; do
+          for browser in chromium firefox; do
             (cd "dist/capture/$browser" && zip -qr "../../mnemo-$browser.zip" .)
             du -b "dist/mnemo-$browser.zip"
             test "$(stat -c%s "dist/mnemo-$browser.zip")" -lt 65536
@@ -28,7 +28,7 @@ jobs:
       - name: Install disposable browser test runners
         run: |
           python3 -m pip install playwright==1.56.0
-          python3 -m playwright install --with-deps chromium firefox webkit
+          python3 -m playwright install --with-deps chromium firefox
       - name: Install Brave from its official signed repository
         run: |
           curl -fsSL --retry 3 https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg | sudo tee /usr/share/keyrings/brave-browser-archive-keyring.gpg >/dev/null
@@ -38,7 +38,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends brave-browser
       - run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-smoke.py
       - name: Pair the built popup with the Android SQLite adapter using synthetic Drive responses
-        run: BRAVE="$(command -v brave-browser)" CAPTURE_FILE=chromium,brave,firefox,safari CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'pairs the built capture UI'
+        run: BRAVE="$(command -v brave-browser)" CAPTURE_FILE=chromium,brave,firefox CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'pairs the built capture UI'
+      - name: Check local encrypted backups and recovery in installed browsers
+        run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-backup.py
       - uses: actions/upload-artifact@v4
         with:
           name: mnemo-capture-lab
@@ -48,30 +50,3 @@ jobs:
         run: |
           python3 -m pip install selenium==4.35.0 pillow==11.3.0
           FIREFOX="$(command -v firefox)" GECKODRIVER="$(command -v geckodriver)" xvfb-run -a python3 tests/fixtures/firefox-smoke.py
-  safari-project:
-    runs-on: macos-15
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: node scripts/build-capture.mjs
-      - name: Convert the Safari Web Extension and compile without a signing identity
-        run: |
-          set -o pipefail
-          xcrun safari-web-extension-converter "$PWD/dist/capture/safari" --project-location "$PWD/dist/apple" --app-name MnemoCapture --bundle-identifier com.mnemo.capturelab --macos-only --copy-resources --no-open --no-prompt
-          project=$(find dist/apple -name '*.xcodeproj' -print -quit)
-          test -n "$project"
-          xcodebuild -project "$project" -target MnemoCapture -configuration Release CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -30
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mnemo-safari-project
-          path: |
-            dist/apple
-            !dist/apple/**/build/**
-          retention-days: 14

@@ -1,16 +1,17 @@
 import { PilotError } from '../../packages/sync-core/drive-provider';
 import { reviews } from '../../packages/sync-core/review';
 import { transferLimit } from '../../packages/sync-core/transfer';
-import { pairFile, cleanLink, configured, createLocal, pairing, unlock } from './notebook';
+import { backupLimit, previewBackup, pairFile, cleanLink, configured, createLocal, pairing, unlock } from './notebook';
 import { canRead, connect, driveReady, openSync, readPage } from './platform';
 
 const el = id => document.getElementById(id);
 const show = (id, visible) => { el(id).hidden = !visible; };
 const text = (id, value) => { el(id).textContent = value; };
-const tab = location.hash === '#sync';
+const restoring = location.hash === '#restore';
+const tab = location.hash === '#sync' || restoring;
 document.body.classList.toggle('tab', tab);
 let mode = 'local';
-let book, pair, timer, exists;
+let book, pair, timer, exists, recovery;
 let busy = false;
 let ended = false;
 
@@ -18,13 +19,16 @@ function message(value, error = false) {
   if (ended) return;
   text('status', value);
   el('status').classList.toggle('error', error);
+  if (error) el('status').focus();
 }
 
 function clear() {
   ended = true;
   clearTimeout(timer);
   book?.close();
-  book = pair = undefined;
+  book = pair = recovery = undefined;
+  show('restore', false);
+  text('counts', '');
   document.querySelectorAll('input,textarea').forEach(field => { field.value = ''; });
   for (const id of ['choices', 'reader', 'threads', 'thread', 'intro', 'summary', 'status']) text(id, '');
   show('desk', false);
@@ -36,7 +40,7 @@ function lock() {
 }
 function activity() {
   clearTimeout(timer);
-  if (book || pair || el('password').value || el('repeat').value || el('code').value) timer = setTimeout(lock, 120000);
+  if (book || pair || recovery || el('backupPass').value || el('password').value || el('repeat').value || el('code').value) timer = setTimeout(lock, 120000);
 }
 
 async function run(fn, progress = '') {
@@ -54,6 +58,7 @@ async function run(fn, progress = '') {
     if (!ended) {
       busy = false;
       controls.forEach(field => { field.disabled = false; });
+      if (restoring && recovery && !el('status').classList.contains('error')) el('applyBackup').focus();
       activity();
     }
   }
@@ -172,8 +177,11 @@ function opened(next) {
   el('access').reset();
   show('gate', false);
   show('modes', false);
+  show('restoreTab', false);
+  show('restore', false);
+  show('backup', !book.paired);
   show('desk', true);
-  text('deskTitle', tab ? 'Phone sync' : 'Capture');
+  text('deskTitle', restoring ? 'Local notebook' : tab ? 'Phone sync' : 'Capture');
   if (!tab && book.paired) el('shortcut').append(el('transfer'));
   show('tools', book.paired && tab);
   el('recent').before(el('status'));
@@ -184,7 +192,7 @@ function opened(next) {
   show('lock', true);
   text('transfer', tab ? 'Sync now' : 'Open sync tab');
   render();
-  message(tab && driveReady ? 'Sync now exchanges waiting changes with your private Drive folder.' : '');
+  message(book.paired && tab && driveReady ? 'Sync now exchanges waiting changes with your private Drive folder.' : '');
 }
 
 async function gate(target) {
@@ -199,6 +207,7 @@ async function gate(target) {
   show('gate', true);
   show('access', !needConnection);
   show('modes', !tab);
+  show('restoreTab', !tab && !exists && !paired);
   show('connect', needConnection && (!tab || driveReady));
   text('connect', tab ? 'Choose Google account' : 'Open pairing tab');
   show('byFile', needConnection && tab);
@@ -255,17 +264,51 @@ for (const id of ['pairFile', 'receive']) el(id).onchange = () => {
 el('send').onclick = () => run(async () => {
   const raw = await book.browserFile();
   if (ended) return;
-  const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+  download(raw, 'mnemo-browser.json', 'application/json');
+  message('Import the encrypted file on your phone to continue.');
+});
+function download(raw, name, type) {
+  const url = URL.createObjectURL(new Blob([raw], { type }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'mnemo-browser.json';
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  message('Import the encrypted file on your phone to continue.');
+}
+el('exportBackup').onclick = () => run(async () => {
+  const file = await book.backup();
+  if (ended) return;
+  download(file, 'mnemo-capture.mnemo-local', 'application/octet-stream');
+  message('Backup prepared. Check your downloads and keep the browser passphrase separate.');
 });
-
+el('restoreTab').onclick = () => run(() => openSync('restore'));
+el('restoreForm').onsubmit = event => {
+  event.preventDefault();
+  const file = el('backupFile').files[0];
+  const password = el('backupPass').value;
+  el('backupPass').value = '';
+  void run(async () => {
+    if (!file || !file.size || file.size > backupLimit) throw new PilotError('Choose a small Capture backup.');
+    const preview = await previewBackup(new Uint8Array(await file.arrayBuffer()), password);
+    if (ended) return;
+    recovery = preview;
+    const threads = preview.threads + (preview.threads === 1 ? ' thread' : ' threads');
+    const notes = preview.notes + (preview.notes === 1 ? ' note' : ' notes');
+    text('counts', threads + ' · ' + notes + '. Restore with the same browser passphrase?');
+    show('restoreForm', false);
+    show('restorePreview', true);
+  }, 'Checking backup…');
+};
+el('cancelBackup').onclick = lock;
+el('applyBackup').onclick = () => run(async () => {
+  const restored = await recovery.restore();
+  recovery = undefined;
+  el('restoreForm').reset();
+  opened(restored);
+  message('Restored in this browser. Open the toolbar popup to capture more.');
+});
 
 el('access').onsubmit = event => {
   event.preventDefault();
@@ -283,9 +326,11 @@ el('access').onsubmit = event => {
 el('thread').onchange = () => show('titleRow', !el('thread').value);
 el('transfer').onclick = () => run(async () => {
   if (!tab) { await openSync(); return; }
-  await book.sync(await connect());
+  const session = await connect();
+  await book.sync(session);
   render();
-  message('Drive exchange verified. Tap Sync now on Android to receive your captures.');
+  message('Drive exchange verified. ' + session.usage.requests + ' Drive requests · ' +
+    session.usage.uploads + ' upload attempts. Tap Sync now on Android to receive your captures.');
 }, 'Checking Drive…');
 el('local').onclick = () => run(() => gate('local'));
 el('drive').onclick = () => run(() => gate('paired'));
@@ -314,4 +359,9 @@ el('capture').onsubmit = event => {
 for (const name of ['keydown', 'pointerdown', 'input']) document.addEventListener(name, activity, { passive: true });
 window.addEventListener('pagehide', clear);
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-void run(async () => gate(tab || await configured('paired') ? 'paired' : 'local'));
+void run(async () => {
+  if (!restoring) return gate(tab || await configured('paired') ? 'paired' : 'local');
+  if (await configured('local')) throw new PilotError('A local notebook already exists. Use a fresh browser profile.');
+  show('restore', true);
+  show('lock', true);
+});

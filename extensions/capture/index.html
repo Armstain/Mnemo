@@ -9,7 +9,7 @@
 </head>
 <body>
 <main>
-<header><span class="mark" aria-hidden="true"></span><b>mnemo</b><small>LAB</small>
+<header><span class="mark" aria-hidden="true"></span><b>mnemo</b><small>BETA</small>
 <button class="text" id="lock" hidden>Lock</button></header>
 <section id="gate" hidden>
 <h1 id="heading"></h1>
@@ -22,7 +22,7 @@
 <button id="changeFile" hidden>Choose another file</button>
 <form id="access" hidden autocomplete="off">
 <label id="codeRow" hidden>Android recovery code<input type="password" id="code" autocomplete="off" maxlength="60" spellcheck="false"></label>
-<label>Browser passphrase<input type="password" id="password" autocomplete="new-password" maxlength="256" required></label>
+<label>Browser passphrase<input type="password" id="password" aria-describedby="intro" autocomplete="new-password" maxlength="256" required></label>
 <label id="repeatRow" hidden>Confirm passphrase<input type="password" id="repeat" autocomplete="new-password" maxlength="256"></label>
 <button class="primary" id="enter"></button>
 </form>
@@ -31,6 +31,21 @@
 <button id="local" aria-pressed="true">Local</button>
 <button id="drive" aria-pressed="false">Phone sync</button>
 </nav>
+<button id="restoreTab" class="text" hidden>Restore a browser backup</button>
+<section id="restore" hidden>
+<h1>Restore local notes</h1>
+<p>Choose a Capture backup and enter its original browser passphrase. This copy stays in this browser.</p>
+<form id="restoreForm" autocomplete="off">
+<label>Encrypted browser backup<input type="file" id="backupFile" accept=".mnemo-local" required></label>
+<label>Original browser passphrase<input type="password" id="backupPass" autocomplete="off" maxlength="256" required></label>
+<button class="primary">Preview backup</button>
+</form>
+<div id="restorePreview" hidden>
+<p id="counts" role="status"></p>
+<button id="applyBackup" aria-describedby="counts" class="primary">Restore local notebook</button>
+<button id="cancelBackup" class="text">Cancel</button>
+</div>
+</section>
 <section id="desk" hidden>
 <div class="row"><h1 id="deskTitle">Capture</h1><div id="shortcut"></div></div>
 <p id="summary"></p>
@@ -59,8 +74,13 @@
 <div id="threads"></div>
 <div id="reader" hidden tabindex="-1"></div>
 </section>
+<details id="backup" hidden>
+<summary>Encrypted browser backup</summary>
+<p>Keep a copy of your local notebook. Restore it in an empty browser profile with this browser passphrase.</p>
+<button id="exportBackup">Download encrypted backup</button>
+</details>
 </section>
-<p id="status" role="status" aria-live="polite">Opening notebook…</p>
+<p id="status" tabindex="-1" role="status" aria-atomic="true" aria-live="polite">Opening notebook…</p>
 <footer>Test notes only · Locks on close or after 2 minutes idle</footer>
 </main>
 </body></html>

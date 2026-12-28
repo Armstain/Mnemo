@@ -57,6 +57,7 @@ export function DrivePilotCard() {
   const [message, setMessage] = useState('');
   const [files, setFiles] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [usage, setUsage] = useState<DriveSession['usage']>();
   const [hide, setHide] = useState(false);
   useEffect(() => {
     pilotStatus().then(setState).catch(() => setMessage('Unable to read sync settings. Reopen Settings to retry.'));
@@ -92,16 +93,21 @@ export function DrivePilotCard() {
   }
 
   async function transfer() {
-    const result = await syncNow(await connect());
+    setUsage(undefined);
+    const session = await connect();
+    const result = await syncNow(session).finally(() => setUsage(session.usage));
     if (result.apply) setIncoming(result);
     else setMessage('Drive exchange verified. Your phone is up to date.');
   }
 
   function disconnect() {
     Alert.alert('Disconnect this phone?',
-      'Your visible notes and Drive files will stay. This removes the phone key and sync history, including the upload queue. Back up first and keep your recovery code.',
+      (state?.pending || state?.dirty || state?.locked || state?.review
+        ? 'Unsynced changes or unresolved versions could be lost. Sync first if possible. ' : '') +
+      'Your visible notes and Drive files will stay. This removes the phone key, local sync history and upload queue. Back up first and keep your recovery code.',
       [{ text: 'Cancel', style: 'cancel' }, { text: 'Disconnect', style: 'destructive', onPress: () => run(async () => {
         await disconnectPilot();
+        setUsage(undefined);
         reset();
         setMessage('Disconnected. Your notes are on this phone.');
       }) }]);
@@ -111,7 +117,7 @@ export function DrivePilotCard() {
   return (
     <Surface tone="soft" className="rounded-lg p-5 gap-3">
       <Text className="font-sans-semi text-body text-fg">Encrypted Google Drive sync</Text>
-      <Detail>Sync Lab · Use disposable notes only. Sync runs here when you request it.</Detail>
+      <Detail>Private beta · Use disposable notes only. Sync runs here when you request it.</Detail>
       {pendingDelete && <Detail>Finish Undo before syncing.</Detail>}
       {state === null && !setup && !preview && <>
         <Detail>Off. Your notes stay on this phone. Only hidden Drive app data is requested.</Detail>
@@ -156,7 +162,7 @@ export function DrivePilotCard() {
           await incoming.apply!();
           reset();
           reloadAfterSync();
-          setMessage('Updates saved on this phone.');
+          setMessage('Updates saved on this phone. Sync any waiting changes to share them.');
         })}>Apply to this phone</Button>
         <Button variant="quiet" disabled={busy} onPress={reset}>Review later</Button>
       </>}
@@ -165,6 +171,7 @@ export function DrivePilotCard() {
         <Detail>{state.locked ? 'Phone key or journal unavailable. Keep a backup.' :
           state.dirty ? 'Saved on this phone. Changes need another check.' : state.pending + ' batches waiting · ' + state.review + ' to review'}</Detail>
         <Detail>{state.last ? 'Last synced ' + new Date(state.last).toLocaleString() : 'First exchange pending'}</Detail>
+        {usage && <Detail>Last sync attempt · {usage.requests} Drive requests · {usage.uploads} upload attempts</Detail>}
         {!state.paused && <Button disabled={blocked || state.locked} onPress={() => run(transfer)}>Sync now</Button>}
         {!state.paused && !state.locked && <>
           {state.review > 0 && <>

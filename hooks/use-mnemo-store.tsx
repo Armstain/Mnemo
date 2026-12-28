@@ -597,6 +597,9 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
   );
 
   const importBackup = useCallback(async (payload: BackupPayload) => {
+    const merged = mergeBackup({ items: itemsRef.current, entries: entriesRef.current }, payload);
+    // Persist first: if the write fails, nothing on screen claims it worked.
+    await saveThreadsAndEntries(merged.items, merged.entries);
     for (const [name, data] of Object.entries(payload.images ?? {})) {
       try {
         restoreImage(name, data);
@@ -604,9 +607,6 @@ export function MnemoStoreProvider({ children }: { children: React.ReactNode }) 
         // A photo that can't be written shows as "not on this phone".
       }
     }
-    const merged = mergeBackup({ items: itemsRef.current, entries: entriesRef.current }, payload);
-    // Persist first: if the write fails, nothing on screen claims it worked.
-    await saveThreadsAndEntries(merged.items, merged.entries);
     commitItems(merged.items);
     commitEntries(merged.entries);
     merged.items.forEach((item) => syncReminderForItem(item));

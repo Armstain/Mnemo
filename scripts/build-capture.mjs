@@ -8,18 +8,20 @@ const src = 'extensions/capture';
 const chromium = process.env.MNEMO_BRAVE_CLIENT_ID?.trim() ||
   '899693387752-8lv785u1j9q3n7kq4m03bd7qu62bkqoc.apps.googleusercontent.com';
 const firefox = process.env.MNEMO_FIREFOX_CLIENT_ID?.trim() || '';
+const clients = { chromium, firefox };
+if (process.env.MNEMO_INCLUDE_SAFARI === '1') clients.safari = '';
 const icons = {};
 for (const size of [16, 32, 48, 128]) {
   const { source } = await generateImageAsync({ projectRoot: process.cwd(), cacheType: 'mnemo-capture' },
     { src: 'assets/images/icon.png', width: size, height: size, resizeMode: 'contain' });
   icons[size] = source;
 }
-for (const [browser, client] of Object.entries({ chromium, firefox, safari: '' })) {
+for (const [browser, client] of Object.entries(clients)) {
   const outDir = 'dist/capture/' + browser;
   if (client && !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error('Expected a public client ID');
   const manifest = {
     icons: Object.fromEntries(Object.keys(icons).map(size => [size, 'icon-' + size + '.png'])),
-    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.4.5',
+    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.5.0',
     description: 'Save text and links in a locked notebook. For disposable test notes only.',
     action: { default_title: 'Save to Mnemo', default_popup: 'index.html' },
     commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+M' } } },

@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON((github.ref == 'refs/heads/codex/mnemo-sync-phase3' || github.ref == 'refs/heads/codex/mnemo-sync-phase4-5') && '["arm64-v8a","x86_64"]' || '["arm64-v8a"]') }}
+        arch: ${{ fromJSON((github.ref == 'refs/heads/codex/mnemo-sync-phase3' || github.ref == 'refs/heads/codex/mnemo-sync-phase4-5' || github.ref == 'refs/heads/codex/mnemo-sync-phase5') && '["arm64-v8a","x86_64"]' || '["arm64-v8a"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -50,7 +50,7 @@ jobs:
         working-directory: android
         run: gradle assembleRelease -PreactNativeArchitectures=${{ matrix.arch }} -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
       - name: Verify pilot package and OAuth signing identity
-        if: (github.ref == 'refs/heads/codex/mnemo-sync-phase3' || github.ref == 'refs/heads/codex/mnemo-sync-phase4-5')
+        if: (github.ref == 'refs/heads/codex/mnemo-sync-phase3' || github.ref == 'refs/heads/codex/mnemo-sync-phase4-5' || github.ref == 'refs/heads/codex/mnemo-sync-phase5')
         run: |
           apk=android/app/build/outputs/apk/release/app-release.apk
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
@@ -80,7 +80,7 @@ jobs:
       contents: write
 
   pilot-smoke:
-    if: (github.ref == 'refs/heads/codex/mnemo-sync-phase3' || github.ref == 'refs/heads/codex/mnemo-sync-phase4-5')
+    if: (github.ref == 'refs/heads/codex/mnemo-sync-phase3' || github.ref == 'refs/heads/codex/mnemo-sync-phase4-5' || github.ref == 'refs/heads/codex/mnemo-sync-phase5')
     needs: apk
     runs-on: ubuntu-latest
     timeout-minutes: 15

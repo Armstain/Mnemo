@@ -1,4 +1,4 @@
-"""Installed Chromium extension plus shared popup/storage checks on all three engines."""
+"""Installed Chromium extension plus shared popup/storage checks on Chromium and Firefox."""
 import os
 import json
 import tempfile
@@ -9,7 +9,7 @@ root = Path("dist/capture").resolve()
 extension_id = "lodjlaigpeklkbiamkminfhignogkcnf"
 password = "disposable lab test passphrase"
 quote = "বই পড়ি – selected text"
-for target in ("chromium", "firefox", "safari"):
+for target in ("chromium", "firefox"):
     manifest = json.loads((root / target / "manifest.json").read_text())
     assert not {"background", "content_scripts", "web_accessible_resources"} & set(manifest)
     assert set(manifest["permissions"]) <= {"activeTab", "scripting", "identity"}
@@ -54,7 +54,7 @@ def exercise(page, url):
 
 
 with sync_playwright() as runner:
-    for engine, target in (("chromium", "chromium"), ("firefox", "firefox"), ("webkit", "safari")):
+    for engine, target in (("chromium", "chromium"), ("firefox", "firefox")):
         browser = getattr(runner, engine).launch(headless=True)
         try:
             page = browser.new_page(viewport={"width": 320, "height": 580}, color_scheme="dark")

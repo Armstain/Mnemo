@@ -79,19 +79,81 @@ export async function pairing(session: DriveSession) {
   };
 }
 
-export async function unlock(mode: Mode, passphrase: string) {
+async function decryptProfile(mode: Mode, passphrase: string, bytes: Uint8Array) {
+  if (bytes.length < 45 || bytes.length > 4096) throw Error();
+  const key = await wrappingKey(passphrase, bytes.slice(0, 16));
+  const data = await crypto.subtle.decrypt({ name: 'AES-GCM', additionalData: context(mode),
+    iv: new Uint8Array(bytes.slice(16, 28)) }, key, new Uint8Array(bytes.subarray(28)));
+  const profile: Profile = JSON.parse(new TextDecoder().decode(data));
+  if (!!profile.connection !== (mode === 'paired')) throw Error();
+  return profile;
+}
+
+async function lockedProfile(mode: Mode) {
   const pointer = await profileSlot(mode);
-  let profile: Profile;
   try {
-    const bytes = (await pointer.load())?.bytes;
-    if (!bytes || bytes.length < 45 || bytes.length > 4096) throw Error();
-    const key = await wrappingKey(passphrase, bytes.slice(0, 16));
-    const data = await crypto.subtle.decrypt({ name: 'AES-GCM', additionalData: context(mode),
-      iv: new Uint8Array(bytes.slice(16, 28)) }, key, new Uint8Array(bytes.subarray(28)));
-    profile = JSON.parse(new TextDecoder().decode(data));
-    if (!!profile.connection !== (mode === 'paired')) throw Error();
-  } catch { throw new PilotError('Couldn’t unlock. Check your browser passphrase.'); }
-  finally { pointer.close(); }
+    const stored = await pointer.load();
+    if (!stored) throw Error();
+    return stored.bytes;
+  } finally { pointer.close(); }
+}
+
+// Reuse the two authenticated blobs already protected by the browser passphrase.
+// The journal authenticates its revision, original writer, vault ID and epoch.
+const signature = new TextEncoder().encode('mnemo-local-v1\n');
+export const backupLimit = 1500000;
+
+async function localBackup(slot: Awaited<ReturnType<typeof indexedDBSlot>>, revision: number) {
+  const profile = await lockedProfile('local');
+  const stored = await slot.load();
+  if (!stored || stored.revision !== revision) throw new PilotError('Another window saved. Reopen before backing up.');
+  const header = new DataView(new ArrayBuffer(10));
+  header.setUint16(0, profile.length);
+  header.setFloat64(2, revision);
+  const file = concatBytes(signature, new Uint8Array(header.buffer), profile, stored.bytes);
+  if (file.length > backupLimit) throw new PilotError('Backup exceeds the beta size limit.');
+  return file;
+}
+
+export async function previewBackup(bytes: Uint8Array, passphrase: string) {
+  if (await configured('local')) throw new PilotError('A local notebook already exists. Use a fresh browser profile.');
+  try {
+    if (bytes.length > backupLimit || signature.some((v, i) => bytes[i] !== v)) throw Error();
+    const header = new DataView(bytes.buffer, bytes.byteOffset + signature.length, 10);
+    const start = signature.length + 10;
+    const end = start + header.getUint16(0);
+    const revision = header.getFloat64(2);
+    if (!Number.isSafeInteger(revision) || revision < 1 || end >= bytes.length) throw Error();
+    const profile = await decryptProfile('local', passphrase, bytes.subarray(start, end));
+    const vault = { id: profile.id, key: hexToBytes(profile.key), epoch: 1 };
+    const journal = encryptedJournal({
+      async load() { return { revision, bytes: bytes.subarray(end) }; },
+      async swap() { throw Error(); },
+    }, vault, profile.device);
+    const checkpoint = await journal.read();
+    if (!checkpoint || checkpoint.device !== profile.device || checkpoint.packets.length > 128) throw Error();
+    const replica = await Replica.open(vault, profile.device, {
+      async read() { return checkpoint; }, async replace() { throw Error(); },
+    });
+    const { records, waiting } = replica.view();
+    if (waiting.length || records.length > 120) throw Error();
+    const notes = records.filter(r => r.entity === 'entry').length;
+    return {
+      notes, threads: records.length - notes,
+      async restore() {
+        // New writer and fresh passphrase wrapping. The final pointer uses
+        // compare-and-swap so another window cannot be overwritten.
+        if (await configured('local')) throw new PilotError('Another window created a notebook. Nothing was replaced.');
+        return prepare('local', passphrase, vault, undefined, checkpoint.packets);
+      },
+    };
+  } catch { throw new PilotError('Check the browser passphrase and backup file. Nothing was restored.'); }
+}
+
+export async function unlock(mode: Mode, passphrase: string) {
+  let profile: Profile;
+  try { profile = await decryptProfile(mode, passphrase, await lockedProfile(mode)); }
+  catch { throw new PilotError('Couldn’t unlock. Check your browser passphrase.'); }
   const slot = await indexedDBSlot(profile.device);
   try { return await openNotebook(profile, slot); }
   catch (error) { slot.close(); throw error; }
@@ -170,6 +232,10 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
       return exportTransfer('browser', connection, vault, current.packets.filter(p => pending.has(p.id)));
     },
     paired: !!connection,
+    async backup() {
+      if (connection || !current) throw Error('Only local notebooks support this backup.');
+      return localBackup(slot, current.revision);
+    },
     get pending() { return connection ? replica.pending : 0; },
     view: () => replica.view(),
     async save(input: Parameters<typeof capture>[0]) {

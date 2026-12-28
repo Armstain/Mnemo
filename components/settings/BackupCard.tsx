@@ -25,6 +25,7 @@ import {
   useBackupState,
 } from '@/lib/auto-backup';
 import { BackupError, MIN_PASSPHRASE, backupFileName, openBackup, type BackupPayload } from '@/lib/backup';
+import { RestoreBlocked } from '@/lib/db';
 import { noFocusRing } from '@/utils/web';
 
 type Step =
@@ -187,8 +188,8 @@ export function BackupCard() {
         r.unchanged ? `${r.unchanged} already here` : '',
       ].filter(Boolean);
       setStep({ kind: 'done', message: `Imported: ${parts.join(', ') || 'nothing new'}. Nothing on this phone was deleted.` });
-    } catch {
-      fail('The notes could not be saved. Nothing was changed.');
+    } catch (error) {
+      fail(error instanceof RestoreBlocked ? error.message : 'The notes could not be saved. Nothing was changed.');
     }
   };
 
@@ -284,7 +285,7 @@ export function BackupCard() {
             {new Date(step.payload.exportedAt).toLocaleDateString()}.
           </Text>
           <Text className="font-sans text-sm" style={{ color: colors.fgTertiary }}>
-            They'll be added to what's here. Where both have the same thread, the newer copy is kept.
+            Import merges by ID and keeps the newer copy. Restore only to an unpaired notebook. Export a separate backup first.
           </Text>
           <View className="flex-row gap-2 mt-1">
             <Button variant="ghost" size="sm" onPress={reset}>

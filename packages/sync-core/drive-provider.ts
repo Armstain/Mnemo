@@ -17,25 +17,46 @@ function sameHeader(a: Envelope | undefined, b: Envelope) {
   return !!a && a.version === b.version && a.epoch === b.epoch && a.id === b.id && a.wrapped === b.wrapped;
 }
 
+// Session-local counts only. Never retain identifiers, request URLs or bodies.
 export class DriveSession {
+  private requests = 0;
+  private uploads = 0;
+  get usage() { return { requests: this.requests, uploads: this.uploads }; }
+
   constructor(private token: string, private transport: typeof fetch = globalThis.fetch.bind(globalThis)) {}
 
   private async request(path: string, body?: string) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 25000);
     try {
+      this.requests++;
+      if (body) this.uploads++;
       const response = await this.transport(root + path, {
         method: body ? 'POST' : 'GET', body, signal: controller.signal, redirect: 'error',
         headers: { Authorization: 'Bearer ' + this.token,
           ...(body ? { 'Content-Type': 'multipart/related; boundary=mnemo_pilot_boundary' } : {}) },
       });
       if (response.status === 410 && path.startsWith(api + '/changes?')) throw new ExpiredCursor();
+      let rateLimited = response.status === 429;
+      if (response.status === 403) {
+        // Drive also uses 403 for quota errors. Do not display Google's raw messages.
+        const data = await response.json().catch(() => null);
+        const reasons = Array.isArray(data?.error?.errors)
+          ? data.error.errors.map((item: { reason?: string }) => item?.reason) : [];
+        if (reasons.includes('storageQuotaExceeded')) {
+          throw new PilotError('Google Drive is full. Your changes are saved locally. Free space in Drive, then sync again.');
+        }
+        rateLimited = reasons.includes('userRateLimitExceeded') || reasons.includes('rateLimitExceeded');
+      }
+      if (rateLimited || response.status >= 500) {
+        const value = response.headers.get('Retry-After')?.trim() ?? '';
+        const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - Date.now()) / 1000);
+        throw new PilotError(Number.isSafeInteger(seconds) && seconds > 0
+          ? 'Drive is busy. Retry in ' + seconds + ' seconds. Changes stay local.'
+          : 'Drive is busy. Changes stay local. Try again later.');
+      }
       if (response.status === 401 || response.status === 403) {
         throw new PilotError('Drive access is unavailable. Reconnect the original Google account and retry.');
-      }
-      if (response.status === 429 || response.status >= 500) {
-        const retry = Number(response.headers.get('Retry-After'));
-        throw new PilotError(retry > 0 ? 'Drive is busy. Retry in ' + retry + ' seconds.' : 'Drive is busy. Try again later.');
       }
       if (!response.ok) throw new PilotError('Drive could not finish the request. Check storage and access.');
       return await response.text();

@@ -69,3 +69,8 @@ footer{font-size:11px;text-align:center;line-height:1.5}
 #desk .row + #summary{margin-top:0}
 #desk #status:not(:empty){box-shadow:0 2px 8px #07121616}
 input::placeholder,textarea::placeholder{color:var(--sub);opacity:.85}
+#backup{border-top:1px solid var(--line);padding-top:13px;margin-top:18px;font-size:13px}
+#backup summary{cursor:pointer;color:var(--accent);font-weight:600;padding:6px 0}
+#restoreTab{display:block;margin:8px auto 0;font-size:13px}
+#restorePreview{padding:14px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+#restorePreview button{width:100%}

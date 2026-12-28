@@ -38,10 +38,11 @@ const json = (value: unknown) => new Response(JSON.stringify(value));
 function drive() {
   const files: { name: string; id: string; body: string }[] = [];
   const snapshots = new Map<string, Map<string,string>>();
-  const options = { lists: 0, feed: 0, paginate: false, failSecond: false, expire: false, invalid: false, checksums: true, reads: 0, account: '12345678', status: 0, offline: false, timeout: false, incomplete: false };
+  const options = { lists: 0, feed: 0, paginate: false, failSecond: false, expire: false, invalid: false, checksums: true, reads: 0, account: '12345678', status: 0, reason: '', offline: false, timeout: false, incomplete: false };
   const transport: typeof fetch = async (input, init) => {
     if (options.offline) throw Error('offline');
-    if (options.status) return new Response(null, { status: options.status, headers: { 'Retry-After': '30' } });
+    if (options.status) return new Response(options.reason
+      ? JSON.stringify({ error: { message: 'Private course', errors: [{ reason: options.reason }] } }) : null, { status: options.status, headers: { 'Retry-After': '30' } });
     const url = new URL(String(input));
     expect(url.origin).toBe('https://www.googleapis.com');
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer lab');
@@ -598,4 +599,62 @@ it('retries a partially read change feed from its original position and refreshe
     await syncNow(server.session);
     expect(options).toMatchObject({ lists: 1, reads: 2 });
   } finally { clock.mockRestore(); }
+});
+
+it('keeps file restore separate from the upload queue even while paused', async () => {
+  await setup();
+  await syncNow(server.session);
+  await notebook.commitCapture(note('unsent'));
+  const before = await notebook.getAllEntries();
+  const imported = { ...thread, title: 'Stale copy', updatedAt: Date.now() };
+  for (const paused of [false, true]) {
+    await pausePilot(paused);
+    await expect(notebook.saveThreadsAndEntries([imported], [note('restored')]))
+      .rejects.toBeInstanceOf(notebook.RestoreBlocked);
+    expect(await notebook.getAllEntries()).toEqual(before);
+    expect((await notebook.getAllItems())[0].title).toBe(thread.title);
+    expect((await pilotStatus())?.pending).toBe(1);
+    expect(server.files).toHaveLength(2);
+  }
+  await pausePilot(false);
+  await syncNow(server.session);
+  await disconnectPilot();
+  await notebook.saveThreadsAndEntries([imported], [note('restored')]);
+  expect(await notebook.getAllEntries()).toHaveLength(3);
+  expect((await notebook.getAllItems())[0].title).toBe('Stale copy');
+});
+
+it('keeps pending writes through quota errors and exposes counts without personal data', async () => {
+  await setup();
+  const before = server.session.usage;
+  server.options.status = 403;
+  server.options.reason = 'storageQuotaExceeded';
+  await expect(syncNow(server.session)).rejects.toThrow(/^Google Drive is full\..*sync again\.$/);
+  server.options.reason = 'userRateLimitExceeded';
+  await expect(syncNow(server.session)).rejects.toThrow('30 seconds');
+  expect(server.session.usage).toEqual({ requests: before.requests + 2, uploads: before.uploads });
+  expect((await pilotStatus())?.pending).toBe(1);
+  server.options.status = 0;
+  await syncNow(server.session);
+  expect((await pilotStatus())?.pending).toBe(0);
+  expect(server.session.usage.uploads).toBe(before.uploads + 1);
+});
+
+it('restores an old local backup without publishing a deleted thread on reconnection', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  await notebook.stageDelete(thread.id);
+  await notebook.expireDeletes(Date.now() + 10000);
+  await syncNow(server.session);
+  await disconnectPilot();
+  await notebook.saveThreadsAndEntries([thread], [note('initial')]);
+  const flow = await inspectDrive(server.session);
+  const plan = await flow.prepare(code);
+  expect(plan.removed).toBe(2);
+  expect(plan.reviews).toBeGreaterThan(0);
+  expect((await notebook.getAllEntries())).toHaveLength(1);
+  await plan.confirm();
+  await syncNow(server.session);
+  expect((await peer(code)).replica.view().records).toEqual([]);
+  expect((await pilotStatus())?.review).toBeGreaterThan(0);
 });
