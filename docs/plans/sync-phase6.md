@@ -2,7 +2,7 @@
 
 This branch stays in Sync Lab and Capture Lab. Keep real notes in regular Mnemo. The first increment exercises short browser sessions and recovery into a fresh encrypted vault. It leaves the Phase 5 journal format and the Drive API scope unchanged.
 
-## Quick capture in Capture Lab 0.6.0
+## Quick capture in Capture Lab 0.6.1
 
 1. For an update, back up local notes, finish pending exchanges and close old extension tabs. Replace the unpacked files in their existing folder and reload. Removing an extension can remove its local data.
 2. Open the Phone sync tab, unlock, and choose **Turn on Quick capture**. Leave that tab open. Choose **Sync now** once to enable automatic Drive sends for the session. A successful sync earlier in this tab also counts.

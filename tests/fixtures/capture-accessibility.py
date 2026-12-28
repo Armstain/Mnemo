@@ -22,7 +22,7 @@ def check(page, screen):
 
 def serve(route):
     name = route.request.url.removeprefix('http://localhost/').split('?')[0]
-    if name in ('index.html', 'capture.css', 'capture.js'):
+    if name in ('index.html', 'capture.css', 'capture.js', 'icon-48.png', 'logo-dark.png'):
         route.fulfill(path=root / name)
     elif name == 'favicon.ico':
         route.fulfill(status=204)
@@ -42,6 +42,10 @@ with sync_playwright() as runner:
             page.set_default_timeout(12000)
             page.goto(url)
             expect(page.locator('#restoreTab')).to_be_visible()
+            logo = page.locator('header img')
+            expected = 'logo-dark.png' if theme == 'dark' else 'icon-48.png'
+            assert logo.evaluate('img => img.currentSrc').endswith('/' + expected)
+            assert logo.evaluate('img => img.naturalWidth === 48 && img.clientWidth === 24')
             check(page, theme + ' create')
             page.click('#drive')
             expect(page.locator('#connect')).to_be_visible()

@@ -11,19 +11,25 @@ const firefox = process.env.MNEMO_FIREFOX_CLIENT_ID?.trim() || '';
 const clients = { chromium, firefox };
 if (process.env.MNEMO_INCLUDE_SAFARI === '1') clients.safari = '';
 const icons = {};
-for (const size of [16, 32, 48, 128]) {
+// Use Mnemo's transparent marks for both the toolbar and the appearance-aware header.
+async function mark(theme, size) {
   const { source } = await generateImageAsync({ projectRoot: process.cwd(), cacheType: 'mnemo-capture' },
-    { src: 'assets/images/icon.png', width: size, height: size, resizeMode: 'contain' });
-  icons[size] = source;
+    { src: 'assets/Mnemo_logo_' + theme + '.png', width: size, height: size, resizeMode: 'contain' });
+  return source;
 }
+const darkMark = await mark('dark', 48);
+for (const size of [16, 32, 48, 128]) {
+  icons[size] = await mark('light', size);
+}
+const iconPaths = Object.fromEntries(Object.keys(icons).map(size => [size, 'icon-' + size + '.png']));
 for (const [browser, client] of Object.entries(clients)) {
   const outDir = 'dist/capture/' + browser;
   if (client && !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error('Expected a public client ID');
   const manifest = {
-    icons: Object.fromEntries(Object.keys(icons).map(size => [size, 'icon-' + size + '.png'])),
-    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.6.0',
+    icons: iconPaths,
+    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.6.1',
     description: 'Save text and links in a locked notebook. For disposable test notes only.',
-    action: { default_title: 'Save to Mnemo', default_popup: 'index.html' },
+    action: { default_icon: iconPaths, default_title: 'Save to Mnemo', default_popup: 'index.html' },
     commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+M' } } },
     permissions: ['activeTab', 'scripting', ...(client ? ['identity'] : [])],
     ...(client ? { host_permissions: ['https://www.googleapis.com/*'] } : {}),
@@ -41,6 +47,7 @@ for (const [browser, client] of Object.entries(clients)) {
     outDir, emptyOutDir: true, minify: true, target: ['chrome120', 'firefox128', 'safari17'],
     lib: { entry: src + '/main.js', formats: ['iife'], name: 'MnemoCapture', fileName: () => 'capture.js' },
   } });
+  await writeFile(outDir + '/logo-dark.png', darkMark);
   for (const [size, png] of Object.entries(icons)) await writeFile(outDir + '/icon-' + size + '.png', png);
   for (const name of ['index.html', 'capture.css']) await copyFile(src + '/' + name, outDir + '/' + name);
   for (const lib of ['@noble/hashes', '@noble/ciphers', 'zod']) {

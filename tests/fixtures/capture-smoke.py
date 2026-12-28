@@ -64,7 +64,7 @@ with sync_playwright() as runner:
                 url = request.request.url
                 prefix = "http://localhost/"
                 name = url.removeprefix(prefix)
-                if url.startswith(prefix) and name in ("index.html", "capture.css", "capture.js"):
+                if url.startswith(prefix) and name in ("index.html", "capture.css", "capture.js", "icon-48.png", "logo-dark.png"):
                     request.fulfill(path=root / target / name)
                 elif name == "favicon.ico":
                     request.fulfill(status=204)

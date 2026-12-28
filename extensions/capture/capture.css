@@ -14,7 +14,7 @@ header,.row,nav{display:flex;align-items:center;gap:8px}
 header{min-height:40px}
 header b{font-size:23px;letter-spacing:-1.3px}
 small,h2{font-size:11px;letter-spacing:1.4px;color:var(--accent);font-weight:700}
-.mark{width:24px;height:24px;background:radial-gradient(circle,var(--accent) 30%,transparent 32%);border-radius:50%;border:4px solid var(--accent);border-top-color:transparent;transform:rotate(30deg)}
+.mark,.mark img{display:block;width:24px;height:24px;flex:none}
 h1{font-weight:600;letter-spacing:-.8px;line-height:1.15;font-size:25px;margin:17px 0 8px}
 h2{margin:22px 0 7px;text-transform:uppercase}
 p,footer{color:var(--sub);margin:7px 0 15px}

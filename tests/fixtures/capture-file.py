@@ -80,7 +80,7 @@ with sync_playwright() as runner:
 
                 def serve(route):
                     url = urlsplit(route.request.url)
-                    if url.hostname == 'localhost' and url.path in ('/index.html', '/capture.css', '/capture.js'):
+                    if url.hostname == 'localhost' and url.path in ('/index.html', '/capture.css', '/capture.js', '/icon-48.png', '/logo-dark.png'):
                         route.fulfill(path=root / target / url.path[1:])
                     elif url.path == '/favicon.ico':
                         route.fulfill(status=204)

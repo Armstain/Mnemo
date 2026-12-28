@@ -31,7 +31,7 @@ def route(handler):
     if url.scheme == 'chrome-extension':
         handler.continue_()
         return
-    if url.hostname == "localhost" and url.path in ("/index.html", "/capture.css", "/capture.js"):
+    if url.hostname == "localhost" and url.path in ("/index.html", "/capture.css", "/capture.js", "/icon-48.png", "/logo-dark.png"):
         handler.fulfill(path=root / url.path[1:])
         return
     if url.hostname == "localhost" and url.path == "/favicon.ico":
