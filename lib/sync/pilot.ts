@@ -156,7 +156,9 @@ function preview(rows: Rows, replica: Replica) {
 export async function inspectDrive(session: DriveSession) {
   const account = await session.account();
   const remote = await session.header();
-  const fresh = remote ? undefined : createVault(account.id, random);
+  let fresh: ReturnType<typeof createVault> | undefined;
+  try { fresh = remote ? undefined : createVault(account.id, random); }
+  catch { throw new PilotError('This phone could not create a recovery code. No data was uploaded. (D13)'); }
   return {
     account, code: fresh?.code,
     async prepare(input: string) {

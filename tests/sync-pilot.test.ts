@@ -137,6 +137,22 @@ async function setup() {
   return flow.code!;
 }
 
+it('creates a recovery code when a prefix search also returns an old probe file', async () => {
+  const session = new DriveSession('lab', async (input, init) => {
+    const url = new URL(String(input));
+    expect(init?.method).toBe('GET');
+    if (url.pathname.endsWith('/about')) return json({ user: { permissionId: '12345' } });
+    expect(url.pathname).toBe('/drive/v3/files');
+    const old = { id: 'probe', name: 'mnemo-probe-v1-' + '2'.repeat(32), size: '120' };
+    return json({ files: url.searchParams.get('q')!.includes('contains') ? [old] : [] });
+  });
+  const flow = await inspectDrive(session);
+  expect(flow.code).toHaveLength(32);
+  expect((await flow.prepare(flow.code!.slice(-8))).entries).toBe(1);
+  expect(session.usage.uploads).toBe(0);
+  expect(await pilotStatus()).toBeNull();
+});
+
 it('previews locally, checks recovery proof, encrypts content and excludes private phone fields', async () => {
   const flow = await inspectDrive(server.session);
   await expect(flow.prepare('bad')).rejects.toThrow('eight');

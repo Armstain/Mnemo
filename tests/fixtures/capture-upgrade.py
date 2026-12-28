@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             shutil.rmtree(folder)
         shutil.copytree(source, folder)
         manifest = json.loads((folder / 'manifest.json').read_text())
-        assert manifest['version'] in (('0.4.5', '0.5.0') if old else ('0.5.1',))
+        assert manifest['version'] in (('0.4.5', '0.5.0') if old else ('0.5.3',))
         ctx = runner.chromium.launch_persistent_context(str(Path(tmp) / 'profile'), offline=True,
             headless=True, **options, args=['--disable-extensions-except=' + str(folder),
                                            '--load-extension=' + str(folder)])

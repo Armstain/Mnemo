@@ -37,6 +37,8 @@ jobs:
           sudo apt-get install -y xdotool xvfb xauth tesseract-ocr
           sudo apt-get install -y --no-install-recommends brave-browser
       - run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-smoke.py
+      - name: Verify toolbar popup size and phone pairing controls
+        run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-popup.py
       - name: Pair the built popup with the Android SQLite adapter using synthetic Drive responses
         run: BRAVE="$(command -v brave-browser)" CAPTURE_FILE=chromium,brave,firefox CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'pairs the built capture UI'
       - name: Check both themes at 320px using a test-only accessibility scanner

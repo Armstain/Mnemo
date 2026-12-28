@@ -11,6 +11,10 @@
 <main>
 <header><span class="mark" aria-hidden="true"></span><b>mnemo</b><small>BETA</small>
 <button class="text" id="lock" hidden>Lock</button></header>
+<nav aria-label="Notebook" hidden id="modes">
+<button id="local" aria-pressed="true">Local</button>
+<button id="drive" aria-pressed="false">Phone sync</button>
+</nav>
 <section id="gate" hidden>
 <h1 id="heading"></h1>
 <p id="intro"></p>
@@ -27,10 +31,6 @@
 <button class="primary" id="enter"></button>
 </form>
 </section>
-<nav aria-label="Notebook" hidden id="modes">
-<button id="local" aria-pressed="true">Local</button>
-<button id="drive" aria-pressed="false">Phone sync</button>
-</nav>
 <button id="restoreTab" class="text" hidden>Restore a browser backup</button>
 <section id="restore" hidden>
 <h1>Restore local notes</h1>

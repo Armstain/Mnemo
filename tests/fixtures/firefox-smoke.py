@@ -72,7 +72,8 @@ with webdriver.Firefox(service=service, options=options) as driver:
         keyboard('type', '--delay', '25', value)
 
     verify('create notebook', 'start a local notebook', 'confirm passphrase')
-    key('Tab')
+    # Local and Phone sync come before the passphrase fields.
+    key('Tab', 'Tab', 'Tab')
     type_text('TemporaryLabWords42')
     key('Tab')
     type_text('TemporaryLabWords42')
@@ -102,7 +103,7 @@ with webdriver.Firefox(service=service, options=options) as driver:
     verify('saved in this browser', '1 thread')
     key('ctrl+r')
     verify('unlock your notebook', 'browser passphrase')
-    key('Tab')
+    key('Tab', 'Tab', 'Tab')
     type_text('TemporaryLabWords42')
     key('Return')
     verify('study article')

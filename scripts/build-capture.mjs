@@ -21,7 +21,7 @@ for (const [browser, client] of Object.entries(clients)) {
   if (client && !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error('Expected a public client ID');
   const manifest = {
     icons: Object.fromEntries(Object.keys(icons).map(size => [size, 'icon-' + size + '.png'])),
-    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.5.1',
+    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.5.3',
     description: 'Save text and links in a locked notebook. For disposable test notes only.',
     action: { default_title: 'Save to Mnemo', default_popup: 'index.html' },
     commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+M' } } },

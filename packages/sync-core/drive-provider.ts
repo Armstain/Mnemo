@@ -66,10 +66,21 @@ export class DriveSession {
     } finally { clearTimeout(timeout); }
   }
 
+  // Drive responses may include private data. Only show known stages to the user.
+  private async json(path: string, failure: string) {
+    const raw = await this.request(path);
+    try {
+      const data = JSON.parse(raw);
+      if (data && typeof data === 'object' && !Array.isArray(data)) return data;
+    } catch { /* Keep response contents out of exceptions and logs. */ }
+    throw new PilotError(failure);
+  }
+
   async account(): Promise<Account> {
-    const { user } = JSON.parse(await this.request(api + '/about?fields=user(permissionId,emailAddress)'));
-    if (typeof user?.permissionId !== 'string' || !safeId.test(user.permissionId)) throw new PilotError('Cannot verify Drive account.');
-    return { id: user.permissionId, label: user.emailAddress || 'Drive account ending in ' + user.permissionId.slice(-4) };
+    const { user } = await this.json(api + '/about?fields=user(permissionId,emailAddress)',
+      'Drive returned an unreadable account response. Reconnect and try again. (D01)');
+    if (typeof user?.permissionId !== 'string' || !safeId.test(user.permissionId)) throw new PilotError('Cannot verify Drive account. Reconnect the original Google account. (D02)');
+    return { id: user.permissionId, label: typeof user.emailAddress === 'string' && user.emailAddress || 'Drive account ending in ' + user.permissionId.slice(-4) };
   }
 
   private async list(name: string, prefix = false) {
@@ -78,25 +89,42 @@ export class DriveSession {
     for (let i = 0; i < 20; i++) {
       const q = "trashed = false and name " + (prefix ? 'contains' : '=') + " '" + name + "'";
       const url = api + '/files?spaces=appDataFolder&fields=nextPageToken,incompleteSearch,files(id,name,size,sha256Checksum)&q=' + encode(q);
-      const data = JSON.parse(await this.request(url + page));
+      const data = await this.json(url + page, prefix
+        ? 'Drive returned an unreadable sync history list. Retry later. (D03)'
+        : 'Drive returned an unreadable file list. Retry later. (D04)');
       if (!Array.isArray(data.files) || data.incompleteSearch) throw new PilotError('Incomplete list from Drive. Try again.');
       for (const file of data.files) {
-        if (typeof file?.id !== 'string' || !safeId.test(file.id) || typeof file.name !== 'string' ||
-            !(prefix ? file.name.startsWith(name) : file.name === name) ||
-            !Number.isSafeInteger(Number(file.size)) || Number(file.size) < 1) throw Error('Invalid file metadata');
+        // A search hit is only a candidate. Ignore unrelated names (including
+        // old probe files) before reading metadata or downloading any content.
+        if (typeof file?.name !== 'string' || !file.name) {
+          throw new PilotError('Drive omitted a file name. Sync stopped to protect your notes. (D05)');
+        }
+        if (prefix && !file.name.startsWith(name)) continue;
+        if (!prefix && file.name !== name) {
+          throw new PilotError('Drive returned an unexpected file for an exact lookup. Retry later. (D06)');
+        }
+        if (typeof file.id !== 'string' || !safeId.test(file.id)) {
+          throw new PilotError('Drive returned an invalid file ID. Keep the original Drive files. (D07)');
+        }
+        if (!Number.isSafeInteger(Number(file.size)) || Number(file.size) < 1) {
+          throw new PilotError('Drive returned a missing or invalid file size. Keep the original Drive files. (D08)');
+        }
         files.push(file);
       }
       if (files.length > 256) break;
-      if (!data.nextPageToken) return files;
+      if (data.nextPageToken == null || data.nextPageToken === '') return files;
+      if (typeof data.nextPageToken !== 'string' || data.nextPageToken.length > 4000) {
+        throw new PilotError('Incomplete list from Drive. Try again. (D09)');
+      }
       page = '&pageToken=' + encode(data.nextPageToken);
     }
     throw new PilotError('Pilot file limit reached. Keep a local backup.');
   }
 
   private async media(file: File, max: number) {
-    if (Number(file.size) > max) throw Error('File too large');
+    if (Number(file.size) > max) throw new PilotError('A Drive file exceeds the sync limit. Keep the original Drive files. (D10)');
     const text = await this.request(api + '/files/' + file.id + '?alt=media');
-    if (text.length !== Number(file.size)) throw Error('Incomplete Drive file');
+    if (text.length !== Number(file.size)) throw new PilotError('Drive returned an incomplete file. Retry on a stable connection. (D11)');
     return text;
   }
 
@@ -110,7 +138,10 @@ export class DriveSession {
   async header(): Promise<Envelope | undefined> {
     let result: Envelope | undefined;
     for (const file of await this.list(headerName)) {
-      const header = parseEnvelope(await this.media(file, 1024));
+      const raw = await this.media(file, 1024);
+      let header: Envelope;
+      try { header = parseEnvelope(raw); }
+      catch { throw new PilotError('The Drive vault header is unreadable. Keep your recovery code and existing files. (D12)'); }
       if (result && !sameHeader(result, header)) throw new PilotError('Multiple vaults found. Sync stopped.');
       result = header;
     }

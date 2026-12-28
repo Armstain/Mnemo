@@ -55,6 +55,10 @@ def route(handler):
             "sha256Checksum": hashlib.sha256(f["body"].encode()).hexdigest()
         }} for f in files[offset:]], "newStartPageToken": str(len(files))}
     elif url.path == "/drive/v3/files":
+        if failure == "bad-size":
+            data = {"files": [{"id": "private_fixture_id", "name": "mnemo-pilot-v1", "size": "0"}]}
+            handler.fulfill(body=json.dumps(data), headers=headers, content_type="application/json")
+            return
         params = parse_qs(url.query)
         assert params["spaces"] == ["appDataFolder"]
         query = params["q"][0]
@@ -124,6 +128,12 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     page = ctx.new_page()
     page.set_default_timeout(25000)
     page.goto(origin + "#sync")
+    failure = "bad-size"
+    page.click("#connect")
+    expect(page.locator("#status")).to_contain_text("(D08)")
+    expect(page.locator("body")).not_to_contain_text("private_fixture_id")
+    assert not attempts
+    failure = None
     page.click("#connect")
     page.fill("#code", payload["code"])
     page.fill("#password", profile_pass)

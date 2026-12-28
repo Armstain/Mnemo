@@ -2,8 +2,12 @@
 :root{color-scheme:light dark;--bg:#faf8f3;--card:#fffefa;--ink:#23251f;--sub:#585e54;--line:#d7d9cf;--accent:#096448;--on:#fffefa;--tint:#e3efe6;--warn:#932f1f}
 @media(prefers-color-scheme:dark){:root{--bg:#131613;--card:#1b211d;--ink:#f5f3e9;--sub:#b9c4ba;--line:#3a453e;--accent:#91e3bd;--on:#0f3829;--tint:#1a382d;--warn:#f5ac98}}
 [hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif;width:366px;max-width:100vw;overflow-wrap:anywhere}
+/* Chromium measures toolbar popups from a tiny initial viewport. A vw cap
+   feeds that width back into the measurement and prevents expansion. */
+body{margin:0 auto;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif;width:366px;max-width:100%;overflow-wrap:anywhere}
 main{padding:17px 19px 20px}
+body:not(.tab) main{padding-block:12px}
+body:not(.tab) nav{margin-top:9px}
 body.tab{width:auto}
 .tab main{max-width:455px;margin:6vh auto}
 header,.row,nav{display:flex;align-items:center;gap:8px}
