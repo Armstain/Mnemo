@@ -46,6 +46,7 @@ with sync_playwright() as runner:
             expected = 'logo-dark.png' if theme == 'dark' else 'icon-48.png'
             assert logo.evaluate('img => img.currentSrc').endswith('/' + expected)
             assert logo.evaluate('img => img.naturalWidth === 48 && img.clientWidth === 24')
+            assert logo.evaluate("img => getComputedStyle(img.parentElement, '::before').content === 'none'")
             check(page, theme + ' create')
             page.click('#drive')
             expect(page.locator('#connect')).to_be_visible()
