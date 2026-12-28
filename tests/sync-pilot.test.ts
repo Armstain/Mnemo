@@ -538,3 +538,30 @@ if (process.env.CAPTURE_FILE) {
     }
   }, 150000);
 }
+
+if (process.env.CAPTURE_FILE) {
+  it('pairs the built capture UI to resolve a conflict and shares only the selected change', async () => {
+    const code = await setup();
+    await syncNow(server.session);
+    const { replica, provider } = await peer(code);
+    const edited = replica.view().records.find(r => r.entity === 'thread')!;
+    edited.data.title = 'Other device';
+    await replica.save([{ kind: 'put', record: edited }]);
+    await notebook.updatePartialItem('thread', { title: 'Phone edit', updatedAt: 2000 });
+    await replica.sync(provider);
+    const result = await syncNow(server.session);
+    await result.apply?.();
+    expect((await pilotStatus())?.review).toBe(1);
+    const target = process.env.CAPTURE_FILE!.split(',')[0];
+    const replies = JSON.parse(execFileSync('python3', ['tests/fixtures/capture-file.py', target], {
+      encoding: 'utf8', timeout: 60000,
+      input: JSON.stringify({ phone: await phoneFile(), code, resolve: 'Other device' }),
+    }));
+    const incoming = await previewFile(replies[target]);
+    expect(incoming.reviews).toBe(0);
+    await incoming.apply!();
+    await syncNow(server.session);
+    expect((await notebook.getAllItems())[0].title).toBe('Other device');
+    expect((await peer(code)).replica.view().conflicts).toEqual([]);
+  }, 70000);
+}

@@ -233,6 +233,12 @@ it('flags an offline step on a completed task and keeps concurrent moves as choi
   expect(getThread(browser).data.status).toBe('completed');
   expect(phone.view().conflicts[0].alternatives.map(a => a.value).sort()).toEqual(['x','y']);
   expect(phone.view().records.filter(r => r.data.id === 'move')).toHaveLength(1);
+  const action = reviews(browser.view()).flatMap(r => r.choices).find(c => c.label === 'Reopen thread');
+  await choose(browser, action!.id);
+  await exchange(phone, browser, server);
+  expect(getThread(phone).data.status).toBe('active');
+  expect(phone.view().reviewClosed).toEqual([]);
+  expect(phone.view().conflicts).toHaveLength(1);
 });
 
 it('stops retired uploads and imports only explicitly reviewed offline copies into the new epoch', async () => {

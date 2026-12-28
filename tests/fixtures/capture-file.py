@@ -26,6 +26,16 @@ def exercise(page, url, target):
     page.fill('#password', password)
     page.fill('#repeat', password)
     page.click('#enter')
+    if payload.get('resolve'):
+        page.once('dialog', lambda dialog: dialog.accept())
+        page.locator('#choices div').filter(has_text=payload['resolve']).locator('xpath=following-sibling::button[1]').click()
+        expect(page.locator('#reviews')).to_be_hidden()
+        expect(page.locator('#threads button')).to_have_text(payload['resolve'])
+        expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+        with page.expect_download() as response:
+            page.click('#send')
+        replies[target] = response.value.path().read_text()
+        return
     expect(page.locator('#threads button')).to_have_text('Private course')
     page.goto(url + '?capture')
     page.fill('#password', password)

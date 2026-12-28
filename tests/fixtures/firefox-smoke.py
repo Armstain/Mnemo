@@ -60,7 +60,7 @@ with webdriver.Firefox(service=service, options=options) as driver:
     def type_text(value):
         keyboard('type', '--delay', '25', value)
 
-    verify('create notebook', 'start a local notebook')
+    verify('create notebook', 'start a local notebook', 'confirm passphrase')
     key('Tab')
     type_text('TemporaryLabWords42')
     key('Tab')
