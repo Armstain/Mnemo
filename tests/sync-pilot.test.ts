@@ -570,6 +570,40 @@ it('skips unchanged packet bodies in browser sync and checks fallback, tampering
 });
 
 if (process.env.CAPTURE_LAB === '1') {
+  it('pairs the built capture UI and restores an offline append after phone deletion exactly once', async () => {
+    const code = await setup();
+    await syncNow(server.session);
+    const files = server.files.slice();
+    await notebook.stageDelete('thread');
+    await expect(syncNow(server.session)).rejects.toThrow('Undo');
+    await notebook.expireDeletes(Date.now() + 10000);
+    await syncNow(server.session);
+    const deleted = server.files.slice(files.length);
+    const result = JSON.parse(execFileSync('python3', ['tests/fixtures/capture-pair.py'], {
+      encoding: 'utf8', timeout: 180000,
+      input: JSON.stringify({ account: server.options.account, code, files, deleted }),
+    }));
+    expect(result.slice(0, server.files.length)).toEqual(server.files);
+    const uploads = result.slice(server.files.length);
+    expect(uploads).toHaveLength(2);
+    server.files.push(...uploads);
+    const incoming = await syncNow(server.session);
+    expect(incoming).toMatchObject({ added: 2, removed: 0, reviews: 0 });
+    expect(await notebook.getAllItems()).toEqual([]);
+    await incoming.apply!();
+    expect((await syncNow(server.session)).apply).toBeUndefined();
+    expect(server.files).toHaveLength(result.length);
+    expect(await pilotStatus()).toMatchObject({ pending: 0, review: 0 });
+    const items = await notebook.getAllItems();
+    expect(items).toHaveLength(1);
+    expect(items[0].id).not.toBe('thread');
+    expect(items[0].title).toBe('Recovered note');
+    expect(items[0].dueDate).toBeUndefined();
+    expect(items[0].place).toBeUndefined();
+    expect(await notebook.getAllEntries()).toMatchObject([{ threadId: items[0].id,
+      blocks: [{ kind: 'text', markdown: 'Offline during deletion · বই পড়ি।' }] }]);
+  }, 190000);
+
   it('pairs the built capture UI, restarts offline and returns one quote to the phone', async () => {
     const { code, preview, originalFiles } = await separateSetup();
     await preview.confirm();

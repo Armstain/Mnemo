@@ -36,6 +36,23 @@ For connections made in this update, **View recovery code** uses Android authent
 4. Change the quote on Android and sync. Sync again in the browser. Check the changed text and confirm that repeating sync has zero upload attempts. Test the wrong account and offline mode only with disposable data. A failed exchange must keep the local queue.
 5. For offline file exchange see [the encrypted file instructions](https://github.com/Armstain/Mnemo/blob/codex/mnemo-sync-phase5/docs/plans/sync-phase4-5.md#exchange-encrypted-files-on-any-supported-desktop-engine). Send files privately and keep the recovery code separate.
 
+## Owner beta checks · 0.5.4
+
+The owner confirmed that a Brave capture arrived once on Android with its Bengali text intact. An Android edit then appeared once in Brave. Repeating sync showed zero upload attempts and zero waiting batches.
+
+The automated conflict test uses the built popup in a temporary Brave profile, the Android sync adapter with SQLite, and simulated Google sign-in and Drive responses. A browser that has yet to see a phone deletion saves a new note to that thread offline. After restart, the original thread must stay deleted. Cancelling recovery must leave the choice available. Confirming **Restore as a new copy** and restarting again must deliver exactly one **Recovered note** with no inherited reminder or place. Repeating sync must leave both queues empty.
+
+Run `npm run sync:capture`, then `BRAVE=/path/to/brave CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'restores an offline append'`. The recovery screen tests in `tests/sync-recovery-ui.test.ts` simulate Android authentication and window protection, including cancellation and delayed protection.
+
+| 100 local saves, disposable headless profiles | Brave, isolated repeat | Chromium |
+| --- | ---: | ---: |
+| 95th percentile save time | 301.4 ms | 292.5 ms |
+| JS heap after 100 saves | 2.97 MiB | 2.97 MiB |
+| JS heap after lock | 1.92 MiB | 1.92 MiB |
+| Local HTTP requests / background workers | 0 / 0 | 0 / 0 |
+
+Both samples exceeded the provisional 250 ms target on the shared host. The Chromium run overlapped other tests. Keep latency open for repeat measurement on reference hardware. Automated accessibility checks covered six screens in each theme at 320 px. Physical device authentication, screenshot protection, TalkBack, battery drain and real Drive quota behavior still need separate verification before widening the beta.
+
 ## Independent recovery
 
 **Local browser notebook.** Unlock **Local**, open **Encrypted browser backup** below the capture form and choose **Download encrypted backup**. Verify the download. This file contains the encrypted local history and the wrapped browser profile. Keep the original browser passphrase separately. To rehearse recovery, load the extension in a second empty profile. Choose **Restore a browser backup**, select the `.mnemo-local` file and enter the original passphrase. Preview the counts, cancel once, then repeat and confirm. Verify the note and link, add another note, lock and reopen. Restoring creates a fresh writer and cannot replace another local notebook. A paired notebook uses the Drive recovery code and encrypted exchange files instead.

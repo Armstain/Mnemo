@@ -1,6 +1,7 @@
 import { act, createElement } from 'react';
 import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { PilotError } from '@/packages/sync-core/drive-provider';
 
 const code = 'a123'.repeat(8);
 const shown = Array(8).fill('a123').join(' ');
@@ -93,6 +94,35 @@ it('keeps the recovery code hidden when Android cannot protect the window', asyn
   await tap('View recovery code');
   expect(content()).not.toContain(shown);
   expect(content()).toContain('Could not protect the screen');
+});
+
+it('keeps a cancelled reveal private and asks again before showing the code', async () => {
+  read.mockRejectedValueOnce(new PilotError('Authentication did not finish. The code stays hidden.'));
+  await mount();
+  await tap('View recovery code');
+  expect(content()).toContain('The code stays hidden');
+  expect(content()).not.toContain(shown);
+  expect(protect).not.toHaveBeenCalled();
+  await tap('View recovery code');
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(content()).toContain(shown);
+  expect(content()).not.toContain('The code stays hidden');
+});
+
+it('never renders the code if the app leaves before window protection completes', async () => {
+  let ready!: (ok: boolean) => void;
+  protect.mockImplementationOnce(() => new Promise<boolean>(resolve => { ready = resolve; }));
+  await mount();
+  await tap('View recovery code');
+  expect(protect).toHaveBeenCalledWith(true);
+  expect(content()).not.toContain(shown);
+  await act(async () => { events.get('change')!('background'); });
+  expect(protect).toHaveBeenLastCalledWith(false);
+  await act(async () => { ready(true); });
+  await act(async () => { events.get('change')!('active'); });
+  expect(content()).not.toContain(shown);
+  expect(content()).toContain('View recovery code');
+  expect(read).toHaveBeenCalledOnce();
 });
 
 it('warns of permanent loss, offers reveal and only disconnects on explicit confirmation', async () => {

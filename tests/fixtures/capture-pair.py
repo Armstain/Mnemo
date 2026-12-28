@@ -122,6 +122,74 @@ def start():
     return context
 
 
+def recover_offline_append():
+    # The phone deletion only reaches this browser after its offline save.
+    note = "Offline during deletion · বই পড়ি।"
+
+    def unlock(context, sync=False):
+        tab = context.new_page()
+        if sync:
+            tab.clock.install()
+        tab.goto(origin + ("#sync" if sync else ""))
+        tab.fill("#password", profile_pass)
+        tab.click("#enter")
+        return tab
+
+    context = start()
+    popup = unlock(context)
+    popup.select_option("#thread", "thread")
+    context.set_offline(True)
+    before = len(requests)
+    popup.fill("#note", note)
+    popup.click("#save")
+    expect(popup.locator("#status")).to_contain_text("Saved here")
+    assert len(requests) == before
+    context.close()
+
+    files.extend(payload["deleted"])
+    context = start()
+    tab = unlock(context, sync=True)
+    expect(tab.locator("#summary")).to_contain_text("1 batch waiting")
+    tab.click("#transfer")
+    expect(tab.locator("#status")).to_contain_text("exchange verified")
+    expect(tab.locator("#threads button")).to_have_count(0)
+    expect(tab.locator("#choices article")).to_have_count(1)
+    expect(tab.locator("#choices")).to_contain_text("Recovered change")
+    expect(tab.locator("#choices")).to_contain_text(note)
+    restore = tab.get_by_role("button", name="Restore as a new copy")
+    tab.once("dialog", lambda dialog: dialog.dismiss())
+    restore.click()
+    expect(restore).to_be_visible()
+    expect(tab.locator("#summary")).to_contain_text("0 batches waiting")
+    tab.once("dialog", lambda dialog: dialog.accept())
+    restore.press("Enter")
+    expect(tab.locator("#status")).to_contain_text("Choice saved")
+    expect(tab.locator("#reviews")).to_be_hidden()
+    context.close()
+
+    # A restart between restore and upload must preserve the choice.
+    context = start()
+    tab = unlock(context, sync=True)
+    expect(tab.locator("#summary")).to_contain_text("1 batch waiting")
+    for uploads in (1, 0):
+        tab.click("#transfer")
+        expect(tab.locator("#status")).to_contain_text("exchange verified")
+        expect(tab.locator("#status")).to_contain_text(f"{uploads} upload attempt")
+        expect(tab.locator("#summary")).to_contain_text("0 batches waiting")
+        expect(tab.locator("#reviews")).to_be_hidden()
+        expect(tab.locator("#threads button")).to_have_text(["Recovered note"])
+        tab.click("#threads button")
+        expect(tab.locator("#reader")).to_contain_text(note)
+    assert len(attempts) == 2
+    assert all(note not in body for _, body in attempts)
+    before = len(requests)
+    tab.clock.fast_forward(121000)
+    expect(tab.locator("#enter")).to_have_text("Unlock")
+    expect(tab.locator("body")).not_to_contain_text(note)
+    assert len(requests) == before
+    context.close()
+
+
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     expect.set_options(timeout=25000)
     ctx = start()
@@ -143,6 +211,10 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     expect(page.locator("#status")).to_contain_text("exchange verified")
     expect(page.locator("#threads button")).to_have_count(1)
     ctx.close()
+    if "deleted" in payload:
+        recover_offline_append()
+        print(json.dumps(files))
+        sys.exit(0)
     count = len(requests)
 
     ctx = start()
