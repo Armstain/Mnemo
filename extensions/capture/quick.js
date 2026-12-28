@@ -58,7 +58,9 @@ export async function joinQuick(onLock) {
   return new Promise(resolve => {
     let joined = false;
     let pending;
-    const timeout = setTimeout(() => { port.disconnect(); resolve(); }, 500);
+    // A background tab may need more than one scheduler tick to wake up.
+    // With no host, onDisconnect still returns to normal unlock immediately.
+    const timeout = setTimeout(() => { port.disconnect(); resolve(); }, 3000);
     port.onDisconnect.addListener(() => {
       // No listener is the usual case when the sync tab is closed.
       void runtime.lastError;

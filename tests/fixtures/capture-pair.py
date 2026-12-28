@@ -189,6 +189,20 @@ def quick_saves():
         owner.click("#quickToggle")
         expect(owner.locator("#quickToggle")).to_have_attribute("aria-pressed", "true")
         popup = ctx.new_page()
+        if action == 'off':
+            # Delay one real port's ready event to model a busy background tab.
+            popup.add_init_script("""(() => {
+              const connect = chrome.runtime.connect.bind(chrome.runtime);
+              chrome.runtime.connect = options => {
+                const port = connect(options);
+                const listen = port.onMessage.addListener.bind(port.onMessage);
+                port.onMessage.addListener = fn => listen(message => {
+                  if (message.type !== 'ready') return fn(message);
+                  setTimeout(() => { window.delayed = true; fn(message); }, 800);
+                });
+                return port;
+              };
+            })()""")
         popup.goto(origin)
         expect(popup.locator("#deskTitle")).to_have_text("Quick capture")
         expect(popup.locator("#save")).to_have_text("Save on this device")
@@ -196,6 +210,7 @@ def quick_saves():
             owner.clock.fast_forward(121000)
             expect(owner.locator("#enter")).to_have_text("Unlock")
         elif action == 'off':
+            assert popup.evaluate("window.delayed")
             owner.click("#quickToggle")
         else:
             owner.close()
