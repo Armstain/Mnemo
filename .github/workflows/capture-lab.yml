@@ -39,6 +39,10 @@ jobs:
       - run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-smoke.py
       - name: Pair the built popup with the Android SQLite adapter using synthetic Drive responses
         run: BRAVE="$(command -v brave-browser)" CAPTURE_FILE=chromium,brave,firefox CAPTURE_LAB=1 npx vitest run tests/sync-pilot.test.ts -t 'pairs the built capture UI'
+      - name: Check both themes at 320px using a test-only accessibility scanner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/scanner" --ignore-scripts --no-audit --no-fund axe-core@4.10.3
+          AXE_PATH="$RUNNER_TEMP/scanner/node_modules/axe-core/axe.min.js" python3 tests/fixtures/capture-accessibility.py
       - name: Check local encrypted backups and recovery in installed browsers
         run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-backup.py
       - uses: actions/upload-artifact@v4

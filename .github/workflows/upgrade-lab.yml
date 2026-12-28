@@ -1,0 +1,60 @@
+name: Sync Lab upgrade
+on:
+  push:
+    branches: [codex/mnemo-sync-phase5]
+    paths: [.github/workflows/upgrade-lab.yml, scripts/upgrade-lab.py]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select the latest lab binaries built on the two test branches
+        id: builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for branch in phase4-5 phase5; do
+            run_id=$(gh run list --workflow build-apk.yml --branch "codex/mnemo-sync-$branch" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+            [[ "$run_id" =~ ^[0-9]+$ ]]
+            echo "$branch=$run_id" >> "$GITHUB_OUTPUT"
+            gh run view "$run_id" --json headSha,headBranch,url
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.builds.outputs['phase4-5'] }}
+          name: emulator-only.apk
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.builds.outputs.phase5 }}
+          name: emulator-only.apk
+          path: beta
+      - name: Verify both lab identities
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          for apk in old/*.apk beta/*.apk; do
+            "$tools/aapt" dump badging "$apk" > /tmp/manifest
+            grep -F "package: name='com.mnemo.app.syncprobe'" /tmp/manifest
+            "$tools/apksigner" verify --print-certs "$apk" > /tmp/signature
+            grep -F 'certificate SHA-1 digest: 5e8f16062ea3cd2c4a0d547876baa6f38cabf625' /tmp/signature
+          done
+      - name: Boot disposable Google APIs emulator
+        run: bash scripts/boot-lab-emulator.sh
+      - name: Verify offline upgrade without clearing user data
+        run: python3 -u scripts/upgrade-lab.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-upgrade-evidence
+          path: evidence/
+          retention-days: 3

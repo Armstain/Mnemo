@@ -658,3 +658,22 @@ it('restores an old local backup without publishing a deleted thread on reconnec
   expect((await peer(code)).replica.view().records).toEqual([]);
   expect((await pilotStatus())?.review).toBeGreaterThan(0);
 });
+
+if (process.env.CAPTURE_PREVIOUS) {
+  it('upgrades an offline browser without exposing local notes or dropping a pending capture', async () => {
+    const code = await setup();
+    await syncNow(server.session);
+    const raw = execFileSync('python3', ['tests/fixtures/capture-upgrade.py'], {
+      encoding: 'utf8', timeout: 120000, input: JSON.stringify({ phone: await phoneFile(), code }),
+    });
+    const changes = await previewFile(raw);
+    expect(changes.added).toBe(1);
+    await changes.apply!();
+    await syncNow(server.session);
+    expect((await previewFile(raw)).apply).toBeUndefined();
+    const records = (await peer(code)).replica.view().records;
+    expect(records).toHaveLength(3);
+    expect(JSON.stringify(records)).toContain('Offline during upgrade · পড়ি');
+    expect(JSON.stringify(records)).not.toContain('Local-only draft');
+  }, 135000);
+}

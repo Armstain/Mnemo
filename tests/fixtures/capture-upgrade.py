@@ -1,0 +1,83 @@
+"""Exercise the previous and current unpacked Chromium builds in the same disposable profile."""
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+
+payload = json.load(sys.stdin)
+origin = 'chrome-extension://lodjlaigpeklkbiamkminfhignogkcnf/index.html'
+password = 'temporary upgrade test passphrase'
+local_note = 'Local-only draft · বই'
+paired_note = 'Offline during upgrade · পড়ি'
+options = {'executable_path': os.environ['BRAVE']} if os.environ.get('BRAVE') else {'channel': 'chromium'}
+
+
+def create(page, sync):
+    page.goto(origin + ('?pair#sync' if sync else ''))
+    if sync:
+        page.set_input_files('#pairFile', {'name': 'phone.json', 'mimeType': 'application/json',
+                                            'buffer': payload['phone'].encode()})
+        page.fill('#code', payload['code'])
+    page.fill('#password', password)
+    page.fill('#repeat', password)
+    page.press('#repeat', 'Enter')
+    if sync:
+        expect(page.locator('#threads button')).to_have_text('Private course')
+        page.goto(origin)
+        page.fill('#password', password)
+        page.press('#password', 'Enter')
+        page.select_option('#thread', 'thread')
+    page.fill('#note', paired_note if sync else local_note)
+    page.click('#save')
+    expect(page.locator('#status')).to_contain_text('Saved here' if sync else 'Saved in this browser')
+
+
+with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
+    folder = Path(tmp) / 'unpacked'
+    traffic = []
+    for old in [True, False]:
+        source = Path(os.environ['CAPTURE_PREVIOUS']) if old else Path('dist/capture/chromium')
+        if folder.exists():
+            shutil.rmtree(folder)
+        shutil.copytree(source, folder)
+        manifest = json.loads((folder / 'manifest.json').read_text())
+        assert manifest['version'] == ('0.4.5' if old else '0.5.0')
+        ctx = runner.chromium.launch_persistent_context(str(Path(tmp) / 'profile'), offline=True,
+            headless=True, **options, args=['--disable-extensions-except=' + str(folder),
+                                           '--load-extension=' + str(folder)])
+        ctx.on('request', lambda r: traffic.append(r.url) if r.url.startswith('http') else None)
+        try:
+            page = ctx.new_page()
+            page.set_default_timeout(15000)
+            if old:
+                create(page, False)
+                create(page, True)
+                expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+                continue
+            page.goto(origin)
+            expect(page.locator('#heading')).to_have_text('Unlock phone sync')
+            page.click('#local')
+            page.fill('#password', password)
+            page.press('#password', 'Enter')
+            page.click('#threads button')
+            expect(page.locator('#reader')).to_contain_text(local_note)
+            expect(page.locator('#backup')).to_be_visible()
+            page.goto(origin + '?view#sync')
+            page.fill('#password', password)
+            page.press('#password', 'Enter')
+            expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+            expect(page.locator('#backup')).to_be_hidden()
+            page.click('#threads button')
+            expect(page.locator('#reader')).to_contain_text(paired_note)
+            expect(page.locator('body')).not_to_contain_text(local_note)
+            with page.expect_download() as download:
+                page.click('#send')
+            reply = download.value.path().read_text()
+            assert not ctx.service_workers and not traffic
+        finally:
+            ctx.close()
+print(reply)

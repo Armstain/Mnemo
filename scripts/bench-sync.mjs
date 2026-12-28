@@ -1,4 +1,4 @@
-// Run with node --expose-gc scripts/bench-sync.mjs. Synthetic text only.
+// Run with node --expose-gc scripts/bench-sync.mjs [note-count]. Synthetic text only.
 import { createServer } from 'vite';
 import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -15,7 +15,8 @@ try {
   const { FakeProvider, MemoryJournal } = await load('fake-provider');
   const vault = { id: 'bench', epoch: 1, key: new Uint8Array(randomBytes(32)) };
   const records = [];
-  const count = 2500;
+  const count = Number(process.argv[2] ?? 2500);
+  assert(Number.isInteger(count) && count >= 0 && count <= 10000, 'Choose 0–10,000 notes');
   for (let i = 0; i < count; i++) {
     const base = { createdAt: i, updatedAt: i };
     const threadId = 'thread-' + Math.floor(i / 5);
@@ -50,11 +51,14 @@ try {
       const r = await Replica.open(vault, 'new', journal);
       await r.sync(drive);
       const before = r.view().records.length;
-      await r.save([{kind:'put',record:{...records[0],data:{...records[0].data,title:'Edited'}}}]);
+      const record = records[0] ?? { version: 1, entity: 'thread', data: { id: 'first',
+        createdAt: 0, updatedAt: 0, tags: [], category: 'study', status: 'active' } };
+      await r.save([{kind:'put',record:{...record,data:{...record.data,title:'Edited'}}}]);
       const server = new FakeProvider(vault, 128);
       server.deliver(...packets);
       await r.sync(server);
-      assert.equal(r.view().records.length, before);
+      assert.equal(r.view().records.length, Math.max(1, before));
+      assert.equal(r.pending, 0);
     }],
   ]) {
     await work();

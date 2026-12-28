@@ -1,0 +1,31 @@
+"""CI only. Install the last two Sync Lab emulator builds with a synthetic notebook."""
+import os
+from pathlib import Path
+import runpy
+import subprocess
+
+assert os.getenv('GITHUB_ACTIONS') == 'true'
+assert subprocess.check_output(['adb', 'shell', 'getprop', 'ro.kernel.qemu']).strip() == b'1'
+
+
+def adb(*args):
+    subprocess.run(['adb', *map(str, args)], check=True, timeout=100)
+
+
+adb('shell', 'input', 'keyevent', 82)
+for name in ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']:
+    adb('shell', 'settings', 'put', 'global', name, 0)
+adb('shell', 'svc', 'wifi', 'disable')
+adb('shell', 'svc', 'data', 'disable')
+adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable')
+adb('install', '--no-streaming', next(Path('old').glob('*.apk')))
+smoke = runpy.run_path('scripts/drive-pilot-smoke.py')
+print('Upgrading the installed app with its existing notebook')
+adb('install', '-r', '--no-streaming', next(Path('beta').glob('*.apk')))
+smoke['launch']()
+smoke['find']('StudyPilot')
+smoke['shot']('after-upgrade')
+assert smoke['shell']('settings', 'get', 'global', 'airplane_mode_on').strip() == '1'
+smoke['launch']()
+smoke['find']('StudyPilot')
+print('PASS offline note survived the upgrade and another force-stop')
