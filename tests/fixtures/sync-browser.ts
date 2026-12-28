@@ -1,4 +1,4 @@
-import { encryptedJournal } from '../../packages/sync-core/checkpoint';
+import { captureJournal } from '../../extensions/capture/journal';
 import { FakeProvider } from '../../packages/sync-core/fake-provider';
 import { indexedDBSlot } from '../../packages/sync-core/indexeddb-slot';
 import { Replica } from '../../packages/sync-core/replica';
@@ -19,7 +19,7 @@ export async function exchange(input: BrowserInput & { restart: boolean }) {
   for (const p of input.packets) server.deliver({ id: p.id, bytes: Uint8Array.from(p.bytes) });
   const slot = await indexedDBSlot('slot');
   try {
-    const replica = await Replica.open(vault, 'browser', encryptedJournal(slot, vault, 'browser'));
+    const replica = await Replica.open(vault, 'browser', captureJournal(slot, vault, 'browser'));
     if (input.restart) {
       if (replica.pending !== 1) throw Error('Missing pending save after browser restart');
       await replica.sync(server);
@@ -35,8 +35,14 @@ export async function exchange(input: BrowserInput & { restart: boolean }) {
       entity: 'entry', version: 1, data: { id: 'browser-quote', threadId: thread.data.id,
         source: 'share', createdAt: 2, updatedAt: 2, blocks: [{ id: 'quote', kind: 'text', markdown: 'বই পড়ি' }] },
     } }]);
-    const stored = (await slot.load())!;
-    if (new TextDecoder().decode(stored.bytes).includes('Read chapter two')) throw Error('Plaintext in IndexedDB');
+    const { head, bodies } = await slot.snapshot();
+    if (head?.layout !== 'indexed' || bodies.length !== 2) throw Error('Missing encrypted rows');
+    for (const data of [head.bytes, ...bodies]) {
+      const text = new TextDecoder().decode(data);
+      if (['Read chapter two', 'বই পড়ি', 'Private reading list'].some(value => text.includes(value))) {
+        throw Error('Plaintext in IndexedDB');
+      }
+    }
     if (replica.pending !== 1 || server.attempts.length) throw Error('Unexpected offline queue');
   } finally { slot.close(); }
 }

@@ -17,6 +17,9 @@ firefox = bool(os.getenv("TEST_FIREFOX_CALLBACK"))
 root = Path("dist/capture", "firefox" if firefox else "chromium").resolve()
 profile_pass = "disposable test passphrase"
 requests = []
+account = payload["account"]
+failure = None
+attempts = []
 origin = "http://localhost/index.html"
 
 
@@ -39,7 +42,10 @@ def route(handler):
     requests.append(url.path)
     assert req.headers.get("authorization") == "Bearer synthetic-grant"
     if url.path == "/drive/v3/about":
-        data = {"user": {"permissionId": payload["account"]}}
+        if failure == "revoked":
+            handler.fulfill(status=401, headers=headers)
+            return
+        data = {"user": {"permissionId": account}}
     elif url.path == "/drive/v3/changes/startPageToken":
         data = {"startPageToken": str(len(files))}
     elif url.path == "/drive/v3/changes":
@@ -62,8 +68,16 @@ def route(handler):
         assert meta["parents"] == ["appDataFolder"]
         value = parts[2].split("\r\n\r\n")[1].strip()
         assert "Browser thought" not in value
+        attempts.append((meta["name"], value))
+        if failure == "quota":
+            error = {"error": {"errors": [{"reason": "storageQuotaExceeded"}], "message": "private fixture detail"}}
+            handler.fulfill(status=403, body=json.dumps(error), headers=headers, content_type="application/json")
+            return
         file_id = "browser_" + str(len(files))
         files.append({"id": file_id, "name": meta["name"], "body": value})
+        if failure == "lost-receipt":
+            handler.abort("connectionfailed")
+            return
         data = {"id": file_id}
     else:
         item = next(f for f in files if url.path == "/drive/v3/files/" + f["id"])
@@ -105,9 +119,10 @@ def start():
 
 
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
+    expect.set_options(timeout=25000)
     ctx = start()
     page = ctx.new_page()
-    page.set_default_timeout(12000)
+    page.set_default_timeout(25000)
     page.goto(origin + "#sync")
     page.click("#connect")
     page.fill("#code", payload["code"])
@@ -122,7 +137,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
 
     ctx = start()
     page = ctx.new_page()
-    page.set_default_timeout(12000)
+    page.set_default_timeout(25000)
     page.goto(origin)
     page.fill("#password", profile_pass)
     page.click("#enter")
@@ -141,16 +156,51 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     assert len(requests) == count
     ctx.close()
 
-    ctx = start()
-    page = ctx.new_page()
-    page.set_default_timeout(12000)
-    page.goto(origin + "#sync")
-    page.fill("#password", profile_pass)
-    page.click("#enter")
-    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    def reopen_queue():
+        context = start()
+        tab = context.new_page()
+        tab.goto(origin + "#sync")
+        tab.fill("#password", profile_pass)
+        tab.click("#enter")
+        expect(tab.locator("#summary")).to_contain_text("1 batch waiting")
+        return context, tab
+
+    ctx, page = reopen_queue()
+    account = "unrelated-account"
     page.click("#transfer")
-    expect(page.locator("#status")).to_contain_text("exchange verified")
-    expect(page.locator("#summary")).to_contain_text("0 batches waiting")
-    assert requests.count("/upload/drive/v3/files") == 1
+    expect(page.locator("#status")).to_contain_text("Different Google account")
+    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    assert requests[count:] == ["/drive/v3/about"]
+    account = payload["account"]
+    failure = "revoked"
+    page.click("#transfer")
+    expect(page.locator("#status")).to_contain_text("Drive access is unavailable")
+    assert requests[count:] == ["/drive/v3/about"] * 2
+    failure = "quota"
+    page.click("#transfer")
+    expect(page.locator("#status")).to_contain_text("Google Drive is full")
+    expect(page.locator("body")).not_to_contain_text("private fixture detail")
+    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    assert len(attempts) == 1
+    ctx.close()
+
+    # Drive got the retry, but the response never reached the browser.
+    failure = "lost-receipt"
+    ctx, page = reopen_queue()
+    page.click("#transfer")
+    expect(page.locator("#status")).to_contain_text("reach Drive")
+    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    ctx.close()
+
+    failure = None
+    ctx, page = reopen_queue()
+    for _ in range(2):
+        page.click("#transfer")
+        expect(page.locator("#status")).to_contain_text("exchange verified")
+        expect(page.locator("#status")).to_contain_text("0 upload attempts")
+        expect(page.locator("#summary")).to_contain_text("0 batches waiting")
+        expect(page.locator("#transfer")).to_be_enabled()
+    assert len(attempts) == 2
     ctx.close()
     print(json.dumps(files))

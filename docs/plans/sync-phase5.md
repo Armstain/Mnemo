@@ -4,9 +4,11 @@ Use disposable notes in **Mnemo Sync Lab** and **Mnemo Capture Lab**. Keep the o
 
 ## Install or update
 
-1. Back up any lab notes and keep the vault recovery code private. Install the **ARM64** build from [Build APK](https://github.com/Armstain/Mnemo/actions/runs/52228064879) over the previous Sync Lab. Its package is `com.mnemo.app.syncprobe`. If Android asks to remove an app, cancel and check the package and certificate first. Never install the emulator build on a phone.
-2. Get the matching [Capture Lab ZIPs](https://github.com/Armstain/Mnemo/actions/runs/52228059501). In Brave, extract the Chromium ZIP to a permanent folder. Open `brave://extensions`, enable developer mode and choose **Load unpacked**. For an existing Phase 4.5 install replace the files in its original folder and choose **Reload**. Removing the extension or clearing its browser profile can erase local notes. The old Phase 0 sample extension uses the same ID. Give that experiment its own profile.
+1. Back up any lab notes and keep the vault recovery code private. Install the **ARM64** build from [Build APK](https://github.com/Armstain/Mnemo/actions/runs/52232154922) over the previous Sync Lab. Its package is `com.mnemo.app.syncprobe`. If Android asks to remove an app, cancel and check the package and certificate first. Never install the emulator build on a phone.
+2. Get the matching [Capture Lab ZIPs](https://github.com/Armstain/Mnemo/actions/runs/52232149504). In Brave, extract the Chromium ZIP to a permanent folder. Open `brave://extensions`, enable developer mode and choose **Load unpacked**. For an existing Phase 4.5 or Phase 5 Capture Lab install, replace the files in its original folder and choose **Reload**. Removing the extension or clearing its browser profile can erase local notes. The old Phase 0 sample extension uses the same ID. Give that experiment its own profile.
 3. Firefox users can load the Firefox ZIP under `about:debugging#/runtime/this-firefox` as a temporary add-on. It can disappear on restart. Use encrypted file exchange. Direct Firefox sign-in needs a registered callback and a configured build.
+
+**Before upgrading Capture Lab to 0.5.1**, export the local notebook as a `.mnemo-local` file from 0.5.0 and keep the passphrase separately. For a paired notebook, sync or download the pending encrypted browser file first. Close all extension tabs before reloading. The first successful journal write upgrades storage. An old version cannot open that updated profile. To rehearse a rollback, restore the encrypted local backup into a separate empty profile. Keep the upgraded profile intact.
 
 ## First live test
 
@@ -33,10 +35,33 @@ Use disposable notes in **Mnemo Sync Lab** and **Mnemo Capture Lab**. Keep the o
 
 - Run `npm ci`, `npm run check` and `npm run sync:capture`. The extension packages use browser-native APIs and bundled code. The browser fixtures need Python Playwright with Chromium and Firefox installed.
 - Run `BRAVE=/path/to/brave python3 tests/fixtures/capture-backup.py` and `BRAVE=/path/to/brave python3 tests/fixtures/capture-resource.py`. Measure local submit-to-confirmation with a renderer clock. Sample JavaScript heap after garbage collection. Neither figure measures phone battery drain.
-- Set `CAPTURE_PREVIOUS` to the absolute path of a trusted, unpacked Phase 4.5 Chromium build and run `npx vitest run tests/sync-pilot.test.ts -t 'upgrades an offline'`. Optionally set `BRAVE` for a second run. Both profiles are temporary. Simulated Drive responses use fresh synthetic keys.
+- Set `CAPTURE_PREVIOUS` to the absolute path of a trusted, unpacked 0.5.0 Chromium build and run `npx vitest run tests/sync-pilot.test.ts -t 'upgrades an offline'`. Optionally set `BRAVE` for a second run. Both profiles are temporary. Simulated Drive responses use fresh synthetic keys.
 - Run `AXE_PATH=/path/to/axe.min.js python3 tests/fixtures/capture-accessibility.py` using axe-core 4.10.3. The scanner runs on the test page only. It never ships with the extension.
 - Run `node --expose-gc scripts/bench-sync.mjs 10000` with counts 0, 100, 1000 and 10000. This measures the core with synthetic fixtures and a fake provider. It bypasses the installed lab limits. Large histories still require full replay on unlock.
-- The upgrade workflow uses two existing test APK artifacts on a disposable Android emulator. It verifies the package and development signing identity before installing either build. Both branch artifacts must still be available.
+- The upgrade workflow uses two existing test APK artifacts on a disposable Android emulator. It verifies the package and development signing identity before installing either build. Both Phase 5 artifacts must still be available.
+
+## Capture Lab 0.5.1 measurements
+
+The [paired benchmark](https://github.com/Armstain/Mnemo/actions/runs/52232149504) compared 0.5.0 (`2d95682`) with 0.5.1 (`72aa72e`) on one GitHub Actions runner. Each build ran three times in alternating order, with 100 short bilingual notes per fresh Chromium profile. The table shows medians across those three runs. Save time runs from form submission to confirmation after the IndexedDB commit.
+
+| Metric | 0.5.0 | 0.5.1 |
+| --- | ---: | ---: |
+| 95th percentile save time | 22.1 ms | 17.6 ms |
+| Encrypted payload submitted to IndexedDB over 100 saves | 8,426,120 bytes | 868,709 bytes |
+| JavaScript heap after garbage collection at 100 notes | 2.78 MiB | 2.73 MiB |
+| HTTP requests during local capture | 0 | 0 |
+| Registered background workers | 0 | 0 |
+
+Each commit now adds only new encrypted packets and replaces a small encrypted index. Fresh inserts skip full replay. Reopening still verifies and replays the encrypted history. Payload counts exclude database internals and filesystem overhead. This test cannot measure device battery use. The runner differs from the first owner build measurements below.
+
+A synthetic core rerun on Node 24 at 0, 100, 1,000 and 10,000 notes passed. The largest fixture took 2.60 seconds to import, edit and verify a receipt and showed 207.6 MiB of additional heap. Keep the beta limits in place.
+
+### Recovery and compatibility checks
+
+- The installed Chromium test interrupts migration before the encrypted index commits. The old profile must reopen intact and the retry must preserve the original note. A second test advances the idle clock, fills the encrypted history, checks the rejected draft and restores the exported history in 0.5.0. Set `CAPTURE_PREVIOUS` as above and run `python3 tests/fixtures/capture-lifecycle.py`.
+- The browser pairing fixture simulates the wrong account, revoked access, a full Drive and a lost upload response. Reopening and resyncing must reconcile the existing encrypted packet without a duplicate. The server and grants in these checks are simulated.
+- A temporary Firefox probe reported `https://545cc8bf539c8191768fc4cb50e0853f17ca93b1.extensions.allizom.org/` for the lab ID. Direct sign-in requires registering this exact URI on a Web OAuth client in the same project and building with its public `MNEMO_FIREFOX_CLIENT_ID`. The downloadable Firefox ZIP supports local use and encrypted files only.
+- Before expanding the beta, run the live test above on the phone and Brave. Check TalkBack, keyboard navigation, battery use during a normal day, actual Drive usage and delivery time. Use a dedicated test account for capacity checks. Avoid filling a personal Drive.
 
 ## First owner build measurements
 

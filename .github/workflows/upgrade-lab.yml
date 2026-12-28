@@ -9,33 +9,45 @@ permissions:
 jobs:
   upgrade:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Select the latest lab binaries built on the two test branches
+      - name: Select the two latest Phase 5 APK builds
         id: builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for branch in phase4-5 phase5; do
-            run_id=$(gh run list --workflow build-apk.yml --branch "codex/mnemo-sync-$branch" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+          mapfile -t runs < <(gh run list --workflow build-apk.yml --branch codex/mnemo-sync-phase5 --event workflow_dispatch --limit 2 --json databaseId --jq '.[].databaseId')
+          for run_id in "${runs[@]}"; do
             [[ "$run_id" =~ ^[0-9]+$ ]]
-            echo "$branch=$run_id" >> "$GITHUB_OUTPUT"
             gh run view "$run_id" --json headSha,headBranch,url
           done
+          # The APK workflow can still be running its native build or emulator check.
+          for attempt in {1..30}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/${runs[0]}/artifacts" --jq '.artifacts[].name' | grep -Fx 'emulator-only.apk'; then
+              break
+            fi
+            if [[ "$(gh run view "${runs[0]}" --json status --jq .status)" == completed ]]; then
+              echo "The latest build finished without an emulator APK"
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "old=${runs[1]}" >> "$GITHUB_OUTPUT"
+          echo "beta=${runs[0]}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ steps.builds.outputs['phase4-5'] }}
+          run-id: ${{ steps.builds.outputs.old }}
           name: emulator-only.apk
           path: old
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ steps.builds.outputs.phase5 }}
+          run-id: ${{ steps.builds.outputs.beta }}
           name: emulator-only.apk
           path: beta
       - name: Verify both lab identities

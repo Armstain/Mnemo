@@ -431,7 +431,7 @@ if (process.env.CAPTURE_LAB === '1') {
     const code = await setup();
     await syncNow(server.session);
     const files = JSON.parse(execFileSync('python3', ['tests/fixtures/capture-pair.py'], {
-      encoding: 'utf8', timeout: 100000,
+      encoding: 'utf8', timeout: 180000,
       input: JSON.stringify({ account: server.options.account, code, files: server.files }),
     }));
     expect(files).toHaveLength(3);
@@ -446,7 +446,7 @@ if (process.env.CAPTURE_LAB === '1') {
       { kind: 'text', markdown: 'Browser thought' },
       { kind: 'link', url: 'https://example.org/article' },
     ]);
-  }, 110000);
+  }, 190000);
 }
 
 it('persists the feed cursor, avoids idle scans and rescans once on expiry', async () => {

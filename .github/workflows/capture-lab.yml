@@ -85,6 +85,12 @@ jobs:
           mv previous "$RUNNER_TEMP/previous"
       - name: Check interrupted IndexedDB migration and offline delivery
         run: CAPTURE_PREVIOUS="$RUNNER_TEMP/previous/dist/capture/chromium" npx vitest run tests/sync-pilot.test.ts -t 'upgrades an offline'
+      - name: Verify idle lock, full history, portable recovery and encrypted restart
+        run: |
+          CAPTURE_PREVIOUS="$RUNNER_TEMP/previous/dist/capture/chromium" python3 tests/fixtures/capture-lifecycle.py
+          export CHROMIUM="$(python3 -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          test -x "$CHROMIUM"
+          npx vitest run --maxWorkers 1 tests/sync-pilot.test.ts tests/sync-journal.test.ts -t 'across process restarts|unlocks the phone envelope'
       - name: Compare three runs per build on the same Chromium runner
         run: |
           for build in previous current current previous previous current; do
