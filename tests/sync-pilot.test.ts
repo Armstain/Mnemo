@@ -38,7 +38,7 @@ const json = (value: unknown) => new Response(JSON.stringify(value));
 function drive() {
   const files: { name: string; id: string; body: string }[] = [];
   const snapshots = new Map<string, Map<string,string>>();
-  const options = { lists: 0, feed: 0, expire: false, invalid: false, checksums: true, reads: 0, account: '12345678', status: 0, offline: false, timeout: false, incomplete: false };
+  const options = { lists: 0, feed: 0, paginate: false, failSecond: false, expire: false, invalid: false, checksums: true, reads: 0, account: '12345678', status: 0, offline: false, timeout: false, incomplete: false };
   const transport: typeof fetch = async (input, init) => {
     if (options.offline) throw Error('offline');
     if (options.status) return new Response(null, { status: options.status, headers: { 'Retry-After': '30' } });
@@ -62,12 +62,16 @@ function drive() {
         return new Response(null, { status: 410 });
       }
       if (options.invalid) return json({ changes: [] });
-      const previous = snapshots.get(params.get('pageToken')!)!;
+      const token = params.get('pageToken')!;
+      const second = token.startsWith('second+');
+      if (second && options.failSecond) return new Response(null, { status: 503 });
+      const previous = snapshots.get(second ? token.slice(7) : token)!;
       const changes: unknown[] = files.filter(f => previous.get(f.id) !== f.name + f.body)
         .map(f => ({ fileId: f.id, file: { id: f.id, name: f.name, size: String(f.body.length),
           sha256Checksum: createHash('sha256').update(f.body).digest('hex') } }));
       for (const id of previous.keys()) if (!files.some(f => f.id === id)) changes.push({ fileId: id, removed: true });
-      return json({ changes, newStartPageToken: snapshot() });
+      if (options.paginate && !second) return json({ changes: changes.slice(0, 1), nextPageToken: 'second+' + token });
+      return json({ changes: second ? changes.slice(1) : changes, newStartPageToken: snapshot() });
     }
     if (url.pathname === '/drive/v3/files') {
       expect(params.get('spaces')).toBe('appDataFolder');
@@ -565,3 +569,33 @@ if (process.env.CAPTURE_FILE) {
     expect((await peer(code)).replica.view().conflicts).toEqual([]);
   }, 70000);
 }
+
+it('retries a partially read change feed from its original position and refreshes after a day', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const { replica, provider } = await peer(code);
+  const thread = replica.view().records.find(r => r.entity === 'thread')!;
+  for (const title of ['First edit', 'Final edit']) {
+    thread.data.title = title;
+    await replica.save([{ kind: 'put', record: thread }]);
+  }
+  await replica.sync(provider);
+  const { options } = server;
+  options.paginate = options.failSecond = true;
+  options.reads = options.feed = options.lists = 0;
+  const revision = () => db.prepare('SELECT revision FROM sync_journals').get()?.revision;
+  const before = revision();
+  await expect(syncNow(server.session)).rejects.toThrow('busy');
+  expect(revision()).toBe(before);
+  expect(options).toMatchObject({ feed: 2, reads: 0, lists: 0 });
+  options.failSecond = false;
+  const update = await syncNow(server.session);
+  await update.apply!();
+  expect(options).toMatchObject({ feed: 4, reads: 2, lists: 0 });
+  expect((await notebook.getAllItems())[0].title).toBe('Final edit');
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86400001);
+  try {
+    await syncNow(server.session);
+    expect(options).toMatchObject({ lists: 1, reads: 2 });
+  } finally { clock.mockRestore(); }
+});
