@@ -7,7 +7,6 @@ import { captureJournal, portableCheckpoint } from './journal';
 import { Replica, type Checkpoint, type Edit } from '../../packages/sync-core/replica';
 import { choose } from '../../packages/sync-core/review';
 import { exportTransfer, readTransfer, type Connection } from '../../packages/sync-core/transfer';
-import { recoverVault } from '../../packages/sync-core/vault';
 import type { NotebookRecord } from '../../packages/sync-core/notebook';
 
 type Mode = 'local' | 'paired';
@@ -71,11 +70,9 @@ export async function pairing(session: DriveSession) {
   return {
     label: account.label,
     async finish(code: string, passphrase: string) {
-      let vault;
-      try { vault = recoverVault(header, account.id, code); }
-      catch { throw new PilotError('Check the 32-character recovery code and Google account.'); }
-      await session.verify(account.id, header);
-      return prepare('paired', passphrase, vault, { header, account: account.id });
+      const match = await session.openWithCode(account.id, header, code);
+      await session.verify(account.id, match.header);
+      return prepare('paired', passphrase, match.vault, { header: match.header, account: account.id });
     },
   };
 }

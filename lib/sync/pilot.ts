@@ -1,6 +1,9 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
+import { authenticateAsync } from 'expo-local-authentication';
+import { Platform } from 'react-native';
+import { requireNativeModule } from 'expo';
 import { bytesToHex, hexToBytes } from '@noble/ciphers/utils.js';
 import { pilotTransaction } from '@/lib/db';
 import { randomId, type Packet, type Vault } from '@/packages/sync-core/batch';
@@ -18,6 +21,11 @@ import { changesFor, project, toRows, type Rows } from './projection';
 
 const random = (n: number) => Crypto.getRandomValues(new Uint8Array(n));
 const secret = (device: string) => 'mnemo.sync.v1.' + device;
+const recoverySecret = (device: string) => 'mnemo.recovery.v1.' + device;
+async function forgetSecrets(device: string) {
+  await Promise.all([secret(device), recoverySecret(device)].map(key => SecureStore.deleteItemAsync(key)));
+}
+
 type Profile = {
   device: string; account: string; header: string; paused: number; dirty: number; last: number;
 };
@@ -101,6 +109,37 @@ export function pausePilot(paused: boolean) {
   });
 }
 
+// Only the explicit reveal action reads this entry. No device prompt or
+// recovery code is needed by background saves, status checks or sync.
+export async function viewRecoveryCode() {
+  const before = await pilotTransaction(db => profile(db));
+  if (!before) throw new PilotError('Connect this phone before viewing its recovery code.');
+  if (Platform.OS === 'android' && Number(Platform.Version) < 30) {
+    const prompt = requireNativeModule<{ confirmScreenLock(): Promise<boolean> }>('MnemoProbe');
+    if (!await prompt.confirmScreenLock()) throw new PilotError('Confirm your phone screen lock to view the recovery code.');
+  } else {
+    const auth = await authenticateAsync({
+      promptMessage: 'View Mnemo recovery code',
+      biometricsSecurityLevel: 'strong',
+      disableDeviceFallback: false,
+    }).catch(() => null);
+    if (!auth?.success) {
+      if (auth?.error === 'not_enrolled') throw new PilotError('Set up a phone screen lock to view the recovery code.');
+      throw new PilotError('Authentication did not finish. The code stays hidden.');
+    }
+  }
+  return pilotTransaction(async db => {
+    const current = await profile(db);
+    if (!current || current.device !== before.device || current.header !== before.header ||
+        current.account !== before.account) throw stale();
+    const code = await SecureStore.getItemAsync(recoverySecret(current.device));
+    if (!code) throw new PilotError('No recovery code was saved by the earlier app. Stay connected and export an encrypted backup before disconnecting.');
+    try { recoverVault(parseEnvelope(current.header), current.account, code); }
+    catch { throw new PilotError('This saved code could not be verified. Stay connected and back up your notes.'); }
+    return code;
+  });
+}
+
 export async function disconnectPilot() {
   const device = await pilotTransaction(async db => {
     const p = await profile(db);
@@ -109,7 +148,7 @@ export async function disconnectPilot() {
     await db.execAsync('DELETE FROM pilot_profile; DELETE FROM vault_state; DELETE FROM pending_ops;');
     return p.device;
   });
-  if (device) await SecureStore.deleteItemAsync(secret(device));
+  if (device) await forgetSecrets(device);
 }
 
 function memory(initial?: Checkpoint) {
@@ -156,23 +195,28 @@ function preview(rows: Rows, replica: Replica) {
 export async function inspectDrive(session: DriveSession) {
   const account = await session.account();
   const remote = await session.header();
-  let fresh: ReturnType<typeof createVault> | undefined;
-  try { fresh = remote ? undefined : createVault(account.id, random); }
-  catch { throw new PilotError('This phone could not create a recovery code. No data was uploaded. (D13)'); }
+  function makeSetup(separate: boolean) {
+    let fresh: ReturnType<typeof createVault> | undefined;
+    try { fresh = !remote || separate ? createVault(account.id, random) : undefined; }
+    catch { throw new PilotError('This phone could not create a recovery code. No data was uploaded. (D13)'); }
+    return {
+      account, separate, code: fresh?.code,
+      async prepare(input: string) {
+        if (fresh && normalizeCode(input) !== fresh.code.slice(-8)) throw new PilotError('Check the last eight characters.');
+        const code = fresh?.code ?? normalizeCode(input);
+        const { header, vault } = fresh ?? await session.openWithCode(account.id, remote!, code);
+        return prepareSetup(session, account, header, vault, code, !!fresh, separate ? remote : undefined);
+      },
+    };
+  }
   return {
-    account, code: fresh?.code,
-    async prepare(input: string) {
-      if (fresh && normalizeCode(input) !== fresh.code.slice(-8)) throw new PilotError('Check the last eight characters.');
-      const header = remote ?? fresh!.header;
-      let vault: Vault;
-      try { vault = recoverVault(header, account.id, fresh?.code ?? input); }
-      catch { throw new PilotError('Check your recovery code and Google account. Nothing has been imported.'); }
-      return prepareSetup(session, account, header, vault, !!fresh);
-    },
+    ...makeSetup(false),
+    startFresh: remote ? () => makeSetup(true) : undefined,
   };
 }
 
-async function prepareSetup(session: DriveSession, account: Account, header: Envelope, vault: Vault, fresh: boolean) {
+async function prepareSetup(session: DriveSession, account: Account, header: Envelope, vault: Vault,
+  code: string, fresh: boolean, original?: Envelope) {
   const rows = await pilotTransaction(async (db, read) => {
     if (await profile(db)) throw stale();
     return read();
@@ -213,8 +257,12 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
         await pilotTransaction(async (db, read) => {
           if (await profile(db) || JSON.stringify(await read()) !== JSON.stringify(rows)) throw stale();
         });
-        await session.verify(account.id, header, fresh);
+        // Save both secrets before publishing any new header. Failed setup
+        // leaves the old vault and notebook untouched. Retries use the same IDs.
         await SecureStore.setItemAsync(secret(device), bytesToHex(vault.key));
+        await SecureStore.setItemAsync(recoverySecret(device), code);
+        if (original) await session.createSeparateVault(account.id, original, header);
+        else await session.verify(account.id, header, fresh);
         await pilotTransaction(async (db, read, apply) => {
           if (await profile(db) || JSON.stringify(await read()) !== JSON.stringify(rows)) throw stale();
           await db.runAsync('INSERT INTO pilot_profile(slot,device,account,header) VALUES(1,?,?,?)',
@@ -224,7 +272,7 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
           if (packets.length) await apply(next);
         });
       } catch (e) {
-        await SecureStore.deleteItemAsync(secret(device));
+        await forgetSecrets(device);
         confirming = false;
         throw e;
       }

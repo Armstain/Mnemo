@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, View } from 'react-native';
 import { requireNativeModule } from 'expo';
+import { useFocusEffect, useIsFocused } from 'expo-router';
+import { usePreventScreenCapture } from 'expo-screen-capture';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
@@ -12,7 +14,7 @@ import { TextInput } from '@/components/ui/TextInput';
 import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { useThemeColors } from '@/hooks/use-theme';
 import { DriveSession, PilotError } from '@/packages/sync-core/drive-provider';
-import { disconnectPilot, inspectDrive, pausePilot, pilotStatus, phoneFile, previewFile, resolvePilot, syncNow } from '@/lib/sync/pilot';
+import { disconnectPilot, inspectDrive, pausePilot, pilotStatus, phoneFile, previewFile, resolvePilot, syncNow, viewRecoveryCode } from '@/lib/sync/pilot';
 
 type Setup = Awaited<ReturnType<typeof inspectDrive>>;
 type Preview = Awaited<ReturnType<Setup['prepare']>>;
@@ -30,6 +32,19 @@ async function connect() {
 
 function Detail({ children }: { children: React.ReactNode }) {
   return <Text className="font-sans text-sm leading-relaxed text-fg-secondary">{children}</Text>;
+}
+
+function PrivateCode({ code }: { code: string }) {
+  usePreventScreenCapture('mnemo-recovery');
+  const colors = useThemeColors();
+  return (
+    <Surface tone="lowest" className="rounded-md p-4 gap-1">
+      <Text className="font-sans-semi text-fg">Recovery code</Text>
+      <Text style={{ color: colors.accent, fontFamily: 'monospace', fontSize: 17, lineHeight: 26 }}>
+        {code.match(/.{4}/g)?.join(' ')}
+      </Text>
+    </Surface>
+  );
 }
 
 function Counts({ data }: { data: Incoming | Preview }) {
@@ -59,13 +74,26 @@ export function DrivePilotCard() {
   const [reviewing, setReviewing] = useState(false);
   const [usage, setUsage] = useState<DriveSession['usage']>();
   const [hide, setHide] = useState(false);
+  const [revealed, setRevealed] = useState('');
+  const focused = useIsFocused();
+  useFocusEffect(React.useCallback(() => () => setRevealed(''), []));
+  useEffect(() => {
+    if (!revealed) return;
+    const timeout = setTimeout(() => setRevealed(''), 30000);
+    return () => clearTimeout(timeout);
+  }, [revealed]);
   useEffect(() => {
     pilotStatus().then(setState).catch(() => setMessage('Unable to read sync settings. Reopen Settings to retry.'));
-    const sub = AppState.addEventListener('change', value => setHide(value !== 'active'));
-    return () => sub.remove();
+    const sub = AppState.addEventListener('change', value => {
+      setHide(value !== 'active');
+      if (value !== 'active') setRevealed('');
+    });
+    const blur = AppState.addEventListener('blur', () => setRevealed(''));
+    return () => { sub.remove(); blur.remove(); };
   }, []);
 
   function reset() {
+    setRevealed('');
     setInput('');
     setReviewing(false);
     setSetup(undefined);
@@ -77,6 +105,7 @@ export function DrivePilotCard() {
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
+    setRevealed('');
     setBusy(true);
     setMessage('');
     try {
@@ -100,16 +129,38 @@ export function DrivePilotCard() {
     else setMessage('Drive exchange verified. Your phone is up to date.');
   }
 
+  function reveal() {
+    void run(async () => {
+      const code = await viewRecoveryCode();
+      setRevealed(code);
+    });
+  }
+
   function disconnect() {
-    Alert.alert('Disconnect this phone?',
+    setRevealed('');
+    Alert.alert('Disconnect and remove your saved code?',
+      'Without your 32-character recovery code or another connected phone that can show it, you may permanently lose access to the encrypted notes in Drive.\n\n' +
       (state?.pending || state?.dirty || state?.locked || state?.review
-        ? 'Unsynced changes or unresolved versions could be lost. Sync first if possible. ' : '') +
-      'Your visible notes and Drive files will stay. This removes the phone key, local sync history and upload queue. Back up first and keep your recovery code.',
-      [{ text: 'Cancel', style: 'cancel' }, { text: 'Disconnect', style: 'destructive', onPress: () => run(async () => {
-        await disconnectPilot();
-        setUsage(undefined);
-        reset();
-        setMessage('Disconnected. Your notes are on this phone.');
+        ? 'Unsynced changes or unresolved versions could be lost. Sync first if possible.\n\n' : '') +
+      'Disconnecting removes the saved code, phone key, sync history and upload queue. Your visible notes and Drive files stay. Pause sync to keep access.',
+      [{ text: 'Cancel', style: 'cancel' }, { text: 'View code', onPress: reveal },
+        { text: 'Disconnect anyway', style: 'destructive', onPress: () => run(async () => {
+          await disconnectPilot();
+          setUsage(undefined);
+          reset();
+          setMessage('Disconnected. Your notes are on this phone.');
+        }) }]);
+  }
+
+  function forgotCode() {
+    const start = setup?.startFresh;
+    if (!start) return;
+    Alert.alert('Start a separate vault?',
+      'Your existing Drive vault stays encrypted. You can reopen it later with its original code. Notes only in that vault will stay there.\n\n' +
+      'The new vault will start with the notes on this phone. You will save a new code and review the counts before anything is uploaded.',
+      [{ text: 'Cancel', style: 'cancel' }, { text: 'Get new code', onPress: () => run(async () => {
+        setInput('');
+        setSetup({ ...start(), startFresh: undefined });
       }) }]);
   }
   const blocked = busy || !!pendingDelete;
@@ -127,9 +178,8 @@ export function DrivePilotCard() {
         <Text className="font-sans-semi text-sm text-fg">{setup.account.label}</Text>
         {setup.code ? <>
           <Detail>Write down this private recovery code. Losing it and every connected device means losing access to your encrypted data. Keep it outside Drive.</Detail>
-          {!hide && <Text style={{ color: colors.accent, fontFamily: 'monospace', fontSize: 17, lineHeight: 26 }}>
-            {setup.code.match(/.{4}/g)?.join(' ')}
-          </Text>}
+          {setup.separate && <Detail>This new code opens a separate vault. Keep any older codes too.</Detail>}
+          {!hide && focused && <PrivateCode code={setup.code} />}
           <Detail>Enter the last eight characters to confirm you saved it.</Detail>
         </> : <Detail>Vault found. Enter your private 32-character recovery code to preview this notebook.</Detail>}
         <TextInput accessibilityLabel={setup.code ? 'Last eight characters' : 'Recovery code'}
@@ -141,10 +191,12 @@ export function DrivePilotCard() {
           setPreview(await setup.prepare(input));
           setInput('');
         })}>Preview sync</Button>
+        {setup.startFresh && <Button variant="tonal" disabled={busy} onPress={forgotCode}>Forgot recovery code?</Button>}
         {cancel}
       </>}
       {preview && <>
         <Detail>{setup?.account.label}</Detail>
+        {setup?.separate && <Detail>New vault from this phone only. Your existing Drive vault will stay unchanged.</Detail>}
         <Detail>{preview.threads} threads · {preview.entries} notes on this phone. {preview.outgoing} records to send, about {Math.ceil(preview.bytes / 1024)} KB before encryption.</Detail>
         <Detail>Includes text, tags, links, checklists and steps. Photos, audio, drafts, reminders and keys stay here. Export an independent backup below first.</Detail>
         <Counts data={preview} />
@@ -153,7 +205,7 @@ export function DrivePilotCard() {
           reset();
           reloadAfterSync();
           await transfer();
-        })}>Turn on sync</Button>
+        })}>{setup?.separate ? 'Create vault & sync' : 'Turn on sync'}</Button>
         {cancel}
       </>}
       {incoming && <>
@@ -229,6 +281,11 @@ export function DrivePilotCard() {
         <Button disabled={busy} variant="tonal" onPress={() => run(() => pausePilot(!state.paused))}>
           {state.paused ? 'Resume sync' : 'Pause sync'}
         </Button>
+        {revealed && focused && !hide ? <>
+          <PrivateCode code={revealed} />
+          <Detail>Keep it private and outside Drive. This code hides after 30 seconds.</Detail>
+          <Button disabled={busy} variant="quiet" onPress={() => setRevealed('')}>Hide code</Button>
+        </> : <Button disabled={busy} variant="tonal" onPress={reveal}>View recovery code</Button>}
         <Button disabled={busy} variant="quiet" onPress={disconnect}>Disconnect</Button>
       </View>}
       {busy && <ActivityIndicator color={colors.accent} />}

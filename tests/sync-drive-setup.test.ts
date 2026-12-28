@@ -17,15 +17,15 @@ function drive(...results: unknown[]) {
 const account = { user: { permissionId: '12345' } };
 
 it('ignores unrelated probe hits in a prefix search without downloading their contents', async () => {
-  const { session, calls } = drive(account, { files: [] }, { files: [probe] });
+  const { session, calls } = drive(account, { files: [] }, { files: [] }, { files: [probe] });
   await expect(pairing(session)).rejects.toThrow('Turn on sync in Android');
-  expect(calls).toEqual(['/drive/v3/about', '/drive/v3/files', '/drive/v3/files']);
+  expect(calls).toEqual(['/drive/v3/about', '/drive/v3/files', '/drive/v3/files', '/drive/v3/files']);
   expect(session.usage.uploads).toBe(0);
 });
 
 it('still stops for missing vault metadata when another page contains orphaned batches', async () => {
   const batch = { ...probe, name: 'mnemo-b1-' + '2'.repeat(32) + '-' + '3'.repeat(32) };
-  const { session } = drive(account, { files: [] }, { files: [probe], nextPageToken: 'more' }, { files: [batch] });
+  const { session } = drive(account, { files: [] }, { files: [] }, { files: [probe], nextPageToken: 'more' }, { files: [batch] });
   await expect(pairing(session)).rejects.toThrow('header is missing');
   expect(session.usage.uploads).toBe(0);
 });

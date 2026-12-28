@@ -12,7 +12,14 @@ import { hexToBytes } from '@noble/ciphers/utils.js';
 import type { Entry, MnemoItem } from '@/types/mnemo';
 import * as notebook from '@/lib/db';
 import { exportTransfer, readTransfer } from '@/packages/sync-core/transfer';
-import { previewFile, phoneFile, resolvePilot, inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot } from '@/lib/sync/pilot';
+import { previewFile, phoneFile, resolvePilot, inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot, viewRecoveryCode } from '@/lib/sync/pilot';
+
+const auth = vi.hoisted(() => vi.fn());
+const platform = vi.hoisted(() => ({ OS: 'android', Version: 34 }));
+const screenLock = vi.hoisted(() => vi.fn());
+vi.mock('react-native', () => ({ Platform: platform }));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ confirmScreenLock: screenLock }) }));
+vi.mock('expo-local-authentication', () => ({ authenticateAsync: auth }));
 
 let db: DatabaseSync;
 const keys = new Map<string, string>();
@@ -122,6 +129,7 @@ beforeEach(async () => {
     schema = (db.prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").all()
       .map(row => row.sql).join(';') + ';');
   }
+  auth.mockReset();
   keys.clear();
   locked = false;
   server = drive();
@@ -136,6 +144,125 @@ async function setup() {
   await preview.confirm();
   return flow.code!;
 }
+
+it('requires a new device check for each reveal, keeps codes out of status and erases them on disconnect', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  expect(auth).not.toHaveBeenCalled();
+  expect(JSON.stringify(await pilotStatus())).not.toContain(code);
+  expect(JSON.stringify(db.prepare('SELECT * FROM pilot_profile').get())).not.toContain(code);
+  expect(JSON.stringify(server.files)).not.toContain(code);
+  auth.mockResolvedValueOnce({ success: false, error: 'not_enrolled' });
+  await expect(viewRecoveryCode()).rejects.toThrow('screen lock');
+  auth.mockResolvedValueOnce({ success: false, error: 'user_cancel' });
+  await expect(viewRecoveryCode()).rejects.toThrow('hidden');
+  auth.mockResolvedValueOnce({ success: true });
+  expect(await viewRecoveryCode()).toBe(code);
+  expect(auth).toHaveBeenCalledTimes(3);
+  expect(auth).toHaveBeenCalledWith(expect.objectContaining({ biometricsSecurityLevel: 'strong', disableDeviceFallback: false }));
+  // A disconnect during the OS prompt must invalidate that prompt.
+  auth.mockImplementationOnce(async () => {
+    await disconnectPilot();
+    return { success: true };
+  });
+  await expect(viewRecoveryCode()).rejects.toThrow('fresh preview');
+  expect(keys.size).toBe(0);
+  await expect(viewRecoveryCode()).rejects.toThrow('Connect');
+});
+
+it('uses the device lock for older Android versions without an unsupported biometric prompt', async () => {
+  const code = await setup();
+  platform.Version = 29;
+  try {
+    screenLock.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(viewRecoveryCode()).rejects.toThrow('screen lock');
+    expect(await viewRecoveryCode()).toBe(code);
+    expect(auth).not.toHaveBeenCalled();
+  } finally { platform.Version = 34; }
+});
+
+it('keeps a pre-upgrade connection usable when no recovery code was saved', async () => {
+  await setup();
+  for (const key of keys.keys()) if (key.startsWith('mnemo.recovery.')) keys.delete(key);
+  auth.mockResolvedValueOnce({ success: true });
+  await expect(viewRecoveryCode()).rejects.toThrow('earlier app');
+  await syncNow(server.session);
+  expect((await pilotStatus())?.pending).toBe(0);
+});
+
+async function separateSetup() {
+  const originalCode = await setup();
+  await syncNow(server.session);
+  await disconnectPilot();
+  const originalFiles = structuredClone(server.files);
+  const existing = await inspectDrive(server.session);
+  expect(existing.code).toBeUndefined();
+  const fresh = existing.startFresh!();
+  const code = fresh.code!;
+  expect(code).not.toBe(originalCode);
+  await expect(fresh.prepare('bad')).rejects.toThrow('last eight');
+  const preview = await fresh.prepare(code.slice(-8));
+  expect(preview).toMatchObject({ entries: 1, threads: 1, outgoing: 2, removed: 0, added: 0 });
+  expect(server.files).toEqual(originalFiles);
+  expect(keys.size).toBe(0);
+  return { originalFiles, originalCode, code, preview };
+}
+
+it('starts an independent vault, keeps both codes usable and seeds only the current phone records', async () => {
+  const { originalFiles, originalCode, code, preview } = await separateSetup();
+  await preview.confirm();
+  await syncNow(server.session);
+  await notebook.commitCapture(note('new-only'));
+  await syncNow(server.session);
+  expect(server.files.slice(0, 2)).toEqual(originalFiles);
+  expect(server.files[2].name).toMatch(/^mnemo-vault-v1-/);
+  expect(JSON.stringify(server.files)).not.toContain(code);
+  expect((await peer(originalCode)).replica.view().records).toHaveLength(2);
+  expect(await notebook.getAllEntries()).toHaveLength(2);
+  await disconnectPilot();
+  await notebook.deleteAllItems();
+  const reconnect = await inspectDrive(server.session);
+  expect((await reconnect.prepare(originalCode)).added).toBe(2);
+  const restored = await reconnect.prepare(code.toUpperCase().match(/.{4}/g)!.join(' '));
+  expect(restored.added).toBe(3);
+  await restored.confirm();
+  auth.mockResolvedValueOnce({ success: true });
+  expect(await viewRecoveryCode()).toBe(code);
+  expect(await notebook.getAllEntries()).toHaveLength(2);
+  expect(server.files.slice(0, 2)).toEqual(originalFiles);
+});
+
+it('refuses a separate vault on account switch or stale preview and preserves local notes', async () => {
+  const { originalFiles, preview } = await separateSetup();
+  const id = server.options.account;
+  server.options.account = 'other-account';
+  await expect(preview.confirm()).rejects.toThrow('Different Google account');
+  server.options.account = id;
+  await notebook.commitCapture(note('local'));
+  await expect(preview.confirm()).rejects.toThrow('fresh preview');
+  expect(await notebook.getAllEntries()).toHaveLength(2);
+  expect(server.files).toEqual(originalFiles);
+  expect(keys.size).toBe(0);
+});
+
+it('retries a lost separate vault receipt without duplicate creation or falling back to the original', async () => {
+  const { originalFiles, preview } = await separateSetup();
+  server.options.timeout = true;
+  await expect(preview.confirm()).rejects.toThrow('reach Drive');
+  expect(server.files).toHaveLength(3);
+  expect(await pilotStatus()).toBeNull();
+  expect(keys.size).toBe(0);
+  server.options.timeout = false;
+  await preview.confirm();
+  expect(server.files).toHaveLength(3);
+  await syncNow(server.session);
+  expect(server.files).toHaveLength(4);
+  server.files.splice(2, 1);
+  await notebook.commitCapture(note('pending'));
+  await expect(syncNow(server.session)).rejects.toThrow('missing');
+  expect((await pilotStatus())?.pending).toBe(1);
+  expect(server.files.slice(0, 2)).toEqual(originalFiles);
+});
 
 it('creates a recovery code when a prefix search also returns an old probe file', async () => {
   const session = new DriveSession('lab', async (input, init) => {
@@ -444,14 +571,16 @@ it('skips unchanged packet bodies in browser sync and checks fallback, tampering
 
 if (process.env.CAPTURE_LAB === '1') {
   it('pairs the built capture UI, restarts offline and returns one quote to the phone', async () => {
-    const code = await setup();
+    const { code, preview, originalFiles } = await separateSetup();
+    await preview.confirm();
     await syncNow(server.session);
     const files = JSON.parse(execFileSync('python3', ['tests/fixtures/capture-pair.py'], {
       encoding: 'utf8', timeout: 180000,
       input: JSON.stringify({ account: server.options.account, code, files: server.files }),
     }));
-    expect(files).toHaveLength(3);
-    server.files.push(files[2]);
+    expect(files).toHaveLength(5);
+    expect(files.slice(0, 2)).toEqual(originalFiles);
+    server.files.push(files[4]);
     const incoming = await syncNow(server.session);
     expect(incoming.added).toBe(1);
     await incoming.apply!();

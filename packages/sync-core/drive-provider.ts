@@ -2,11 +2,14 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, equalBytes, hexToBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { MAX_PACKET, type Packet } from './batch';
 import { ExpiredCursor, type Provider, type Scope } from './replica';
-import { parseEnvelope, type Envelope } from './vault';
+import { normalizeCode, parseEnvelope, recoverVault, type Envelope } from './vault';
 
 const root = 'https://www.googleapis.com';
 const api = '/drive/v3';
 const headerName = 'mnemo-pilot-v1';
+// The original file stays in place for existing clients. Additional vaults
+// are immutable and use their own random public vault IDs, never a code.
+const vaultPrefix = 'mnemo-vault-v1-';
 const encode = encodeURIComponent;
 const safeId = /^[A-Za-z0-9_-]{1,256}$/;
 type File = { id: string; size: string; name: string; sha256Checksum?: string };
@@ -135,31 +138,108 @@ export class DriveSession {
     await this.request('/upload' + api + '/files?uploadType=multipart&fields=id', body);
   }
 
-  async header(): Promise<Envelope | undefined> {
+  private async readHeader(name: string, files: File[]) {
     let result: Envelope | undefined;
-    for (const file of await this.list(headerName)) {
+    for (const file of files) {
       const raw = await this.media(file, 1024);
       let header: Envelope;
       try { header = parseEnvelope(raw); }
       catch { throw new PilotError('The Drive vault header is unreadable. Keep your recovery code and existing files. (D12)'); }
+      if (name !== headerName && name !== vaultPrefix + header.id) {
+        throw new PilotError('Drive vault identity changed. Sync stopped.');
+      }
       if (result && !sameHeader(result, header)) throw new PilotError('Multiple vaults found. Sync stopped.');
       result = header;
     }
-    if (!result && (await this.list('mnemo-b1-', true)).length) {
+    return result;
+  }
+
+  private async additionalHeaders() {
+    const groups = new Map<string, File[]>();
+    for (const file of await this.list(vaultPrefix, true)) {
+      if (!/^[a-f0-9]{32}$/.test(file.name.slice(vaultPrefix.length))) {
+        throw new PilotError('Unexpected Drive vault name. Keep your original files.');
+      }
+      const group = groups.get(file.name) ?? [];
+      group.push(file);
+      groups.set(file.name, group);
+    }
+    return groups;
+  }
+
+  async header(): Promise<Envelope | undefined> {
+    const result = await this.readHeader(headerName, await this.list(headerName));
+    if (result) return result;
+    for (const [name, files] of await this.additionalHeaders()) {
+      return this.readHeader(name, files);
+    }
+    if ((await this.list('mnemo-b1-', true)).length) {
       throw new PilotError('The vault header is missing. Keep your local copy and recover the original Drive files.');
     }
     return result;
   }
 
-  async verify(account: string, header: Envelope, allowCreate = false) {
+  // Pairing is the only time we need to discover other vaults. The code
+  // is verified locally. Never put it in a file name, URL or request body.
+  async openWithCode(account: string, first: Envelope, input: string) {
+    const code = normalizeCode(input);
+    const wrong = () => new PilotError('Check the 32-character recovery code and Google account.');
+    if (!/^[a-f0-9]{32}$/.test(code)) throw wrong();
+    const open = (header: Envelope) => {
+      try { return { header, vault: recoverVault(header, account, code) }; }
+      catch { return undefined; }
+    };
+    const original = open(first);
+    if (original) return original;
+    await this.checkAccount(account);
+    for (const [name, files] of await this.additionalHeaders()) {
+      if (name === vaultPrefix + first.id) continue;
+      const header = await this.readHeader(name, files);
+      const match = header && open(header);
+      if (match) return match;
+    }
+    throw wrong();
+  }
+
+  private async checkAccount(account: string) {
     if ((await this.account()).id !== account) throw new PilotError('Different Google account. Reconnect your original account.');
+  }
+
+  // Cache only the location for this grant. Always reread and compare the
+  // complete envelope before accessing data, even after a successful upload.
+  private readonly named = new Set<string>();
+
+  private async checkNamed(header: Envelope, create: boolean) {
+    const name = vaultPrefix + header.id;
+    let found = await this.readHeader(name, await this.list(name));
+    if (!found && create) {
+      await this.create(name, JSON.stringify(header));
+      found = await this.readHeader(name, await this.list(name));
+    }
+    if (!sameHeader(found, header)) {
+      throw new PilotError('The original vault is missing or changed. Sync stopped. Keep your local copy.');
+    }
+    this.named.add(header.id);
+  }
+
+  async createSeparateVault(account: string, original: Envelope, next: Envelope) {
+    if (original.id === next.id) throw new PilotError('Use a new vault identity.');
+    await this.verify(account, original);
+    // A lost response can leave a matching file on Drive. Reuse it on retry.
+    await this.checkNamed(next, true);
+  }
+
+  async verify(account: string, header: Envelope, allowCreate = false) {
+    await this.checkAccount(account);
+    if (this.named.has(header.id)) return this.checkNamed(header, false);
     let remote = await this.header();
     if (!remote && allowCreate) {
       await this.create(headerName, JSON.stringify(header));
       remote = await this.header();
     }
     if (!sameHeader(remote, header)) {
-      throw new PilotError('The original vault is missing or changed. Sync stopped. Keep your local copy.');
+      if (allowCreate) throw new PilotError('The Drive vault changed. Open a fresh preview.');
+      return this.checkNamed(header, false);
     }
   }
 
