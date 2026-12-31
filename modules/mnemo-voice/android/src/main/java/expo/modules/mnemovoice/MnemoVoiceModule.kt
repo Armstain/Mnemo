@@ -19,7 +19,7 @@ class MnemoVoiceModule : Module() {
 
     // pack: { main, mainLanguage, english?, vad, lid?, englishAbove }, file URIs or paths.
     AsyncFunction("transcribe") { audio: String, options: Map<String, Any?>, promise: Promise ->
-      fun text(key: String) = (options[key] as? String)?.let(::path)
+      fun text(key: String) = (options[key] as? String)?.let { path(it) }
       val main = text("main")
       val vad = text("vad")
       if (main == null || vad == null) {

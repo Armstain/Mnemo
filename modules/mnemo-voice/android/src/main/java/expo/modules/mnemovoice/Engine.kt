@@ -37,7 +37,7 @@ internal object Engine {
     thread.execute {
       idle?.cancel(false)
       val result = runCatching(job)
-      idle = thread.schedule({ release() }, IDLE_SECONDS, TimeUnit.SECONDS)
+      idle = thread.schedule(Runnable { release() }, IDLE_SECONDS, TimeUnit.SECONDS)
       done(result)
     }
   }
