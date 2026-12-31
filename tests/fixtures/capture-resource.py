@@ -47,7 +47,8 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
           IDBDatabase.prototype.transaction = function(...args) {
             const start = performance.now();
             const tx = txn.apply(this, args);
-            if (began !== undefined && args[1] === 'readwrite') {
+            // Unsaved drafts have their own database. Measure the notebook.
+            if (began !== undefined && args[1] === 'readwrite' && this.name === 'mnemo-sync-pilot') {
               const stage = {prepare: start - began, written: 0};
               stages.push(stage);
               tx.addEventListener('complete', () => {
@@ -61,7 +62,7 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
             const write = IDBObjectStore.prototype[method];
             IDBObjectStore.prototype[method] = function(record, ...args) {
               const bytes = record.bytes || record;
-              if (began !== undefined) stages.at(-1).written += bytes.byteLength || 0;
+              if (began !== undefined && this.transaction.db.name === 'mnemo-sync-pilot') stages.at(-1).written += bytes.byteLength || 0;
               return write.call(this, record, ...args);
             };
           }
@@ -78,6 +79,9 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
           window.sampleDurations = () => samples;
         }""")
         for number in range(100):
+            # Older builds kept the thread selected. Compare the same appends.
+            if number and page.locator("#again").count():
+                page.click("#again")
             page.fill("#note", "বই পড়ি · test note " + str(number))
             page.press("#note", "Tab")
             page.press("#url", "Enter")

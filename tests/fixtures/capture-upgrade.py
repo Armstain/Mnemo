@@ -94,7 +94,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             page.click('#threads button')
             expect(page.locator('#reader')).to_contain_text(local_note)
             expect(page.locator('#reader')).not_to_contain_text('Retry after interrupted migration')
-            expect(page.locator('#thread')).to_have_value('')
+            # The failed save is still a draft, addressed to the same thread.
+            expect(page.locator('#note')).to_have_value('Retry after interrupted migration')
+            expect(page.locator('#thread')).not_to_have_value('')
             page.click('#append')
             page.fill('#note', 'Retry after interrupted migration')
             page.click('#save')

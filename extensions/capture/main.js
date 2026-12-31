@@ -3,6 +3,7 @@ import { PilotError } from '../../packages/sync-core/drive-provider';
 import { reviews } from '../../packages/sync-core/review';
 import { transferLimit } from '../../packages/sync-core/transfer';
 import { backupLimit, previewBackup, pairFile, cleanLink, configured, needsPhone, createLocal, pairing, unlock } from './notebook';
+import { draftStore } from './draft';
 import { api, available, cacheGrant, changes, trust, wake } from './trust';
 import { verifiedGrant, canRead, connect, driveReady, openSync, readPage } from './platform';
 import { hostQuick, joinQuick, supported } from './quick';
@@ -26,6 +27,7 @@ export function start() {
   let busy = false;
   let ended = false;
   let stopQuick, guest, grant, pairingGrant;
+  let drafts, clipped, land, leaving;
   let expires = 0;
   let touched = 0;
 
@@ -49,12 +51,13 @@ export function start() {
     text('trustLabel', automatic ? 'Auto-sync without an open tab' : 'Remember this notebook');
     text('trustInfo', 'Anyone using this profile can open this notebook, even after a restart. Right-click saves go straight to ' +
       (paired ? 'Phone sync.' : 'Device only.') + (automatic ? ' Mnemo checks Drive after saves and every 30 minutes.' : '') +
-      ' Lock to forget this browser.');
+      ' You can forget this browser at any time.');
     text('enableTrust', automatic ? 'Trust browser & sync' : 'Trust this browser');
+    show('lock', !access);
+    show('remembered', !!access);
     if (!access) return;
     text('autoState', messages[state] || (automatic ? 'Auto-sync on' : 'Trusted browser · Right-click to save'));
-    text('footer', 'Trusted browser · Lock to stop and forget access');
-    text('lock', 'Lock & forget');
+    text('footer', 'This browser is remembered · Notes open without unlocking');
     if (automatic) {
       text('save', 'Save and sync');
       text('transfer', tab ? 'Sync now' : state === 'reconnect' ? 'Reconnect' : 'Sync settings');
@@ -152,7 +155,7 @@ export function start() {
     show('restore', false);
     text('counts', '');
     document.querySelectorAll('input,textarea').forEach(field => { field.value = ''; });
-    for (const id of ['choices', 'reader', 'threads', 'thread', 'intro', 'summary', 'status']) text(id, '');
+    for (const id of ['choices', 'reader', 'threads', 'thread', 'intro', 'summary', 'status', 'again', 'forgetText']) text(id, '');
     for (const id of ['filterCategory', 'filterPlace', 'scope', 'listTitle']) text(id, '');
     el('search').oninput = el('filterPlace').onchange = el('filterCategory').onchange = null;
     el('file').onclick = el('append').onclick = null;
@@ -161,8 +164,73 @@ export function start() {
   }
   function lock() {
     clear();
-    location.reload();
+    // Let the last keystrokes reach their encrypted draft before the reload.
+    void (drafts?.settled() ?? Promise.resolve()).finally(() => location.reload());
   }
+
+  // Forgetting can mean scanning with the phone again, so always ask first.
+  async function askForget(next = '') {
+    leaving = next;
+    const phone = book.paired && await needsPhone().catch(() => false);
+    if (ended) return;
+    text('forgetText', 'Forget this browser? You’ll need your ' + (phone ? 'phone or recovery code' : 'browser passphrase') +
+      ' to open this notebook again. Your notes stay here, encrypted.');
+    el('remembered').open = true;
+    show('forget', false);
+    show('forgetAsk', true);
+    el('forgetNo').focus();
+  }
+  function keepRemembered() {
+    show('forgetAsk', false);
+    show('forget', true);
+  }
+  el('forget').onclick = () => askForget();
+  el('forgetNo').onclick = () => { keepRemembered(); el('forget').focus(); };
+  el('remembered').ontoggle = () => { if (!el('remembered').open) keepRemembered(); };
+  el('forgetYes').onclick = async () => {
+    try { await forget(); }
+    catch { message('Could not forget this browser. Check storage and try again.', true); return; }
+    if (leaving) location.hash = leaving;
+    lock();
+  };
+
+  // Right-click previews open in their own tab. They must not replace what
+  // was being written in the popup.
+  function keepDraft() {
+    if (ended || clipped) return;
+    const draft = hasDraft() ? { parent: el('thread').value, category: el('category').value,
+      title: el('title').value, note: el('note').value, url: el('url').value } : undefined;
+    if (guest) guest.draft(draft);
+    else drafts?.keep(draft);
+  }
+  function resume(draft) {
+    if (!draft || hasDraft()) return;
+    for (const key of ['category', 'title', 'note', 'url']) el(key).value = draft[key];
+    const found = choose(draft.parent);
+    if (!library) message(found ? 'Your unsaved note is back.' :
+      'Your unsaved note is back. Its thread is gone, so choose where to save it.');
+  }
+
+  function clearFieldError() {
+    show('fieldError', false);
+    text('fieldError', '');
+    for (const id of ['password', 'repeat']) el(id).removeAttribute('aria-invalid');
+  }
+  function fieldError(id, value) {
+    text('fieldError', value);
+    el(id).closest('label').after(el('fieldError'));
+    show('fieldError', true);
+    el(id).setAttribute('aria-invalid', 'true');
+    land = id;
+  }
+  const secrets = ['code', 'password', 'repeat'];
+  function reveal(visible) {
+    for (const id of secrets) el(id).type = visible ? 'text' : 'password';
+    const code = !el('codeRow').hidden;
+    const pass = !el('passRow').hidden;
+    text('reveal', (visible ? 'Hide ' : 'Show ') + [code && 'code', pass && 'passphrase'].filter(Boolean).join(' and '));
+  }
+  el('reveal').onclick = () => reveal(el('password').type === 'password');
   function activity() {
     if (ended) return;
     if ((guest || stopQuick) && expires && Date.now() >= expires) { lock(); return; }
@@ -182,19 +250,28 @@ export function start() {
   async function run(fn, progress = '') {
     if (ended || busy) return;
     busy = true;
-    const controls = Array.from(document.querySelectorAll('button:not(#lock),input,select,textarea'));
+    const focused = document.activeElement;
+    const controls = Array.from(document.querySelectorAll('button:not(#lock,.always),input,select,textarea'));
     controls.forEach(field => { field.disabled = true; });
     message(progress);
     try { await fn(); }
     catch (error) {
       if (ended) return;
       if (book) render(el('thread').value);
+      if (error.field) { message(''); fieldError(error.field, error.message); return; }
       message(error instanceof PilotError ? error.message : 'Couldn’t finish. Check browser storage and reopen the notebook.', true);
     } finally {
       if (!ended) {
         busy = false;
         controls.forEach(field => { field.disabled = false; });
-        if (restoring && recovery && !el('status').classList.contains('error')) el('applyBackup').focus();
+        // Disabling the controls dropped the keyboard focus. Put it where
+        // the next step is, unless an error needs to be read first.
+        if (!el('status').classList.contains('error')) {
+          if (restoring && recovery) el('applyBackup').focus();
+          else if (land) { el(land).focus(); if (secrets.includes(land)) el(land).select(); }
+          else if (document.activeElement === document.body && focused?.checkVisibility()) focused.focus();
+        }
+        land = undefined;
         activity();
         refresh();
       }
@@ -250,9 +327,29 @@ export function start() {
     const destination = el('thread');
     destination.replaceChildren(new Option('New thread', ''));
     for (const thread of threads) destination.add(new Option(thread.title, thread.id));
-    destination.value = threads.some(t => t.id === selected) ? selected : '';
-    destination.onchange();
+    choose(selected);
     return destination;
+  }
+  function choose(id = '') {
+    const destination = el('thread');
+    const found = [...destination.options].some(option => option.value === id);
+    destination.value = found ? id : '';
+    destination.onchange();
+    return found;
+  }
+  // Start afresh after a save. Two unrelated notes must not share a thread
+  // unless the person asks for that.
+  function offerMore(id) {
+    const option = [...el('thread').options].find(o => o.value === id);
+    show('again', !!option);
+    if (!option) return;
+    text('again', 'Add another note to “' + option.text + '”');
+    el('again').onclick = () => {
+      choose(id);
+      show('again', false);
+      keepDraft();
+      el('note').focus();
+    };
   }
   function render(selected = '') {
     if (ended) return;
@@ -371,9 +468,9 @@ export function start() {
             if (stopQuick && grant) await exchange(grant);
           });
           el('append').onclick = () => {
-            destination.value = thread.id;
-            destination.onchange();
+            choose(thread.id);
             workspace(false);
+            keepDraft();
             el('note').focus();
           };
         };
@@ -386,6 +483,7 @@ export function start() {
 
   function workspace(browse) {
     library = browse;
+    show('again', false);
     show('views', !restoring);
     show('capture', !library && !restoring);
     show('filters', library);
@@ -398,22 +496,23 @@ export function start() {
   }
   el('browse').onclick = el('seeAll').onclick = () => { workspace(true); el('search').focus(); };
   el('write').onclick = () => { workspace(false); el('note').focus(); };
-  el('switch').onclick = () => run(async () => {
+  el('switch').onclick = () => {
     const target = book.paired ? '#device' : '#phone';
-    if (hasDraft() && !window.confirm('Discard this unsaved draft and lock?')) return;
-    await forget();
-    clear();
+    if (clipped && hasDraft() && !window.confirm('Discard this unsaved note and lock?')) return;
+    if (access) return askForget(target);
     location.hash = target;
-    location.reload();
-  });
+    lock();
+  };
   function hasDraft() {
     return ['title', 'note', 'url'].some(id => el(id).value.trim());
   }
-  function opened(next) {
+  async function opened(next) {
     if (ended) { next.close(); return; }
     book = next;
     pair = undefined;
+    drafts = draftStore(next.unlockKey, (next.paired ? 'paired' : 'local') + (tab ? '/tab' : ''));
     el('access').reset();
+    clearFieldError();
     show('gate', false);
     show('modes', false);
     show('restoreTab', false);
@@ -436,12 +535,12 @@ export function start() {
       }
     });
     quickHelp();
-    el('recent').before(el('status'));
+    el('recent').before(el('status'), el('again'));
     show('transfer', book.paired && (!tab || driveReady));
     show('files', book.paired && tab);
     show('capture', !tab);
     show('grab', canRead && !tab && !clipId);
-    show('lock', true);
+    show('lock', !access);
     text('transfer', tab ? 'Sync now' : 'Open sync tab');
     workspace(tab);
     message('');
@@ -449,7 +548,12 @@ export function start() {
       for (const key of ['note', 'title', 'url']) el(key).value = clip[key];
       clip = undefined;
       message('Check the destination before saving. Link parameters were removed.');
+    } else if (!clipped) {
+      const draft = await drafts.load();
+      if (ended) return;
+      resume(draft);
     }
+    if (!library && !restoring) land = 'note';
   }
 
   function quickHelp() {
@@ -529,8 +633,8 @@ export function start() {
     accessUI();
   });
 
-  function quickForm({ threads, selected, automatic }) {
-    options(threads, selected);
+  function quickForm({ threads, automatic, draft }) {
+    options(threads);
     show('desk', true);
     show('capture', true);
     show('grab', canRead);
@@ -541,12 +645,15 @@ export function start() {
     text('summary', automatic ? 'Saves here first, then syncs to Drive.' : 'Saves here. Send changes in the Phone sync tab.');
     text('save', automatic ? 'Save and sync' : 'Save on this device');
     text('footer', 'Close the Phone sync tab or lock to end Quick capture.');
+    resume(draft);
+    land = 'note';
   }
 
   async function gate(target, first = false) {
     mode = target;
     pair = undefined;
     el('access').reset();
+    clearFieldError();
     exists = await configured(mode);
     if (ended) return;
     const paired = target === 'paired';
@@ -586,6 +693,8 @@ export function start() {
         'Open a tab to scan a QR with Mnemo on Android.');
     }
     text('enter', exists ? 'Unlock' : 'Create notebook');
+    reveal(false);
+    if (!welcome && !needConnection) land = 'password';
     message(clip ? 'Unlock to review your right-click capture.' : clipId ? 'That preview expired. Right-click again.' : '');
   }
 
@@ -602,7 +711,7 @@ export function start() {
   async function receive(next) {
     if (ended) { next.close(); return; }
     stopScan();
-    opened(next);
+    await opened(next);
     if (remember) {
       await enableTrust();
     } else {
@@ -695,6 +804,8 @@ export function start() {
     show('codeRow', true);
     show('access', true);
     text('enter', 'Pair this browser');
+    reveal(false);
+    land = 'code';
     show('lock', true);
     message('');
   }
@@ -783,7 +894,7 @@ export function start() {
     const restored = await recovery.restore();
     recovery = undefined;
     el('restoreForm').reset();
-    opened(restored);
+    await opened(restored);
     message('Restored in this browser. Open the toolbar popup to capture more.');
   });
 
@@ -792,17 +903,25 @@ export function start() {
     const password = el('password').value;
     const code = el('code').value;
     const repeat = el('repeat').value;
-    el('access').reset();
+    // Keep what was typed, so one mistake does not mean starting over. An
+    // unmasked field could be remembered by the browser's own form history.
+    clearFieldError();
+    reveal(false);
+    const fail = (field, value) => { throw Object.assign(new PilotError(value), { field }); };
     void run(async () => {
-      if (!exists && password !== repeat) throw new PilotError('Passphrases don’t match. Try again.');
+      if (!exists && password.trim().length < 12) fail('password', 'Use a passphrase of at least 12 characters.');
+      if (!exists && password !== repeat) fail('repeat', 'Passphrases don’t match. Try again.');
       if (phoneOnly) await receive(await pair.finish(code));
-      else if (exists) opened(await unlock(mode, password));
+      else if (exists) await opened(await unlock(mode, password).catch(error => {
+        if (/^Couldn’t unlock/.test(error.message)) error.field = 'password';
+        throw error;
+      }));
       else if (pair) {
         const next = await pair.finish(code, password);
         if (remember && !pair.file) await receive(next);
-        else opened(next);
+        else await opened(next);
       }
-      else if (mode === 'local') opened(await createLocal(password));
+      else if (mode === 'local') await opened(await createLocal(password));
     }, 'Opening…');
   };
   function hidePreview() {
@@ -867,12 +986,8 @@ export function start() {
   }, 'Checking Drive…');
   el('local').onclick = () => run(() => gate('local'));
   el('drive').onclick = () => run(() => el('drive').classList.contains('invite') ? openSync() : gate('paired'));
-  el('lock').onclick = async () => {
+  el('lock').onclick = () => {
     if (guest) return guest.lock();
-    if (access) {
-      try { await forget(); }
-      catch { message('Could not forget this browser. Check storage and try again.', true); return; }
-    }
     lock();
   };
   for (const id of ['quote', 'link']) el(id).onclick = () => run(async () => {
@@ -884,6 +999,7 @@ export function start() {
     note.value = value;
     if (!el('title').value) el('title').value = page.title;
     el('url').value = page.url;
+    keepDraft();
     message('Review the link before saving. Query and fragment removed.');
   });
   let copyOf;
@@ -891,13 +1007,14 @@ export function start() {
     copyOf = undefined;
     show('saveCopy', false);
   }
-  el('capture').addEventListener('input', resetCopy);
+  el('capture').addEventListener('input', () => { resetCopy(); keepDraft(); });
   el('capture').onsubmit = event => {
     event.preventDefault();
     const input = { category: el('category').value, parent: el('thread').value, title: el('title').value, note: el('note').value, url: el('url').value };
     void run(async () => {
       if (event.submitter === el('saveCopy')) input.copyOf = copyOf;
       resetCopy();
+      show('again', false);
       const result = await (guest ?? book).save(input);
       if (ended) return;
       if (result.duplicate) {
@@ -909,11 +1026,16 @@ export function start() {
       el('capture').reset();
       if (guest) {
         quickForm(result);
+        offerMore(result.selected);
+        keepDraft();
         message(result.automatic ? 'Saved here. Check Phone sync for delivery.' : 'Saved here. Open sync to send it.');
         return;
       }
-      render(result.selected);
+      render();
+      offerMore(result.selected);
+      land = 'note';
       message(book.paired ? 'Saved here. Open sync to send it.' : 'Saved in this browser.');
+      keepDraft();
       queued();
       if (stopQuick && grant) await exchange(grant);
     }, 'Saving…');
@@ -925,6 +1047,7 @@ export function start() {
     if (available && !restoring) {
       if (clipId) {
         clip = await api.runtime.sendMessage({ type: 'clip', id: clipId });
+        clipped = !!clip;
         history.replaceState(null, '', location.pathname);
       }
       const saved = await trust().catch(() => null);
@@ -936,7 +1059,7 @@ export function start() {
           if ((await trust())?.id !== saved.id) { next.close(); return lock(); }
           access = saved;
           mode = saved.mode;
-          opened(next);
+          await opened(next);
           void wake('seen');
           return;
         } catch {

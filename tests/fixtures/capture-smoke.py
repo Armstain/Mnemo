@@ -38,6 +38,9 @@ def exercise(page, url):
     page.fill("#url", "https://example.org/chapter")
     page.click("#save")
     expect(page.locator("#status")).to_have_text("Saved in this browser.")
+    # An unrelated note starts afresh. Continuing the thread is one click.
+    expect(page.locator("#thread")).to_have_value("")
+    page.click("#again")
     page.fill("#note", "Second paragraph")
     page.click("#save")
     expect(page.locator("#status")).to_have_text("Saved in this browser.")
@@ -62,7 +65,7 @@ def exercise(page, url):
     assert quote not in page.locator("body").inner_text()
     page.fill("#password", "incorrect passphrase")
     page.click("#enter")
-    expect(page.locator("#status")).to_contain_text("Couldn’t unlock")
+    expect(page.locator("#fieldError")).to_contain_text("Couldn’t unlock")
     page.fill("#password", password)
     page.press("#password", "Enter")
     expect(page.locator("#threads .meta")).to_contain_text("Ideas")

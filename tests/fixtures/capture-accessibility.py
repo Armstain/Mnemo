@@ -70,7 +70,8 @@ with sync_playwright() as runner:
             page.click('#lock')
             page.fill('#password', 'wrong')
             page.press('#password', 'Enter')
-            expect(page.locator('#status')).to_be_focused()
+            expect(page.locator('#password')).to_be_focused()
+            expect(page.locator('#fieldError')).to_be_visible()
             check(page, theme + ' unlock error')
             ctx.close()
     finally:

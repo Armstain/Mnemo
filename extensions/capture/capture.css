@@ -71,8 +71,8 @@ footer{font-size:11px;text-align:center;line-height:1.5}
 #desk .row + #summary{margin-top:0}
 #desk #status:not(:empty){box-shadow:0 2px 8px #07121616}
 input::placeholder,textarea::placeholder{color:var(--sub);opacity:.85}
-#backup{border-top:1px solid var(--line);padding-top:13px;margin-top:18px;font-size:13px}
-#backup summary{cursor:pointer;color:var(--accent);font-weight:600;padding:6px 0}
+#backup,#remembered{border-top:1px solid var(--line);padding-top:13px;margin-top:18px;font-size:13px}
+#backup summary,#remembered summary{cursor:pointer;color:var(--accent);font-weight:600;padding:6px 0}
 #restoreTab{display:block;margin:8px auto 0;font-size:13px}
 #restorePreview{padding:14px;background:var(--card);border:1px solid var(--line);border-radius:16px}
 #restorePreview button{width:100%}
@@ -146,7 +146,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:600;padding:4px 0}
 #remaining{font-size:13px;margin:8px 0 0}
 #refreshQR{margin-top:12px}
 body.tab:has(#scan:not([hidden])) main{margin:1vh auto}
-#drive.invite{background:var(--accent);color:var(--on)}
+#welcome:not([hidden])+nav #drive{background:var(--accent);color:var(--on)}
 
 #welcome:not([hidden])+nav{flex-direction:column;border:0;padding:0}
 #welcome:not([hidden])+nav button{min-height:45px}
@@ -155,3 +155,11 @@ body.tab:has(#scan:not([hidden])) main{margin:1vh auto}
 #byFile[open] summary{margin-bottom:10px}
 
 #saveCopy{margin-top:8px}
+
+/* One mistake, shown beside the box it belongs to. */
+#fieldError{color:var(--warn);font-size:13px;font-weight:600;margin:-6px 0 12px}
+#access input[aria-invalid]{border-color:var(--warn)}
+#reveal{display:block;font-size:13px;margin:-8px 0 8px auto;padding-inline:4px}
+#again{display:block;max-width:100%;margin:6px auto 0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#forgetAsk button{margin-bottom:8px}
+#forgetYes{color:var(--warn)}

@@ -48,6 +48,14 @@ def menu(kind):
 def files():
     return worker.evaluate("async () => (await chrome.storage.local.get('files')).files")
 
+def forget(page):
+    expect(page.locator('#lock')).to_be_hidden()
+    page.click('#remembered summary')
+    page.click('#forget')
+    expect(page.locator('#forgetText')).to_contain_text('browser passphrase')
+    page.click('#forgetYes')
+    expect(page.locator('#enter')).to_have_text('Unlock')
+
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     root = Path(tmp) / 'unpacked'
     profile = Path(tmp) / 'profile'
@@ -114,8 +122,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     assert worker.evaluate('pickers === 0')
     page = open_view()
     expect(page.locator('#summary')).to_contain_text('0 batches waiting')
-    page.click('#lock')
-    expect(page.locator('#enter')).to_have_text('Unlock')
+    page.fill('#note', 'Unfinished in the popup')
+    forget(page)
     assert not worker.evaluate("chrome.alarms.getAll()")
     assert not worker.evaluate("chrome.storage.session.get('drive')")
     with ctx.expect_page() as created:
@@ -126,15 +134,22 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     review.fill('#password', password)
     review.click('#enter')
     expect(review.locator('#url')).to_have_value('https://example.org/read')
+    # A right-click preview must not replace the note left in the popup.
+    review.fill('#note', 'Typed in the preview')
     assert len(files()) == count + 3
     review.close()
+    popup = open_view()
+    popup.fill('#password', password)
+    popup.click('#enter')
+    expect(popup.locator('#note')).to_have_value('Unfinished in the popup')
+    popup.close()
     page.click('#local')
     page.fill('#password', password)
     page.fill('#repeat', password)
     page.click('#enter')
     page.click('#trustLabel')
     page.click('#enableTrust')
-    expect(page.locator('#lock')).to_have_text('Lock & forget')
+    expect(page.locator('#remembered')).to_be_visible()
     page.close()
     assert not worker.evaluate('chrome.alarms.getAll()')
     menu('selection')
@@ -143,7 +158,6 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     expect(page.locator('#threads .meta')).to_contain_text('Device only')
     expect(page.locator('#threads button')).to_have_count(1)
     assert len(files()) == count + 3
-    page.click('#lock')
-    expect(page.locator('#enter')).to_have_text('Unlock')
+    forget(page)
     print(json.dumps(files()))
     ctx.close()

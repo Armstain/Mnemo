@@ -72,6 +72,7 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
             if 'full' in page.locator('#status').inner_text():
                 assert page.input_value('#note') == note
                 break
+            page.click('#again')
         else:
             raise AssertionError('Expected the encrypted history limit to stop the write')
         assert number > 60

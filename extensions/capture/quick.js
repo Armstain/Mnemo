@@ -12,6 +12,8 @@ export function hostQuick({ current, touch, list, save, lock, browse }) {
       if (!lease) throw new PilotError('Turn off Quick capture in the other sync tab first.');
       return new Promise(release => {
         const ports = new Set();
+        // Held in this unlocked tab's memory only. It ends with Quick capture.
+        let draft;
         function accept(port) {
           if (port.name !== name || port.sender?.id !== runtime.id ||
               port.sender.url !== runtime.getURL('index.html')) return;
@@ -29,17 +31,19 @@ export function hostQuick({ current, touch, list, save, lock, browse }) {
             if (message.type === 'lock') return lock();
             touch();
             if (message.type === 'library') return browse();
+            if (message.type === 'draft') { draft = message.input; return; }
             if (message.type !== 'save' || saving) return;
             saving = true;
             try {
               const result = await save(message.input);
+              if (!result.duplicate) draft = undefined;
               send({ type: 'saved', ...result, ...list() });
             } catch (error) {
               send({ type: 'error', message: error instanceof PilotError ? error.message :
                 'Couldn’t confirm this save. Check the sync tab before retrying.' });
             } finally { saving = false; }
           });
-          send({ type: 'ready', ...list() });
+          send({ type: 'ready', ...list(), draft });
         }
         runtime.onConnect.addListener(accept);
         resolve(() => {
@@ -79,6 +83,7 @@ export async function joinQuick(onLock) {
           browse: () => port.postMessage({ type: 'library' }),
           touch: () => port.postMessage({ type: 'touch' }),
           lock: () => port.postMessage({ type: 'lock' }),
+          draft: input => port.postMessage({ type: 'draft', input }),
           close: () => port.disconnect(),
           save: input => new Promise((resolve, reject) => {
             pending = { resolve, reject };

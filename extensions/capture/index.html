@@ -49,8 +49,10 @@
 <button id="changeFile" hidden>Choose another file</button>
 <form id="access" hidden autocomplete="off">
 <label id="codeRow" hidden>Android recovery code<input type="password" id="code" autocomplete="off" maxlength="60" spellcheck="false"></label>
-<label id="passRow">Browser passphrase<input type="password" id="password" aria-describedby="intro" autocomplete="new-password" maxlength="256" required></label>
-<label id="repeatRow" hidden>Confirm passphrase<input type="password" id="repeat" autocomplete="new-password" maxlength="256"></label>
+<label id="passRow">Browser passphrase<input type="password" id="password" aria-describedby="intro fieldError" autocomplete="new-password" maxlength="256" required></label>
+<label id="repeatRow" hidden>Confirm passphrase<input type="password" id="repeat" aria-describedby="fieldError" autocomplete="new-password" maxlength="256"></label>
+<button type="button" id="reveal" class="text">Show passphrase</button>
+<p id="fieldError" role="alert" hidden></p>
 <button class="primary" id="enter"></button>
 </form>
 </section>
@@ -142,12 +144,23 @@
 <p id="empty" hidden>No matches. Try another category or search.</p>
 <button class="text" id="switch" hidden></button>
 </section>
+<details id="remembered" hidden>
+<summary>This browser is remembered</summary>
+<p>Anyone using this profile can open this notebook and save to it.</p>
+<button type="button" id="forget" class="always">Lock &amp; forget this browser</button>
+<div id="forgetAsk" role="group" aria-labelledby="forgetText" hidden>
+<p id="forgetText"></p>
+<button type="button" id="forgetNo" class="always">Keep it remembered</button>
+<button type="button" id="forgetYes" class="always">Forget this browser</button>
+</div>
+</details>
 <details id="backup" hidden>
 <summary>Encrypted browser backup</summary>
 <p>Keep a copy of your local notebook. Restore it in an empty browser profile with this browser passphrase.</p>
 <button id="exportBackup">Download encrypted backup</button>
 </details>
 </section>
+<button type="button" id="again" class="text" hidden></button>
 <p id="status" tabindex="-1" role="status" aria-atomic="true" aria-live="polite">Opening notebook…</p>
 <footer id="footer">Test notes only · Locks on close or after 2 minutes idle</footer>
 </main>

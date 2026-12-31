@@ -159,6 +159,12 @@ def quick_saves():
             popup.click("#link")
         else:
             popup.fill("#note", "Quick note · বই পড়ি")
+            # The unlocked tab holds an unfinished note between popups.
+            popup.close()
+            popup = ctx.new_page()
+            popup.goto(origin)
+            expect(popup.locator("#note")).to_have_value("Quick note · বই পড়ি")
+            expect(popup.locator("#thread")).to_have_value("thread")
         popup.click("#save")
         expect(popup.locator("#status")).to_contain_text("Saved here")
         popup.close()
