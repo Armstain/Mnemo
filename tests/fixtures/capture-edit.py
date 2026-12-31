@@ -232,7 +232,7 @@ with sync_playwright() as runner:
                 expect.set_options(timeout=15000)
                 page = ctx.new_page()
                 page.goto(origin)
-                page.click('#local')
+                page.click('#withPass')
                 unlock(page, True)
                 names(page)
                 locked(page)

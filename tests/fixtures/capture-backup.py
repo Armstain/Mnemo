@@ -30,7 +30,7 @@ def preview(page, raw, password=secret):
 def export(page):
     page.goto(origin)
     expect(page.locator('#restoreTab')).to_be_visible()
-    page.click('#local')
+    page.click('#withPass')
     page.fill('#password', secret)
     page.fill('#repeat', secret)
     page.press('#repeat', 'Enter')

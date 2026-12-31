@@ -41,6 +41,8 @@ jobs:
         run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-draft.py
       - name: Prefill the page, read formatted notes safely and check the full tab
         run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-look.py
+      - name: Start with one press, save with Enter and add a passphrase later
+        run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-start.py
       - name: Use the notebook on its own, with editing, deleting, checklists and 600 changes
         run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-edit.py
       - name: Verify toolbar popup size and phone pairing controls

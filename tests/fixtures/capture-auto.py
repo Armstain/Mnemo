@@ -41,8 +41,8 @@ def wait_state(state, expected=None):
     raise AssertionError('Worker did not reach ' + state)
 
 def menu(kind):
-    worker.evaluate("""kind => pressMenu({menuItemId:kind, pageUrl:'https://example.org/read?a=secret#private',
-                    linkUrl:'https://example.net/link?private=1', selectionText:'Passage · বই'},
+    worker.evaluate("""kind => pressMenu({menuItemId:kind, pageUrl:'https://example.org/read?p=2&token=secret#private',
+                    linkUrl:'https://example.net/link?item=1&fbclid=private', selectionText:'Passage · বই'},
                     {title:'Study material'})""", kind)
 
 def files():
@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     assert 'example.org' not in review.url
     review.fill('#password', password)
     review.click('#enter')
-    expect(review.locator('#url')).to_have_value('https://example.org/read')
+    expect(review.locator('#url')).to_have_value('https://example.org/read?p=2')
     # A right-click preview must not replace the note left in the popup.
     review.fill('#note', 'Typed in the preview')
     assert len(files()) == count + 3
@@ -148,6 +148,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     expect(popup.locator('#note')).to_have_value('Unfinished in the popup')
     popup.close()
     page.click('#local')
+    page.click('#withPass')
     page.fill('#password', password)
     page.fill('#repeat', password)
     page.click('#enter')

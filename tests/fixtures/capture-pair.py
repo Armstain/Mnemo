@@ -163,7 +163,8 @@ def quick_saves():
         popup = ctx.new_page()
         popup.goto(origin)
         expect(popup.locator("#deskTitle")).to_have_text("Quick capture")
-        expect(popup.locator("#save")).to_have_text("Save and sync")
+        expect(popup.locator("#summary")).to_have_text("Syncs each save")
+        expect(popup.locator("#save")).to_have_text("Save")
         popup.select_option("#thread", "thread")
         if i:
             failure = "revoked"
@@ -185,14 +186,14 @@ def quick_saves():
             expect(page.locator("#status")).to_contain_text("Synced just now")
     expect(page.locator("#status")).to_contain_text("Drive access is unavailable")
     expect(page.locator("#summary")).to_have_text("1 change waiting")
-    expect(page.locator("#threads .meta")).to_contain_text("Waiting to sync")
+    expect(page.locator("#threads .state")).to_have_text("Waiting to sync")
     expect(page.locator("#threads .name")).to_have_text("Private course")
     assert len(attempts) == 1 and page.evaluate("window.grants") == grants
     failure = None
     page.click("#transfer")
     expect(page.locator("#status")).to_contain_text("Synced just now")
     expect(page.locator("#summary")).to_have_text("Synced")
-    expect(page.locator("#threads .meta")).not_to_contain_text("Waiting")
+    expect(page.locator("#threads .state")).to_have_count(0)
     assert len(attempts) == 2 and page.evaluate("window.grants") == grants + 1
     popup = ctx.new_page()
     popup.goto(origin)
@@ -250,9 +251,15 @@ def quick_saves():
     # Device notes are invisible in a paired profile until an explicit copy.
     device = ctx.new_page()
     device.goto(origin + "#device")
-    device.fill("#password", profile_pass)
-    device.fill("#repeat", profile_pass)
-    device.click("#enter")
+    # One browser copies from a notebook with a passphrase, the other without.
+    own = bool(os.environ.get("BRAVE"))
+    if own:
+        device.click("#local")
+    else:
+        device.click("#withPass")
+        device.fill("#password", profile_pass)
+        device.fill("#repeat", profile_pass)
+        device.click("#enter")
     device.select_option("#category", "health")
     device.fill("#title", "Lab device thread")
     device.fill("#note", "Keep this original")
@@ -266,8 +273,12 @@ def quick_saves():
     for attempt in range(2):
         owner.click("#more")
         owner.click("#bring summary")
-        owner.fill("#localPass", profile_pass)
-        owner.press("#localPass", "Enter")
+        if own:
+            expect(owner.locator("#localPass")).to_be_hidden()
+            owner.click("#fromDevice button")
+        else:
+            owner.fill("#localPass", profile_pass)
+            owner.press("#localPass", "Enter")
         expect(owner.locator("#source option")).to_contain_text("Health")
         expect(owner.locator("#threads .name")).to_have_count(1 + attempt)
         owner.click("#copy")

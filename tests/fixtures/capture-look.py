@@ -36,7 +36,7 @@ def popup(ctx, address=article + '?utm=secret#part', title='Article title'):
 
 def prefill(ctx):
     page = popup(ctx)
-    page.click('#local')
+    page.click('#withPass')
     unlock(page, True)
     # The page is ready to save, without its tracking, and the note has focus.
     expect(page.locator('#url')).to_have_value(article)

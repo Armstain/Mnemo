@@ -43,22 +43,44 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
         page = ctx.new_page()
         page.route('https://example.test/**', lambda route: route.fulfill(
             content_type='text/html', body='<title>Notes test</title><p>Disposable reading page</p>'))
-        page.goto('https://example.test/article?private=yes#fragment')
+        page.goto('https://example.test/article?id=7&utm_source=mail&access_token=private#fragment')
         page.bring_to_front()
         page.wait_for_timeout(1200)
         with ctx.expect_page(timeout=40000) as opened:
             page.mouse.click(170, 120, button='right')
             click_save_page()
         view = opened.value
-        expect(view.locator('#status')).to_contain_text('review')
+        # The first save ever needs one press more than the next ones.
+        expect(view.locator('#status')).to_contain_text('Start a notebook')
         assert view.url == origin
-        view.fill('#password', 'temporary test words')
-        view.fill('#repeat', 'temporary test words')
-        view.click('#enter')
-        expect(view.locator('#url')).to_have_value('https://example.test/article')
+        view.click('#local')
+        expect(view.locator('#url')).to_have_value('https://example.test/article?id=7')
         expect(view.locator('#title')).to_have_value('Notes test')
         view.click('#save')
         expect(view.locator('#status')).to_have_text('Saved in this browser.')
-        print('PASS real Brave context menu, private preview and save')
+        view.close()
+        # The real shortcut saves the page and the selected words, with no window.
+        page.goto('https://example.test/second')
+        page.bring_to_front()
+        page.locator('p').select_text()
+        count = len(ctx.pages)
+        worker = ctx.service_workers[0]
+        subprocess.run(['xdotool', 'key', '--clearmodifiers', 'alt+shift+s'], check=True)
+        for _ in range(80):
+            if worker.evaluate('chrome.action.getBadgeText({})') == '✓':
+                break
+            page.wait_for_timeout(100)
+        else:
+            raise AssertionError('The shortcut did not save: ' + str(worker.evaluate('chrome.commands.getAll()')))
+        assert len(ctx.pages) == count
+        view = ctx.new_page()
+        view.goto(origin)
+        expect(view.locator('#threads .name')).to_have_count(2)
+        view.locator('#threads .name').first.click()
+        expect(view.locator('#reader')).to_contain_text('Disposable reading page')
+        expect(view.locator('#reader a')).to_have_attribute('href', 'https://example.test/second')
+        view.click('#more')
+        expect(view.locator('#keys')).to_contain_text('saves the page')
+        print('PASS real Brave context menu, one-press start and page shortcut')
     finally:
         ctx.close()

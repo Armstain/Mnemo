@@ -1,11 +1,36 @@
+import { configured } from './notebook';
+
 // IndexedDB structured-clones a non-extractable CryptoKey, never a password.
 // This grants the entire browser profile access until the user locks it.
 export const api = globalThis.browser?.storage?.session ? globalThis.browser : globalThis.chrome;
 export const available = !!(api?.runtime?.id && api.storage?.session && !api.extension?.inIncognitoContext);
 export const changes = available ? new BroadcastChannel('mnemo-browser-v1') : null;
 
-export function trust(value) {
-  const write = value !== undefined;
+export const trust = value => access(store => value === undefined ? store.get(1) : value ? store.put(value, 1) : store.delete(1),
+  value !== undefined);
+
+// A notebook started without a passphrase has only this key. Create it once,
+// even if two windows start together, and never replace it: losing it would
+// lose the notes. It counts as an open notebook once `ready` is written.
+export async function ownKey() {
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const made = { mode: 'local', own: true, id: crypto.randomUUID(), key };
+  await access(store => { store.get(2).onsuccess = ({ target }) => { if (!target.result) store.put(made, 2); }; }, true);
+  return access(store => store.get(2));
+}
+export const ownReady = own => access(store => store.put({ ...own, ready: true }, 2), true);
+export const dropOwn = () => access(store => store.delete(2), true);
+
+/** What opens without asking: a remembered notebook, or one with no passphrase. */
+export async function remembered() {
+  const saved = await trust();
+  if (saved) return saved;
+  const own = await access(store => store.get(2));
+  // Once a phone is paired, a right-click must not quietly pick the other notebook.
+  return own?.ready && !await configured('paired') ? own : undefined;
+}
+
+function access(work, write = false) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('mnemo-browser-v1', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('access');
@@ -13,9 +38,8 @@ export function trust(value) {
     request.onsuccess = () => {
       const db = request.result;
       const tx = db.transaction('access', write ? 'readwrite' : 'readonly');
-      const store = tx.objectStore('access');
-      const action = !write ? store.get(1) : value ? store.put(value, 1) : store.delete(1);
-      tx.oncomplete = () => resolve(action.result);
+      const action = work(tx.objectStore('access'));
+      tx.oncomplete = () => resolve(action?.result);
       tx.onabort = () => reject(tx.error);
       db.close();
     };

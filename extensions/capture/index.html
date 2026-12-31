@@ -37,13 +37,26 @@
 <button type="button" id="forgetYes" class="always">Forget this browser</button>
 </div>
 </details>
+<details id="protect" hidden>
+<summary>Add a passphrase</summary>
+<p>Mnemo will ask for it each time you open this notebook. Use 12 or more characters. Nobody can reset it for you.</p>
+<form id="protectForm" autocomplete="off">
+<label>New passphrase<input type="password" id="newPass" autocomplete="new-password" maxlength="256" required></label>
+<label>Confirm passphrase<input type="password" id="newRepeat" autocomplete="new-password" maxlength="256" required></label>
+<button>Add passphrase and lock</button>
+</form>
+</details>
 <details id="backup" hidden>
 <summary>Back up this notebook</summary>
-<p>Keep a copy of your local notebook. Restore it in an empty browser profile with this browser passphrase.</p>
+<p id="backupText"></p>
+<form id="backupForm" autocomplete="off">
+<label id="filePassRow">Passphrase for this file<input type="text" id="filePass" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="256"></label>
 <button id="exportBackup">Download encrypted backup</button>
+</form>
 </details>
 <button class="text" id="switch" hidden></button>
 </div>
+<p id="keys" hidden></p>
 <div id="tools" hidden>
 <div id="quickPanel" hidden>
 <button id="quickToggle" aria-pressed="false" aria-describedby="quickHelp">Turn on Quick capture</button>
@@ -51,9 +64,9 @@
 </div>
 <details id="bring" hidden>
 <summary>Copy a thread from this browser</summary>
-<p>Unlock your separate browser-only notebook to choose one thread. The original stays there.</p>
+<p>Choose one thread from your separate browser-only notebook. The original stays there.</p>
 <form id="fromDevice" autocomplete="off">
-<label>Browser-only notebook passphrase<input type="password" id="localPass" autocomplete="off" maxlength="256" required></label>
+<label id="localPassRow">Browser-only notebook passphrase<input type="password" id="localPass" autocomplete="off" maxlength="256" required></label>
 <button>Choose thread</button>
 </form>
 <div id="previewCopy" hidden>
@@ -73,19 +86,20 @@
 </header>
 <section id="welcome" hidden>
 <h1>Notes and links, kept close</h1>
-<p>Save a thought or the page you’re on, and find it again later. Everything stays encrypted in this browser. If you use Mnemo on Android, you can sync with it.</p>
+<p>Save a thought or the page you’re on, and find it again later. It stays encrypted in this browser. Anyone using this browser profile can open it, unless you add a passphrase.</p>
 </section>
 <nav aria-label="Notebook" hidden id="modes">
 <button id="local" aria-pressed="true">This browser</button>
 <button id="drive" aria-pressed="false">Phone sync</button>
 </nav>
+<button id="withPass" class="text" hidden>Start with a passphrase</button>
 <section id="gate" hidden>
 <h1 id="heading"></h1>
 <p id="intro"></p>
 <button id="startQuick" hidden>Open sync &amp; Quick capture</button>
 <label id="rememberRow" hidden>
 <input type="checkbox" id="remember">
-<span>Remember this browser &amp; auto-sync
+<span><b id="rememberText">Remember this browser &amp; auto-sync</b>
 <span>Anyone using this profile can access your notes, even after a restart. Lock &amp; forget stops access.</span></span>
 </label>
 <button id="connect" class="primary" hidden>Choose Google account</button>

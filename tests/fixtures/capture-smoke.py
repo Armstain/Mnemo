@@ -26,7 +26,7 @@ def exercise(page, url):
     page.goto(url)
     if url.startswith("chrome-extension://"):
         expect(page.locator("#password")).to_be_hidden()
-        page.click("#local")
+        page.click("#withPass")
     expect(page.locator("#enter")).to_have_text("Create notebook")
     page.fill("#password", password)
     page.fill("#repeat", password)

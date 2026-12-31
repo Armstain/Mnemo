@@ -1,7 +1,7 @@
 import { DriveSession } from '../../packages/sync-core/drive-provider';
-import { cleanLink, unlock } from './notebook';
+import { pageLink, unlock } from './notebook';
 import { connect, driveReady, verifiedGrant } from './platform';
-import { api, cacheGrant, changes, trust } from './trust';
+import { api, cacheGrant, changes, remembered } from './trust';
 
 const periodic = 'mnemo-pull';
 const retry = 'mnemo-retry';
@@ -14,12 +14,10 @@ export function clipInput(info, tab) {
   const link = info.menuItemId === 'link';
   const address = link ? info.linkUrl : info.pageUrl;
   if (!address || !/^https?:/i.test(address)) throw Error();
-  const url = new URL(cleanLink(address));
-  url.search = '';
-  url.hash = '';
+  const url = pageLink(address);
   const note = info.menuItemId === 'selection' ? info.selectionText?.trim() : '';
   if (info.menuItemId === 'selection' && (!note || note.length > 8192)) throw Error();
-  return { title: link ? url.hostname : (tab.title || '').slice(0, 160), url: url.href, note, parent: '' };
+  return { title: link ? new URL(url).hostname : (tab.title || '').slice(0, 160), url, note, parent: '' };
 }
 
 export function background() {
@@ -35,7 +33,7 @@ export function background() {
     await badge(state === 'synced' ? '' : state === 'local' ? '✓' : state === 'waiting' ? '…' : '!');
   }
   async function schedule() {
-    const access = await trust();
+    const access = await remembered();
     if (driveReady && access?.mode === 'paired') {
       if (!await alarms.get(periodic)) await alarms.create(periodic, { periodInMinutes: 30 });
       return true;
@@ -44,9 +42,9 @@ export function background() {
     return false;
   }
   async function exchange(allowRetry) {
-    const access = await trust();
+    const access = await remembered();
     if (!driveReady || access?.mode !== 'paired') return;
-    const current = async () => (await trust())?.id === access.id;
+    const current = async () => (await remembered())?.id === access.id;
     let book, session;
     try {
       if (globalThis.navigator?.onLine === false) throw Error();
@@ -96,7 +94,7 @@ export function background() {
   async function menu(info, tab) {
     if (tab?.incognito || !menus.some(([id]) => id === info.menuItemId)) return;
     const input = clipInput(info, tab);
-    const access = await trust();
+    const access = await remembered();
     if (!access) {
       // Deliver directly to an extension page. The URL holds only a short-
       // lived random handle. No selections or URLs enter browser storage.
@@ -108,9 +106,9 @@ export function background() {
     }
     const book = await unlock(access.mode, access.key);
     try {
-      if ((await trust())?.id !== access.id) throw Error();
+      if ((await remembered())?.id !== access.id) throw Error();
       const result = await book.save(input);
-      if (result.duplicate && (await trust())?.id === access.id) {
+      if (result.duplicate && (await remembered())?.id === access.id) {
         await storage.session.set({ repeatSave: access.id });
         if (!book.paired || !book.pending) {
           const { state } = await storage.session.get('state');
@@ -119,7 +117,7 @@ export function background() {
         }
       } else if (!result.duplicate) await storage.session.remove('repeatSave');
     } finally { book.close(); }
-    if ((await trust())?.id !== access.id) return;
+    if ((await remembered())?.id !== access.id) return;
     if (driveReady && access.mode === 'paired') {
       await report('waiting');
       await sync();
@@ -141,7 +139,7 @@ export function background() {
     }
     if (message.type === 'enabled') return start();
     if (message.type === 'save') return sync();
-    if (message.type === 'verified' && await trust()) return report('synced');
+    if (message.type === 'verified' && await remembered()) return report('synced');
     if (message.type === 'seen') return badge('');
   }
   runtime.onMessage.addListener((message, sender, respond) => {
@@ -160,6 +158,20 @@ export function background() {
   runtime.onStartup.addListener(start);
   alarms?.onAlarm.addListener(alarm => {
     if (alarm.name === periodic || alarm.name === retry) void sync(alarm.name !== retry);
+  });
+  // One press saves the page, with the passage people selected on it.
+  async function press(tab) {
+    tab ??= (await api.tabs.query({ active: true, currentWindow: true }))[0];
+    let selectionText = '';
+    try {
+      const [{ result }] = await api.scripting.executeScript({ target: { tabId: tab.id },
+        func: () => (window.getSelection()?.toString() || '').trim().slice(0, 8192) });
+      selectionText = result ?? '';
+    } catch { /* Some pages cannot be read. Their address still can. */ }
+    await menu({ menuItemId: selectionText ? 'selection' : 'page', pageUrl: tab.url, selectionText }, tab);
+  }
+  api.commands?.onCommand.addListener((command, tab) => {
+    if (command === 'save-page') void press(tab).catch(() => report('clip-error'));
   });
   contextMenus.onClicked.addListener((info, tab) => {
     void menu(info, tab).catch(() => report('clip-error'));

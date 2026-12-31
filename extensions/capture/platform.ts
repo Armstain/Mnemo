@@ -1,6 +1,6 @@
 import { DriveSession, PilotError } from '../../packages/sync-core/drive-provider';
 import { authorizeBrave } from '../chrome/brave';
-import { cleanLink } from './notebook';
+import { pageLink } from './notebook';
 
 declare const __CAPTURE_CLIENT__: string;
 declare const __CAPTURE_REDIRECT__: string;
@@ -50,10 +50,7 @@ export async function readPage(withQuote: boolean) {
   if (!tab?.url || tab.id === undefined || !/^https?:/i.test(tab.url)) {
     throw new PilotError('This page is restricted. Type your note or paste a public link.');
   }
-  const url = new URL(cleanLink(tab.url));
-  // Default to a preview without tracking parameters or fragments.
-  url.search = '';
-  url.hash = '';
+  const url = pageLink(tab.url);
   let note = '';
   if (withQuote) {
     try {
@@ -66,5 +63,5 @@ export async function readPage(withQuote: boolean) {
     if (!note) throw new PilotError('Select a passage on the page first.');
     if (note.length > 8192) throw new PilotError('Select a shorter passage, up to 8,192 characters.');
   }
-  return { url: url.href, title: (tab.title ?? '').slice(0, 160), note };
+  return { url, title: (tab.title ?? '').slice(0, 160), note };
 }

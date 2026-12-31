@@ -30,7 +30,7 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
 
         page.goto(origin)
         if page.locator('#welcome').count():
-            page.click('#local')
+            page.click('#withPass' if page.locator('#withPass').count() else '#local')
         page.fill("#password", password)
         page.fill("#repeat", password)
         page.click("#enter")

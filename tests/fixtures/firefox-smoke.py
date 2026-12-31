@@ -71,13 +71,10 @@ with webdriver.Firefox(service=service, options=options) as driver:
     def type_text(value):
         keyboard('type', '--delay', '25', value)
 
-    verify('create notebook', 'start a local notebook', 'confirm passphrase')
-    # The passphrase field is focused as soon as the page is ready.
-    type_text('TemporaryLabWords42')
-    key('Tab')
-    type_text('TemporaryLabWords42')
+    verify('start a notebook')
+    # Start is focused as soon as the page is ready.
     key('Return')
-    verify('new thread', 'category')
+    verify('want to remember')
     # The note is focused. Thread, category and Save follow it.
     type_text('Study article')
     key('Tab', 'Tab', 'Tab', 'Return')
@@ -85,8 +82,6 @@ with webdriver.Firefox(service=service, options=options) as driver:
     # once the note is saved.
     verify('want to remember', 'study article', everything=True)
     key('ctrl+r')
-    verify('unlock your notebook', 'browser passphrase')
-    type_text('TemporaryLabWords42')
-    key('Return')
-    verify('study article')
-    print('PASS installed Firefox add-on, offline save, lock and reopen')
+    # It opens by itself. Pairing covers the passphrase in this browser.
+    verify('want to remember', 'study article', everything=True)
+    print('PASS installed Firefox add-on, one-press start, offline save and reopen')

@@ -43,6 +43,12 @@ const phoneMarker = utf8ToBytes('mnemoQR1');
 const phoneProfile = (bytes: Uint8Array) => equalBytes(bytes.slice(0, phoneMarker.length), phoneMarker);
 export async function needsPhone() { return phoneProfile(await lockedProfile('paired')); }
 
+// A notebook started without a passphrase is sealed with a random key that
+// the browser keeps and never reveals. Adding a passphrase later reseals it.
+const ownMarker = utf8ToBytes('mnemoOWN');
+const ownProfile = (bytes: Uint8Array) => equalBytes(bytes.slice(0, ownMarker.length), ownMarker);
+export async function needsNothing() { return await configured('local') && ownProfile(await lockedProfile('local')); }
+
 async function profileKey(secret: string | CryptoKey | Uint8Array, salt: Uint8Array) {
   if (typeof secret === 'string') return wrappingKey(secret, salt);
   if (!(secret instanceof Uint8Array)) return secret;
@@ -52,16 +58,21 @@ async function profileKey(secret: string | CryptoKey | Uint8Array, salt: Uint8Ar
     { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
-async function prepare(mode: Mode, passphrase: string | Uint8Array, vault: Vault, connection?: Connection, initial?: Packet[]) {
+async function seal(mode: Mode, passphrase: string | CryptoKey | Uint8Array, profile: Profile) {
   if (typeof passphrase === 'string' && passphrase.trim().length < 12) throw new PilotError('Use a passphrase of at least 12 characters.');
-  const device = randomId();
   const salt = randomBytes(16);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const profile: Profile = { device, id: vault.id, key: bytesToHex(vault.key), connection };
   const key = await profileKey(passphrase, salt);
   const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: context(mode) },
     key, new TextEncoder().encode(JSON.stringify(profile)));
-  const bytes = concatBytes(typeof passphrase === 'string' ? new Uint8Array() : phoneMarker, salt, iv, new Uint8Array(encrypted));
+  const marker = typeof passphrase === 'string' ? new Uint8Array() : passphrase instanceof Uint8Array ? phoneMarker : ownMarker;
+  return { key, bytes: concatBytes(marker, salt, iv, new Uint8Array(encrypted)) };
+}
+
+async function prepare(mode: Mode, passphrase: string | CryptoKey | Uint8Array, vault: Vault, connection?: Connection, initial?: Packet[]) {
+  const device = randomId();
+  const profile: Profile = { device, id: vault.id, key: bytesToHex(vault.key), connection };
+  const { key, bytes } = await seal(mode, passphrase, profile);
   // Create the empty encrypted journal before publishing its pointer. Races
   // cannot replace an existing profile or reuse its device counter.
   const slot = await indexedDBSlot(device);
@@ -82,7 +93,7 @@ export function pairFile(raw: string, code: string, passphrase: string) {
   return prepare('paired', passphrase, vault, connection, packets);
 }
 
-export function createLocal(passphrase: string) {
+export function createLocal(passphrase: string | CryptoKey) {
   return prepare('local', passphrase, { id: randomId(), epoch: 1, key: randomBytes(32) });
 }
 
@@ -150,7 +161,7 @@ export async function pairing(session: DriveSession) {
 
 async function decryptProfile(mode: Mode, passphrase: string | CryptoKey | Uint8Array, bytes: Uint8Array) {
   if (bytes.length < 45 || bytes.length > 4096) throw Error();
-  if (mode === 'paired' && phoneProfile(bytes)) bytes = bytes.subarray(phoneMarker.length);
+  if (mode === 'paired' ? phoneProfile(bytes) : ownProfile(bytes)) bytes = bytes.subarray(phoneMarker.length);
   const key = await profileKey(passphrase, bytes.slice(0, 16));
   const data = await crypto.subtle.decrypt({ name: 'AES-GCM', additionalData: context(mode),
     iv: new Uint8Array(bytes.slice(16, 28)) }, key, new Uint8Array(bytes.subarray(28)));
@@ -173,8 +184,10 @@ async function lockedProfile(mode: Mode) {
 const signature = new TextEncoder().encode('mnemo-local-v1\n');
 export const backupLimit = PORTABLE_LIMIT;
 
-async function localBackup(vault: Vault, current: Checkpoint) {
-  const profile = await lockedProfile('local');
+async function localBackup(vault: Vault, current: Checkpoint, open: Profile, passphrase: string) {
+  let profile = await lockedProfile('local');
+  // A file leaves this browser, so it always needs a passphrase of its own.
+  if (ownProfile(profile)) profile = (await seal('local', passphrase, open)).bytes;
   const stored = await portableCheckpoint(vault, current);
   const header = new DataView(new ArrayBuffer(10));
   header.setUint16(0, profile.length);
@@ -237,6 +250,19 @@ export function cleanLink(input: string) {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.href.length > 4096) {
     throw new PilotError('Use a public HTTP or HTTPS link without credentials.');
   }
+  return url.href;
+}
+
+// Saved pages keep the parts of the address that say which page it is, such as
+// a video or a thread. Trackers, sign-in secrets and positions are dropped.
+const extra = /^(utm.*|_?hs(enc|mi)|(fb|g|d|y|ms|tw|tt)clid|[gw]braid|igshid?|mc_[ce]id|_g[al]|mkt_tok|oly_\w+_id|vero_id|ref_(src|url)|si|x-amz-.*)$|(^|[_-])(token|auth|session|session_?id|sid|password|passwd|pwd|secret|sig|signature|otp|jwt|ticket|api_?key)$/i;
+export function pageLink(input: string) {
+  const url = new URL(cleanLink(input));
+  const names = [...new Set(url.searchParams.keys())];
+  // The pair that ends a sign-in, not a page.
+  const signIn = names.includes('code') && names.includes('state');
+  for (const name of names) if (extra.test(name) || signIn && /^(code|state)$/.test(name)) url.searchParams.delete(name);
+  if (!/^#!?\/[^?=&]*$/.test(url.hash)) url.hash = '';
   return url.href;
 }
 
@@ -378,12 +404,23 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
       return exportTransfer('browser', connection, vault, current.packets.filter(p => pending.has(p.id)));
     },
     paired: !!connection,
-    async backup() {
+    async backup(passphrase = '') {
       if (connection || !current) throw Error('Only local notebooks support this backup.');
       await fresh();
-      const file = await localBackup(vault, current);
+      const file = await localBackup(vault, current, profile, passphrase);
       await fresh();
       return file;
+    },
+    // Same notes, same journal. Only the way in changes, in one step.
+    async protect(passphrase: string) {
+      if (connection) throw Error('Paired');
+      const { bytes } = await seal('local', passphrase, profile);
+      const pointer = await profileSlot('local');
+      try {
+        const stored = await pointer.load();
+        if (!stored || !ownProfile(stored.bytes)) throw new PilotError('This notebook already has a passphrase.');
+        await pointer.swap(stored.revision, { revision: stored.revision + 1, bytes });
+      } finally { pointer.close(); }
     },
     get pending() { return connection ? replica.pending : 0; },
     view: () => replica.view(),

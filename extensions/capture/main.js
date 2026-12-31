@@ -2,9 +2,9 @@ import { CATEGORIES } from '../../types/mnemo';
 import { PilotError } from '../../packages/sync-core/drive-provider';
 import { reviews } from '../../packages/sync-core/review';
 import { transferLimit } from '../../packages/sync-core/transfer';
-import { backupLimit, previewBackup, pairFile, cleanLink, configured, needsPhone, createLocal, pairing, unlock } from './notebook';
+import { backupLimit, previewBackup, pairFile, cleanLink, configured, needsNothing, needsPhone, createLocal, pairing, unlock } from './notebook';
 import { draftStore } from './draft';
-import { api, available, cacheGrant, changes, trust, wake } from './trust';
+import { api, available, cacheGrant, changes, dropOwn, ownKey, ownReady, remembered, trust, wake } from './trust';
 import { verifiedGrant, canRead, connect, driveReady, openSync, readPage } from './platform';
 import { blocks } from './rich';
 import { smartTitle } from './smart';
@@ -34,6 +34,7 @@ export function start() {
   let stopQuick, guest, grant, pairingGrant;
   let drafts, clipped, land, leaving;
   let page, opener, syncState, editing, linking, onlyLinks, naming;
+  let starting = false;
   let expires = 0;
   let touched = 0;
 
@@ -55,11 +56,14 @@ export function start() {
       ' You can forget this browser at any time.');
     text('enableTrust', automatic ? 'Remember browser & sync' : 'Remember this browser');
     show('lock', !access);
-    show('remembered', !!access);
+    show('remembered', !!access && !access.own);
+    show('protect', !!access?.own);
+    show('filePassRow', !!access?.own);
+    text('backupText', 'Keep a copy of this notebook. To restore it in another browser, you’ll need ' +
+      (access?.own ? 'the passphrase you choose here.' : 'this browser passphrase.'));
     if (!access) return;
     if (states.includes(state)) syncState = state;
     text('footer', 'Test notes only');
-    if (automatic) text('save', 'Save and sync');
     statusUI();
   }
   // One short answer to "is it safe?". The popup adds what to do about it.
@@ -607,7 +611,7 @@ export function start() {
     const mixed = el('filterPlace').options.length > 2;
     if (!mixed) el('filterPlace').value = '';
     show('filterPlace', mixed);
-    text('switch', book.paired ? 'Lock & open browser-only notes' : 'Lock & open phone sync');
+    text('switch', book.paired ? 'Lock & open browser-only notes' : access?.own ? 'Sync with my phone' : 'Lock & open phone sync');
     const content = new Map();
     const latest = new Map();
     const links = new Set();
@@ -673,8 +677,13 @@ export function start() {
         meta.append(make('span', capital(thread.category), 'sr'), make('span', ago(touchedAt.get(thread.id))));
         // Say it only when something is different from what people expect.
         const state = place(thread.id);
-        if (state !== 'drive' && state !== 'local') meta.append(make('span', storage[state], state));
-        button.setAttribute('aria-describedby', line.id + ' ' + meta.id);
+        const odd = state !== 'drive' && state !== 'local';
+        if (odd) {
+          const note = make('span', storage[state], 'state ' + state);
+          note.id = 'state-' + n;
+          words.append(note);
+        }
+        button.setAttribute('aria-describedby', line.id + ' ' + meta.id + (odd ? ' state-' + n : ''));
         button.onclick = () => {
           if (busy || editing) return;
           message('');
@@ -804,7 +813,7 @@ export function start() {
   el('switch').onclick = () => {
     const target = book.paired ? '#device' : '#phone';
     if (clipped && hasDraft() && !window.confirm('Discard this unsaved note and lock?')) return;
-    if (access) return askForget(target);
+    if (access && !access.own) return askForget(target);
     location.hash = target;
     lock();
   };
@@ -836,6 +845,7 @@ export function start() {
     const home = el(url ? 'linkText' : 'sheet');
     if (el('titleRow').parentElement !== home) home.prepend(el('titleRow'));
     show('titleRow', !!url || !el('thread').value);
+    el('note').placeholder = url ? 'Add a thought, or press Enter' : 'What do you want to remember?';
     text('thumb', (el('title').value.trim() || host(url) || '+')[0].toUpperCase());
   }
   function attach(found) {
@@ -891,9 +901,21 @@ export function start() {
     el('menu').append(el('footer'));
     show('more', true);
     show('full', !wide && !book.paired);
+    void Promise.resolve(api?.commands?.getAll()).then(all => {
+      const keys = (all ?? []).filter(c => c.shortcut).map(c => c.shortcut + (c.name === 'save-page' ? ' saves the page you’re on' : ' opens Mnemo'));
+      if (ended || !keys.length) return;
+      text('keys', keys.join(' · '));
+      show('keys', true);
+    }).catch(() => {});
     if (!tab) { el('transfer').classList.add('line'); el('menu').prepend(el('transfer')); }
     show('tools', book.paired && tab);
-    if (book.paired && tab) void configured('local').then(ok => { if (!ended) show('bring', ok); }).catch(() => {});
+    if (book.paired && tab) void configured('local').then(async ok => {
+      const open = ok && available && await needsNothing();
+      if (ended) return;
+      show('bring', ok);
+      show('localPassRow', !open);
+      el('localPass').required = !open;
+    }).catch(() => {});
     accessUI();
     if (access) void api.storage.session.get(['state', 'repeatSave']).then(({ state, repeatSave }) => {
       if (ended || !book || !access) return;
@@ -1012,13 +1034,27 @@ export function start() {
     el('showLibrary').onclick = () => guest.browse();
     text('summary', automatic ? 'Syncs each save' : 'Sync from the open tab');
     show('summary', true);
-    text('save', automatic ? 'Save and sync' : 'Save');
+    text('save', 'Save');
     text('footer', 'Close the sync tab or lock to end Quick capture.');
     resume(draft);
     land = 'note';
   }
 
-  async function gate(target, first = false) {
+  // One press from nothing to a notebook. It opens by itself from then on.
+  async function openOwn() {
+    const own = await ownKey();
+    let next;
+    try { if (!await configured('local')) next = await createLocal(own.key); }
+    catch (error) { if (!await configured('local')) throw error; }
+    try { next ??= await unlock('local', own.key); }
+    catch { throw new PilotError('This notebook cannot be opened here. Its key is missing from this browser.'); }
+    await ownReady(own);
+    access = own;
+    mode = 'local';
+    await opened(next);
+  }
+
+  async function gate(target, choosing = false) {
     mode = target;
     pair = undefined;
     el('access').reset();
@@ -1026,15 +1062,22 @@ export function start() {
     exists = await configured(mode);
     if (ended) return;
     const paired = target === 'paired';
+    if (!paired && exists && available && await needsNothing()) return openOwn();
     phoneOnly = paired && exists && await needsPhone();
     const invite = !wide && !paired && driveReady && !clipId && !await configured('paired');
-    const welcome = first && invite && available && !exists;
+    const welcome = !choosing && !paired && !wide && available && !exists;
     show('welcome', welcome);
+    show('withPass', welcome);
+    starting = welcome;
     text('local', welcome ? 'Start a notebook' : 'This browser');
-    text('drive', invite ? welcome ? 'Sync with my phone' : 'Pair my phone' : 'Phone sync');
+    text('drive', welcome ? 'Sync with my phone' : invite ? 'Pair my phone' : 'Phone sync');
     el('drive').classList.toggle('invite', invite);
     const needConnection = (!exists || phoneOnly) && paired;
-    show('rememberRow', tab && needConnection && driveReady && available);
+    const open = !needConnection && available;
+    el('remember').checked = false;
+    text('rememberText', open ? 'Remember this browser' : 'Remember this browser & auto-sync');
+    el(open ? 'enter' : 'connect').before(el('rememberRow'));
+    show('rememberRow', open || tab && needConnection && driveReady && available);
     show('passRow', !phoneOnly);
     el('password').required = !phoneOnly;
     for (const id of ['local', 'drive']) el(id).setAttribute('aria-pressed', String((id === 'drive') === paired));
@@ -1062,7 +1105,9 @@ export function start() {
     text('enter', exists ? 'Unlock' : 'Create notebook');
     reveal(false);
     if (!welcome && !needConnection) land = 'password';
-    message(clip ? 'Unlock to review your right-click capture.' : clipId ? 'That preview expired. Right-click again.' : '');
+    if (welcome) land = 'local';
+    text('footer', welcome ? 'Test notes only' : 'Test notes only · Locks on close or after 2 minutes idle');
+    message(clip ? welcome ? 'Start a notebook to keep this page.' : 'Unlock to review your right-click capture.' : clipId ? 'That preview expired. Right-click again.' : '');
   }
 
   function stopScan() {
@@ -1232,12 +1277,25 @@ export function start() {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
-  el('exportBackup').onclick = () => run(async () => {
-    const file = await book.backup();
+  el('protectForm').onsubmit = event => {
+    event.preventDefault();
+    const [password, repeat] = ['newPass', 'newRepeat'].map(id => el(id).value);
+    void run(async () => {
+      if (password !== repeat) throw new PilotError('Passphrases don’t match. Try again.');
+      if (hasDraft() || editing) throw new PilotError('Save or clear your note first.');
+      await book.protect(password);
+      await dropOwn();
+      changes.postMessage('locked');
+      lock();
+    }, 'Adding your passphrase…');
+  };
+  el('backupForm').onsubmit = event => { event.preventDefault(); void run(async () => {
+    const file = await book.backup(el('filePass').value);
     if (ended) return;
+    el('filePass').value = '';
     download(file, 'mnemo-capture.mnemo-local', 'application/octet-stream');
-    message('Backup prepared. Check your downloads and keep the browser passphrase separate.');
-  });
+    message('Backup prepared. Check your downloads and keep the passphrase separate.');
+  }); };
   el('restoreTab').onclick = () => run(() => openSync('restore'));
   el('restoreForm').onsubmit = event => {
     event.preventDefault();
@@ -1270,6 +1328,7 @@ export function start() {
     const password = el('password').value;
     const code = el('code').value;
     const repeat = el('repeat').value;
+    const keep = !pair && !el('rememberRow').hidden && el('remember').checked;
     // Keep what was typed, so one mistake does not mean starting over. An
     // unmasked field could be remembered by the browser's own form history.
     clearFieldError();
@@ -1289,6 +1348,7 @@ export function start() {
         else await opened(next);
       }
       else if (mode === 'local') await opened(await createLocal(password));
+      if (keep && book) await enableTrust();
     }, 'Opening…');
   };
   function hidePreview() {
@@ -1305,7 +1365,7 @@ export function start() {
     const pass = el('localPass').value;
     hidePreview();
     void run(async () => {
-      const local = await unlock('local', pass);
+      const local = await unlock('local', el('localPassRow').hidden ? (await ownKey()).key : pass);
       const { records } = local.view();
       local.close();
       if (ended || !el('bring').open) return;
@@ -1339,7 +1399,9 @@ export function start() {
     pageUI();
   };
   el('note').onkeydown = event => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+    // A page with nothing to add is ready. Enter has no other use there.
+    const ready = !event.shiftKey && !el('note').value.trim() && !el('linkCard').hidden && el('url').value.trim();
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey || ready) && !event.isComposing) {
       event.preventDefault();
       el('capture').requestSubmit();
     }
@@ -1352,7 +1414,8 @@ export function start() {
     if (ended) session.close();
     else await exchange(session);
   }, 'Checking Drive…');
-  el('local').onclick = () => run(() => gate('local'));
+  el('local').onclick = () => run(() => starting ? openOwn() : gate('local'));
+  el('withPass').onclick = () => run(() => gate('local', true));
   el('drive').onclick = () => run(() => el('drive').classList.contains('invite') ? openSync() : gate('paired'));
   el('lock').onclick = () => {
     if (guest) return guest.lock();
@@ -1426,13 +1489,13 @@ export function start() {
         clipped = !!clip;
         history.replaceState(null, '', location.pathname);
       }
-      const saved = await trust().catch(() => null);
+      const saved = await remembered().catch(() => null);
       if (saved && (!tab || saved.mode === 'paired') &&
           !(['#device', '#app'].includes(location.hash) && saved.mode !== 'local') &&
           !(location.hash === '#phone' && saved.mode !== 'paired')) {
         try {
           const next = await unlock(saved.mode, saved.key);
-          if ((await trust())?.id !== saved.id) { next.close(); return lock(); }
+          if ((await remembered())?.id !== saved.id) { next.close(); return lock(); }
           access = saved;
           mode = saved.mode;
           await opened(next);
@@ -1453,7 +1516,7 @@ export function start() {
       if (guest) { quickForm(guest.initial); return offerPage(); }
       return gate('paired');
     }
-    if (!restoring) return gate(tab ? 'paired' : 'local', true);
+    if (!restoring) return gate(tab ? 'paired' : 'local');
     if (await configured('local')) throw new PilotError('A local notebook already exists. Use a fresh browser profile.');
     show('restore', true);
     show('lock', true);

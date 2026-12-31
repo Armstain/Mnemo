@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { capture, recentCopy } from '@/extensions/capture/notebook';
+import { capture, pageLink, recentCopy } from '@/extensions/capture/notebook';
 import { Replica, type Checkpoint } from '@/packages/sync-core/replica';
 import { randomId } from '@/packages/sync-core/batch';
 import { randomBytes } from '@noble/ciphers/utils.js';
@@ -57,4 +57,19 @@ it('still recognizes the same note saved twice', async () => {
   expect(recentCopy(book, capture(input, now + 1000).edits, now + 1000)).toBe(first.id);
   const other = capture({ ...input, note: input.note + '\n- three' }, now + 1000);
   expect(recentCopy(book, other.edits, now + 1000)).toBeUndefined();
+});
+
+it('keeps the part of an address that says which page it is', () => {
+  for (const same of ['https://www.youtube.com/watch?v=abc&t=42', 'https://news.ycombinator.com/item?id=1',
+    'https://shop.test/list?page=2&q=red%20shoes', 'https://app.test/#/notes/7', 'https://example.org/a']) expect(pageLink(same)).toBe(same);
+});
+
+it('drops trackers, sign-in secrets and positions from a saved page', () => {
+  expect(pageLink('https://a.test/p?utm_source=x&id=1&fbclid=2&gclid=3#part')).toBe('https://a.test/p?id=1');
+  expect(pageLink('https://a.test/p?access_token=x&session_id=y&sig=z')).toBe('https://a.test/p');
+  expect(pageLink('https://a.test/back?code=x&state=y')).toBe('https://a.test/back');
+  expect(pageLink('https://a.test/course?code=CSE101')).toBe('https://a.test/course?code=CSE101');
+  expect(pageLink('https://a.test/#access_token=secret')).toBe('https://a.test/');
+  expect(pageLink('https://a.test/#/back?token=secret')).toBe('https://a.test/');
+  expect(() => pageLink('https://me:secret@a.test/')).toThrow();
 });

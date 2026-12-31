@@ -1241,8 +1241,8 @@ if (process.env.CAPTURE_LAB === '1') {
     expect(cards.filter(item => item.content === 'Passage · বই')).toHaveLength(1);
     expect((await notebook.getAllEntries()).flatMap(entry => entry.blocks)).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'text', markdown: 'Passage · বই' }),
-      expect.objectContaining({ kind: 'link', url: 'https://example.net/link' }),
-      expect.objectContaining({ kind: 'link', url: 'https://example.org/read' }),
+      expect.objectContaining({ kind: 'link', url: 'https://example.net/link?item=1' }),
+      expect.objectContaining({ kind: 'link', url: 'https://example.org/read?p=2' }),
     ]));
   }, 200000);
 }
