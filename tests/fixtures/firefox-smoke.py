@@ -81,7 +81,9 @@ with webdriver.Firefox(service=service, options=options) as driver:
     # The note is focused. Title, link, thread, category and Save follow it.
     type_text('Study article')
     key('Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Return')
-    verify('saved in this browser', '1 thread')
+    # Text recognition can miss the message, which is light on dark. The offer
+    # to continue the thread also appears only once the note is saved.
+    verify('saved in this browser', 'add another note to')
     key('ctrl+r')
     verify('unlock your notebook', 'browser passphrase')
     type_text('TemporaryLabWords42')
