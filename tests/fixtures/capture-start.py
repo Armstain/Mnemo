@@ -23,12 +23,14 @@ def start(ctx):
     """Two windows start together. Both must end in the same notebook."""
     page, other = popup(ctx), popup(ctx)
     for view in (page, other):
-        expect(view.locator('#local')).to_be_focused()
+        # Only one of two windows can be active. Each still has its own focus.
+        view.wait_for_function("document.activeElement.id === 'local'", timeout=15000)
         expect(view.locator('#password')).to_be_hidden()
     for view in (page, other):
         view.evaluate("document.querySelector('#local').click()")
     for view in (page, other):
-        expect(view.locator('#note')).to_be_focused()
+        view.wait_for_function("document.activeElement.id === 'note'", timeout=15000)
+        expect(view.locator('#note')).to_be_visible()
     other.close()
     page.close()
 
