@@ -132,6 +132,15 @@ def start():
     return context
 
 
+def uploaded(tab, count):
+    """What the fake Drive received, not what the page says it sent."""
+    for _ in range(250):
+        if len(attempts) == count:
+            break
+        tab.wait_for_timeout(100)
+    assert len(attempts) == count, (len(attempts), count)
+
+
 def quick_saves():
     global failure
     granted = page.evaluate("window.grants")
@@ -143,10 +152,10 @@ def quick_saves():
     page.click("#quickToggle")
     expect(page.locator("#quickToggle")).to_have_attribute("aria-pressed", "true")
     page.click("#transfer")
-    expect(page.locator("#status")).to_contain_text("exchange verified")
+    expect(page.locator("#status")).to_contain_text("Synced just now")
     grants = page.evaluate("window.grants")
     expect(page.locator("#threads .meta")).to_contain_text("Study")
-    expect(page.locator("#threads .meta")).to_contain_text("Device + Drive")
+    expect(page.locator("#summary")).to_have_text("Synced")
     assert grants == granted  # No second picker after pairing or repeat sync.
     for i in range(2):
         popup = ctx.new_page()
@@ -156,7 +165,8 @@ def quick_saves():
         popup.select_option("#thread", "thread")
         if i:
             failure = "revoked"
-            popup.click("#link")
+            # The page is already filled in. Saving it takes one click.
+            expect(popup.locator("#url")).to_have_value("https://example.org/article")
         else:
             popup.fill("#note", "Quick note · বই পড়ি")
             # The unlocked tab holds an unfinished note between popups.
@@ -169,18 +179,18 @@ def quick_saves():
         expect(popup.locator("#status")).to_contain_text("Saved here")
         popup.close()
         if not i:
-            expect(page.locator("#status")).to_contain_text("1 upload attempt")
+            uploaded(page, 1)
+            expect(page.locator("#status")).to_contain_text("Synced just now")
     expect(page.locator("#status")).to_contain_text("Drive access is unavailable")
-    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
-    expect(page.locator("#threads .meta")).to_contain_text("Waiting for Drive")
-    page.select_option("#filterPlace", "waiting")
+    expect(page.locator("#summary")).to_have_text("1 change waiting")
+    expect(page.locator("#threads .meta")).to_contain_text("Waiting to sync")
     expect(page.locator("#threads button")).to_have_text("Private course")
     assert len(attempts) == 1 and page.evaluate("window.grants") == grants
     failure = None
     page.click("#transfer")
-    expect(page.locator("#status")).to_contain_text("exchange verified")
-    expect(page.locator("#summary")).to_contain_text("0 batches waiting")
-    expect(page.locator("#threads .meta")).to_contain_text("Device + Drive")
+    expect(page.locator("#status")).to_contain_text("Synced just now")
+    expect(page.locator("#summary")).to_have_text("Synced")
+    expect(page.locator("#threads .meta")).not_to_contain_text("Waiting")
     assert len(attempts) == 2 and page.evaluate("window.grants") == grants + 1
     popup = ctx.new_page()
     popup.goto(origin)
@@ -217,7 +227,7 @@ def quick_saves():
             })()""")
         popup.goto(origin)
         expect(popup.locator("#deskTitle")).to_have_text("Quick capture")
-        expect(popup.locator("#save")).to_have_text("Save on this device")
+        expect(popup.locator("#save")).to_have_text("Save")
         if action == 'idle':
             owner.clock.fast_forward(121000)
             expect(owner.locator("#enter")).to_have_text("Unlock")
@@ -244,7 +254,7 @@ def quick_saves():
     device.fill("#title", "Lab device thread")
     device.fill("#note", "Keep this original")
     device.click("#save")
-    expect(device.locator("#threads .meta")).to_contain_text("Device only")
+    expect(device.locator("#summary")).to_have_text("Only in this browser")
     owner = ctx.new_page()
     owner.goto(origin + "#sync")
     owner.fill("#password", profile_pass)
@@ -260,8 +270,12 @@ def quick_saves():
         expect(owner.locator("#threads button")).to_have_count(2)
         if attempt:
             expect(owner.locator("#status")).to_contain_text("Already copied")
-    expect(device.locator("#threads .meta")).to_contain_text("Device only")
-    expect(owner.locator("#summary")).to_contain_text("1 batch waiting")
+    expect(device.locator("#summary")).to_have_text("Only in this browser")
+    expect(owner.locator("#summary")).to_have_text("1 change waiting")
+    owner.select_option("#filterPlace", "waiting")
+    expect(owner.locator("#threads button")).to_have_text(["Lab device thread"])
+    owner.select_option("#filterPlace", "drive")
+    expect(owner.locator("#threads button")).to_have_text(["Private course"])
     assert len(requests) == count
     owner.close()
     device.close()
@@ -286,6 +300,8 @@ def recover_offline_append():
     context.set_offline(True)
     before = len(requests)
     popup.fill("#note", note)
+    # Leave out the page. Only the typed text may reach the phone.
+    popup.click("#dropPage")
     popup.click("#save")
     expect(popup.locator("#status")).to_contain_text("Saved here")
     assert len(requests) == before
@@ -294,9 +310,9 @@ def recover_offline_append():
     files.extend(payload["deleted"])
     context = start()
     tab = unlock(context, sync=True)
-    expect(tab.locator("#summary")).to_contain_text("1 batch waiting")
+    expect(tab.locator("#summary")).to_have_text("1 change waiting")
     tab.click("#transfer")
-    expect(tab.locator("#status")).to_contain_text("exchange verified")
+    expect(tab.locator("#status")).to_contain_text("Synced just now")
     expect(tab.locator("#threads button")).to_have_count(0)
     expect(tab.locator("#choices article")).to_have_count(1)
     expect(tab.locator("#choices")).to_contain_text("Recovered change")
@@ -305,7 +321,8 @@ def recover_offline_append():
     tab.once("dialog", lambda dialog: dialog.dismiss())
     restore.click()
     expect(restore).to_be_visible()
-    expect(tab.locator("#summary")).to_contain_text("0 batches waiting")
+    # Everything arrived, but it must not say "Synced" while a choice is open.
+    expect(tab.locator("#summary")).to_have_text("1 change to review")
     tab.once("dialog", lambda dialog: dialog.accept())
     restore.press("Enter")
     expect(tab.locator("#status")).to_contain_text("Choice saved")
@@ -315,12 +332,13 @@ def recover_offline_append():
     # A restart between restore and upload must preserve the choice.
     context = start()
     tab = unlock(context, sync=True)
-    expect(tab.locator("#summary")).to_contain_text("1 batch waiting")
-    for uploads in (1, 0):
+    expect(tab.locator("#summary")).to_have_text("1 change waiting")
+    sent = len(attempts)
+    for _ in range(2):
         tab.click("#transfer")
-        expect(tab.locator("#status")).to_contain_text("exchange verified")
-        expect(tab.locator("#status")).to_contain_text(f"{uploads} upload attempt")
-        expect(tab.locator("#summary")).to_contain_text("0 batches waiting")
+        expect(tab.locator("#status")).to_contain_text("Synced just now")
+        uploaded(tab, sent + 1)
+        expect(tab.locator("#summary")).to_have_text("Synced")
         expect(tab.locator("#reviews")).to_be_hidden()
         expect(tab.locator("#threads button")).to_have_text(["Recovered note"])
         tab.click("#threads button")
@@ -355,7 +373,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     page.fill("#repeat", profile_pass)
     page.click("#enter")
     page.click("#transfer")
-    expect(page.locator("#status")).to_contain_text("exchange verified")
+    expect(page.locator("#status")).to_contain_text("Synced just now")
     expect(page.locator("#threads button")).to_have_count(1)
     if quick:
         quick_saves()
@@ -396,14 +414,14 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
         tab.goto(origin + "#sync")
         tab.fill("#password", profile_pass)
         tab.click("#enter")
-        expect(tab.locator("#summary")).to_contain_text("1 batch waiting")
+        expect(tab.locator("#summary")).to_have_text("1 change waiting")
         return context, tab
 
     ctx, page = reopen_queue()
     account = "unrelated-account"
     page.click("#transfer")
     expect(page.locator("#status")).to_contain_text("Different Google account")
-    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    expect(page.locator("#summary")).to_have_text("1 change waiting")
     assert requests[count:] == ["/drive/v3/about"]
     account = payload["account"]
     failure = "revoked"
@@ -414,7 +432,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     page.click("#transfer")
     expect(page.locator("#status")).to_contain_text("Google Drive is full")
     expect(page.locator("body")).not_to_contain_text("private fixture detail")
-    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    expect(page.locator("#summary")).to_have_text("1 change waiting")
     assert len(attempts) == 1
     ctx.close()
 
@@ -423,7 +441,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     ctx, page = reopen_queue()
     page.click("#transfer")
     expect(page.locator("#status")).to_contain_text("reach Drive")
-    expect(page.locator("#summary")).to_contain_text("1 batch waiting")
+    expect(page.locator("#summary")).to_have_text("1 change waiting")
     assert len(attempts) == 2 and attempts[0] == attempts[1]
     ctx.close()
 
@@ -431,9 +449,9 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     ctx, page = reopen_queue()
     for _ in range(2):
         page.click("#transfer")
-        expect(page.locator("#status")).to_contain_text("exchange verified")
-        expect(page.locator("#status")).to_contain_text("0 upload attempts")
-        expect(page.locator("#summary")).to_contain_text("0 batches waiting")
+        expect(page.locator("#status")).to_contain_text("Synced just now")
+        uploaded(page, 2)
+        expect(page.locator("#summary")).to_have_text("Synced")
         expect(page.locator("#transfer")).to_be_enabled()
     assert len(attempts) == 2
     ctx.close()

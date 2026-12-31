@@ -15,13 +15,15 @@
 <img width="24" height="24" src="icon-48.png" alt="">
 </picture>
 <b>Mnemo</b><small>BETA</small>
+<span id="summary" role="status" hidden></span>
+<button id="transfer" hidden>Sync now</button>
 <button class="text" id="lock" hidden>Lock</button></header>
 <section id="welcome" hidden>
 <h1>Bring your notes here</h1>
 <p>Scan a QR with Mnemo on Android to sync notes, links and categories. No browser passphrase needed.</p>
 </section>
 <nav aria-label="Notebook" hidden id="modes">
-<button id="local" aria-pressed="true">Device only</button>
+<button id="local" aria-pressed="true">This browser</button>
 <button id="drive" aria-pressed="false">Phone sync</button>
 </nav>
 <section id="gate" hidden>
@@ -72,28 +74,64 @@
 </div>
 </section>
 <section id="desk" hidden>
-<div class="row"><h1 id="deskTitle">Capture</h1><div id="shortcut"><button id="showLibrary" hidden>Library</button></div></div>
-<p id="summary"></p>
-<p id="autoState" role="status" hidden></p>
-<details id="trustPanel" hidden>
-<summary id="trustLabel"></summary>
-<p id="trustInfo"></p>
-<button type="button" id="enableTrust"></button>
-</details>
 <nav id="views" aria-label="Workspace" hidden>
 <button id="write" aria-pressed="true">Capture</button>
 <button id="browse" aria-pressed="false">Library</button>
 </nav>
-<div id="tools" hidden><button class="primary" id="transfer">Sync now</button>
+<div class="row" id="lead" hidden><h1 id="deskTitle"></h1><button id="showLibrary" hidden>Library</button></div>
+<div id="notice" hidden><p id="noticeText"></p><button id="noticeGo">Open sync</button></div>
+<section id="reviews" hidden><h2>Changes to review</h2><div id="choices"></div></section>
+<div id="panes">
+<div id="main">
+<form id="capture" autocomplete="off" hidden>
+<div id="paper">
+<label class="bare"><textarea aria-label="Note or quote" id="note" dir="auto" maxlength="8192" rows="4" placeholder="What do you want to remember?"></textarea></label>
+<label id="titleRow" class="bare"><input aria-label="Title" id="title" dir="auto" maxlength="160" placeholder="Title (optional)"></label>
+<div id="linkRow"><label class="bare"><input type="url" aria-label="Link" id="url" placeholder="Paste a link (optional)" maxlength="4096" spellcheck="false"></label>
+<button type="button" id="dropPage" class="text" aria-label="Remove link" hidden>Remove</button></div>
+</div>
+<div id="grab" hidden>
+<button type="button" id="quote">Use selected text</button><button type="button" id="link">Add this page</button>
+</div>
+<div class="fields">
+<label>Save to<select id="thread"></select></label>
+<label id="categoryRow">Category<select id="category"></select></label>
+</div>
+<button class="primary" id="save">Save</button>
+<button id="saveCopy" type="submit" hidden>Save another copy</button>
+<button type="button" id="again" class="text" hidden></button>
+</form>
+<section id="recent" hidden>
+<div id="filters" hidden>
+<input type="search" id="search" autocomplete="off" spellcheck="false" aria-label="Search notes and links" placeholder="Search notes and links">
+<div class="fields">
+<select id="filterCategory" aria-label="Filter by category"></select>
+<select id="filterPlace" aria-label="Filter by sync status"></select>
+</div>
+</div>
+<h2 id="listTitle">Recent</h2>
+<div id="threads"></div>
+<p id="empty" hidden></p>
+</section>
+</div>
+<div id="side">
+<article id="reader" aria-labelledby="readerTitle" hidden>
+<div class="row"><button id="back">Back</button><button id="append">Add a note</button></div>
+<h2 id="readerTitle" dir="auto" tabindex="-1"></h2>
+<label id="moveRow">Category<select id="move"></select></label>
+<div id="readerBody"></div>
+</article>
+<p id="hint" hidden>Choose a thread to read it here.</p>
+<div id="tools" hidden>
 <div id="quickPanel" hidden>
 <button id="quickToggle" aria-pressed="false" aria-describedby="quickHelp">Turn on Quick capture</button>
 <p id="quickHelp"></p>
 </div>
 <details id="bring" hidden>
-<summary>Copy a device-only thread</summary>
-<p>Unlock your separate device notebook to choose one thread. The original stays here.</p>
+<summary>Copy a thread from this browser</summary>
+<p>Unlock your separate browser-only notebook to choose one thread. The original stays there.</p>
 <form id="fromDevice" autocomplete="off">
-<label>Device notebook passphrase<input type="password" id="localPass" autocomplete="off" maxlength="256" required></label>
+<label>Browser-only notebook passphrase<input type="password" id="localPass" autocomplete="off" maxlength="256" required></label>
 <button>Choose thread</button>
 </form>
 <div id="previewCopy" hidden>
@@ -102,48 +140,19 @@
 <button id="copy">Copy to phone sync</button>
 </div>
 </details>
-<details id="files" hidden><summary>Encrypted file exchange</summary>
-
-<p>Import a phone file to receive updates and confirm delivered changes.</p>
+<details id="files" hidden><summary>Sync with a file instead</summary>
+<p>Add a phone file to get the latest notes and confirm what your phone received.</p>
 <label>Phone file<input type="file" id="receive" accept=".json,application/json"></label>
 <button id="send" hidden>Download browser file</button>
 <p id="return" hidden>Import this file on Android, sync to Drive, then bring a fresh phone file back here.</p>
 </details>
 </div>
-<section id="reviews" hidden><h2>Review changes</h2><div id="choices"></div></section>
-<form id="capture" autocomplete="off" hidden>
-<div id="grab" class="row" hidden>
-<button type="button" id="quote">Use selection</button><button type="button" id="link">Use page link</button>
-</div>
-<div class="fields">
-<label>Save to<select id="thread"></select></label>
-<label id="categoryRow">Category<select id="category"></select></label>
-</div>
-<label id="titleRow" class="bare"><input aria-label="Title" id="title" dir="auto" maxlength="160" placeholder="Title (optional)"></label>
-<label class="bare"><textarea aria-label="Note or quote" id="note" dir="auto" maxlength="8192" rows="3" placeholder="What do you want to remember?"></textarea></label>
-<label class="bare"><input type="url" aria-label="Link" id="url" placeholder="Paste a link (optional)" maxlength="4096" spellcheck="false"></label>
-<button class="primary" id="save">Save on this device</button>
-<button id="saveCopy" type="submit" hidden>Save another copy</button>
-</form>
-<section id="recent" hidden>
-<div class="row"><h2 id="listTitle">Recent</h2><button id="seeAll" class="text">View library</button></div>
-<div id="filters" hidden>
-<input type="search" id="search" autocomplete="off" spellcheck="false" aria-label="Search notes and links" placeholder="Search notes and links">
-<div class="fields">
-<select id="filterCategory" aria-label="Filter by category"></select>
-<select id="filterPlace" aria-label="Filter by storage"></select>
-</div>
-<p id="scope"></p>
-</div>
-<div id="reader" hidden tabindex="-1"></div>
-<div id="filing" hidden>
-<div class="fields"><label>Category<select id="move"></select></label><button id="file">Save category</button></div>
-<button id="append" class="text">Add a note here</button>
-</div>
-<div id="threads"></div>
-<p id="empty" hidden>No matches. Try another category or search.</p>
-<button class="text" id="switch" hidden></button>
-</section>
+<div id="options">
+<details id="trustPanel" hidden>
+<summary id="trustLabel"></summary>
+<p id="trustInfo"></p>
+<button type="button" id="enableTrust"></button>
+</details>
 <details id="remembered" hidden>
 <summary>This browser is remembered</summary>
 <p>Anyone using this profile can open this notebook and save to it.</p>
@@ -155,12 +164,15 @@
 </div>
 </details>
 <details id="backup" hidden>
-<summary>Encrypted browser backup</summary>
+<summary>Back up this notebook</summary>
 <p>Keep a copy of your local notebook. Restore it in an empty browser profile with this browser passphrase.</p>
 <button id="exportBackup">Download encrypted backup</button>
 </details>
+<button class="text" id="switch" hidden></button>
+</div>
+</div>
+</div>
 </section>
-<button type="button" id="again" class="text" hidden></button>
 <p id="status" tabindex="-1" role="status" aria-atomic="true" aria-live="polite">Opening notebook…</p>
 <footer id="footer">Test notes only · Locks on close or after 2 minutes idle</footer>
 </main>

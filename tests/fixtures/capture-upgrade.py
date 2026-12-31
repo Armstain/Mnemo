@@ -65,9 +65,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             page.click('#local')
             page.fill('#password', password)
             page.press('#password', 'Enter')
+            expect(page.locator('#backup')).to_be_visible()
             page.click('#threads button')
             expect(page.locator('#reader')).to_contain_text(local_note)
-            expect(page.locator('#backup')).to_be_visible()
             # Abort after the first body has been added but before committing
             # the index. IndexedDB must roll back the entire v1 migration.
             page.evaluate('''() => {
@@ -114,15 +114,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             page.select_option('#thread', 'thread')
             page.fill('#note', 'Second paired capture')
             page.click('#save')
-            expect(page.locator('#summary')).to_contain_text('2 batches waiting')
+            expect(page.locator('#summary')).to_have_text('2 changes waiting')
             page.goto(origin + '?view#sync')
             page.fill('#password', password)
             page.press('#password', 'Enter')
-            expect(page.locator('#summary')).to_contain_text('2 batches waiting')
+            expect(page.locator('#summary')).to_have_text('2 changes waiting')
             expect(page.locator('#backup')).to_be_hidden()
             page.click('#threads button')
             expect(page.locator('#reader')).to_contain_text(paired_note)
             expect(page.locator('body')).not_to_contain_text(local_note)
+            page.click('#back')
             with page.expect_download() as download:
                 page.click('#send')
             reply = download.value.path().read_text()

@@ -78,27 +78,9 @@ with webdriver.Firefox(service=service, options=options) as driver:
     type_text('TemporaryLabWords42')
     key('Return')
     verify('new thread', 'category')
-    # Start at the category selector to avoid browser-dependent page tools.
-    # Title and note are the next two editable fields.
-    def click_label(label, offset):
-        image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
-        stream = io.BytesIO()
-        image.resize((image.width * 2, image.height * 2)).save(stream, format="PNG")
-        rows = subprocess.check_output(['tesseract', 'stdin', 'stdout', '--psm', '11', 'tsv'],
-                                       input=stream.getvalue(), timeout=15).decode().splitlines()
-        for row in rows[1:]:
-            columns = row.split('\t')
-            if len(columns) == 12 and columns[11].lower() == label and int(columns[7]) > 200:
-                x = int(columns[6]) // 2 + 12
-                y = int(columns[7]) // 2 + offset
-                keyboard('mousemove', str(x), str(y), 'click', '1')
-                return
-        raise AssertionError((label, screen()[:900]))
-
-    click_label('category', 36)
-    key('Escape', 'Tab', 'Tab')
+    # The note is focused. Title, link, thread, category and Save follow it.
     type_text('Study article')
-    key('Tab', 'Tab', 'Return')
+    key('Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Return')
     verify('saved in this browser', '1 thread')
     key('ctrl+r')
     verify('unlock your notebook', 'browser passphrase')

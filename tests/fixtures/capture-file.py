@@ -15,6 +15,29 @@ origin = 'http://localhost/index.html'
 replies = {}
 
 
+def full_tab(page, target):
+    """The list stays on the left while a note is open on the right."""
+    size = page.viewport_size
+    page.set_viewport_size({'width': 1200, 'height': 800})
+    row = page.locator('#threads button')
+    row.click()
+    expect(page.locator('#readerTitle')).to_have_text('Private course')
+    expect(row).to_be_visible()
+    expect(row).to_have_attribute('aria-current', 'true')
+    left, right = page.locator('#main').bounding_box(), page.locator('#reader').bounding_box()
+    assert left['x'] + left['width'] <= right['x'] and abs(left['y'] - right['y']) < 40, (left, right)
+    # Whether notes are synced, and the way to sync them, never go away.
+    for view in ('#write', '#browse'):
+        page.click(view)
+        expect(page.locator('#summary')).to_be_visible()
+        if target not in ('firefox', 'safari'):  # These builds sync by file.
+            expect(page.locator('#transfer')).to_be_visible()
+    for width in (1200, 700, 320):
+        page.set_viewport_size({'width': width, 'height': 700})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+    page.set_viewport_size(size)
+
+
 def exercise(page, url, target):
     page.set_default_timeout(12000)
     phone = {'name': 'mnemo-phone.json', 'mimeType': 'application/json',
@@ -34,12 +57,13 @@ def exercise(page, url, target):
         page.locator('#choices div').filter(has_text=payload['resolve']).locator('xpath=following-sibling::button[1]').click()
         expect(page.locator('#reviews')).to_be_hidden()
         expect(page.locator('#threads button')).to_have_text(payload['resolve'])
-        expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+        expect(page.locator('#summary')).to_have_text('1 change waiting')
         with page.expect_download() as response:
             page.click('#send')
         replies[target] = response.value.path().read_text()
         return
     expect(page.locator('#threads button')).to_have_text('Private course')
+    full_tab(page, target)
     page.goto(url + '?capture')
     page.fill('#password', password)
     page.click('#enter')
@@ -50,10 +74,10 @@ def exercise(page, url, target):
     page.goto(url + '#sync')
     page.fill('#password', password)
     page.click('#enter')
-    expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+    expect(page.locator('#summary')).to_have_text('1 change waiting')
     page.set_input_files('#receive', phone)
-    expect(page.locator('#status')).to_contain_text('Phone file verified')
-    expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+    expect(page.locator('#status')).to_contain_text('Phone file added')
+    expect(page.locator('#summary')).to_have_text('1 change waiting')
     with page.expect_download() as response:
         page.click('#send')
     result = response.value.path().read_text()

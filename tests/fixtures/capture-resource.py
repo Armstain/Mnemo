@@ -92,7 +92,7 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
         print(json.dumps({"writtenBytes": sum(s["written"] for s in stages),
                           "lastTenMedian": {k: round(median(s[k] for s in stages[-10:]), 2)
                                             for k in ['prepare', 'commit', 'render', 'written']}}), flush=True)
-        expect(page.locator("#summary")).to_contain_text("1 thread")
+        expect(page.locator("#threads button")).to_have_count(1)
         expect(page.locator("#status")).to_have_text("Saved in this browser.")
         full = heap()
         busy = metrics()["TaskDuration"]

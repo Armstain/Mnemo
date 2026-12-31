@@ -54,7 +54,7 @@ def drafts(ctx, page):
     expect(page.locator('#note')).to_be_focused()
     page.select_option('#category', 'study')
     page.fill('#title', 'Half a title')
-    page.keyboard.press('Tab')
+    page.keyboard.press('Shift+Tab')
     page.keyboard.type(note)
     # Close at once. Even the last keystroke must already be committed.
     page.close()

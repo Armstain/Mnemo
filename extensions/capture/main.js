@@ -6,6 +6,7 @@ import { backupLimit, previewBackup, pairFile, cleanLink, configured, needsPhone
 import { draftStore } from './draft';
 import { api, available, cacheGrant, changes, trust, wake } from './trust';
 import { verifiedGrant, canRead, connect, driveReady, openSync, readPage } from './platform';
+import { blocks } from './rich';
 import { hostQuick, joinQuick, supported } from './quick';
 
 export function start() {
@@ -17,7 +18,7 @@ export function start() {
   document.body.classList.toggle('tab', tab);
   let mode = 'local';
   let library = tab;
-  const storage = { local: 'Device only', waiting: 'Waiting for Drive', drive: 'Device + Drive', partial: 'Drive · files excluded', check: 'Check sync' };
+  const storage = { local: 'Only in this browser', waiting: 'Waiting to sync', drive: 'Synced', partial: 'Photos stay on your phone', check: 'Check sync' };
   const capital = s => s[0].toUpperCase() + s.slice(1);
   for (const id of ['category', 'move']) {
     for (const value of CATEGORIES) el(id).add(new Option(capital(value), value));
@@ -28,40 +29,54 @@ export function start() {
   let ended = false;
   let stopQuick, guest, grant, pairingGrant;
   let drafts, clipped, land, leaving;
+  let page, opener, syncState;
   let expires = 0;
   let touched = 0;
 
   const clipId = location.hash.startsWith('#clip-') && location.hash.slice(6);
   let clip, access, refreshing, stale;
   const autoDrive = () => !!(access && book?.paired && driveReady);
-  const messages = {
-    synced: 'Auto-sync on · Drive checked',
-    waiting: 'Saved here · Waiting for Drive',
-    reconnect: 'Reconnect Google in the sync tab',
-    local: 'Saved on this device',
-    'clip-error': 'Couldn’t save that selection or link. Try a shorter selection or a public page.',
-  };
+  const states = ['synced', 'waiting', 'reconnect', 'local', 'clip-error'];
+  const syncing = 'Saved here. Syncing…';
+  const many = (n, one, more = one + 's') => n + ' ' + (n === 1 ? one : more);
 
   function accessUI(state) {
     const paired = book.paired;
     const automatic = paired && driveReady;
     show('trustPanel', available && !access && !restoring && !stopQuick);
     show('quickPanel', paired && tab && supported && !access);
-    show('autoState', !!access);
-    text('trustLabel', automatic ? 'Auto-sync without an open tab' : 'Remember this notebook');
+    text('trustLabel', automatic ? 'Sync automatically' : 'Remember this browser');
     text('trustInfo', 'Anyone using this profile can open this notebook, even after a restart. Right-click saves go straight to ' +
-      (paired ? 'Phone sync.' : 'Device only.') + (automatic ? ' Mnemo checks Drive after saves and every 30 minutes.' : '') +
+      (paired ? 'your synced notebook.' : 'this browser’s notebook.') + (automatic ? ' Mnemo syncs after saves and every 30 minutes.' : '') +
       ' You can forget this browser at any time.');
-    text('enableTrust', automatic ? 'Trust browser & sync' : 'Trust this browser');
+    text('enableTrust', automatic ? 'Remember browser & sync' : 'Remember this browser');
     show('lock', !access);
     show('remembered', !!access);
     if (!access) return;
-    text('autoState', messages[state] || (automatic ? 'Auto-sync on' : 'Trusted browser · Right-click to save'));
-    text('footer', 'This browser is remembered · Notes open without unlocking');
-    if (automatic) {
-      text('save', 'Save and sync');
-      text('transfer', tab ? 'Sync now' : state === 'reconnect' ? 'Reconnect' : 'Sync settings');
-    }
+    if (states.includes(state)) syncState = state;
+    text('footer', 'Test notes only');
+    if (automatic) text('save', 'Save and sync');
+    statusUI();
+  }
+  // One short answer to "is it safe?". The popup adds what to do about it.
+  function statusUI() {
+    const view = book.view();
+    const flags = reviews(view).length;
+    const n = book.pending;
+    let label = 'Synced', tone = 'synced', notice = '', go = 'Open sync';
+    if (!book.paired) { label = 'Only in this browser'; tone = 'local'; }
+    else if (flags) { label = many(flags, 'change') + ' to review'; tone = 'check'; notice = 'Some changes need your choice.'; go = 'Review'; }
+    else if (view.waiting.length) { label = 'Updates missing'; tone = 'check'; notice = 'Some updates have not arrived yet.'; }
+    else if (access && syncState === 'reconnect') { label = 'Sign in again'; tone = 'check'; notice = 'Google needs you to sign in again.'; go = 'Reconnect'; }
+    else if (n) { label = many(n, 'change') + ' waiting'; tone = 'waiting'; if (!autoDrive()) notice = many(n, 'change') + ' waiting to sync.'; }
+    if (syncState === 'clip-error') { notice = 'Couldn’t save that selection or link. Try a shorter selection or a public page.'; go = ''; }
+    text('summary', label);
+    el('summary').className = tone;
+    show('summary', tab || !notice);
+    show('notice', !tab && !!notice);
+    text('noticeText', notice);
+    text('noticeGo', go);
+    show('noticeGo', !!go);
   }
   async function forget() {
     if (!access) return;
@@ -84,7 +99,7 @@ export function start() {
     // Pairing has already verified the account and vault. Reuse its grant
     // for this session if the user opts in before the first manual exchange.
     await cacheGrant(target.id, verifiedGrant(grant ?? pairingGrant)).catch(() => {});
-    message(autoDrive() ? 'Auto-sync is on. You can close this tab.' : 'This browser will remember your notebook.');
+    message(autoDrive() ? 'Syncing automatically. You can close this tab.' : 'This browser will remember your notebook.');
     void wake('enabled');
   }
   function refresh() {
@@ -114,8 +129,8 @@ export function start() {
     if (event.data === 'locked') { if (access || book || guest) lock(); return; }
     if (!access || !book) return;
     accessUI(event.data);
-    if (el('status').textContent === 'Saved here. Syncing in the background.' && messages[event.data]) {
-      message(event.data === 'synced' ? 'Saved here and on Drive.' : '');
+    if (el('status').textContent === syncing && event.data !== 'edited') {
+      message(event.data === 'synced' ? 'Saved and synced.' : event.data === 'waiting' ? syncing : '');
     }
     if (['synced', 'local', 'waiting', 'edited'].includes(event.data)) {
       stale = true;
@@ -127,7 +142,7 @@ export function start() {
     changes.postMessage('edited');
     if (autoDrive()) {
       accessUI('waiting');
-      message('Saved here. Syncing in the background.');
+      message(syncing);
       void wake('save');
     }
   }
@@ -156,10 +171,10 @@ export function start() {
     show('restore', false);
     text('counts', '');
     document.querySelectorAll('input,textarea').forEach(field => { field.value = ''; });
-    for (const id of ['choices', 'reader', 'threads', 'thread', 'intro', 'summary', 'status', 'again', 'forgetText']) text(id, '');
-    for (const id of ['filterCategory', 'filterPlace', 'scope', 'listTitle']) text(id, '');
+    for (const id of ['choices', 'readerTitle', 'readerBody', 'threads', 'thread', 'intro', 'summary', 'status', 'again', 'forgetText']) text(id, '');
+    for (const id of ['filterCategory', 'filterPlace', 'noticeText', 'listTitle']) text(id, '');
     el('search').oninput = el('filterPlace').onchange = el('filterCategory').onchange = null;
-    el('file').onclick = el('append').onclick = null;
+    el('move').onchange = el('append').onclick = null;
     show('desk', false);
     show('gate', false);
   }
@@ -278,44 +293,96 @@ export function start() {
     }
   }
 
+  function when(time) {
+    const date = new Date(time);
+    const minutes = Math.max(0, Math.round((Date.now() - time) / 60000));
+    if (minutes < 1) return 'Just now';
+    if (minutes < 60) return minutes + ' min ago';
+    if (date.toDateString() === new Date().toDateString()) return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return date.toLocaleDateString([], { day: 'numeric', month: 'short',
+      ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+  }
+  function make(tag, value, name) {
+    const node = document.createElement(tag);
+    if (value) node.textContent = value;
+    if (name) node.className = name;
+    return node;
+  }
+  function anchor(address, label) {
+    const a = make('a', label);
+    a.href = cleanLink(address);
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    return a;
+  }
+  // Only these elements, only text inside them. Links pass the same check as
+  // the ones people save.
+  function rich(markdown) {
+    return blocks(markdown).map(({ kind, spans, mark, depth }) => {
+      const node = make({ heading: 'h3', quote: 'blockquote', code: 'pre', rule: 'hr' }[kind] ?? 'p', '', kind === 'item' ? 'item' : '');
+      node.dir = 'auto';
+      if (mark) {
+        node.append(make('span', mark + ' '));
+        node.style.marginInlineStart = depth * 16 + 'px';
+      }
+      for (const span of spans) {
+        let part = document.createTextNode(span.text);
+        for (const [key, tag] of [['code', 'code'], ['bold', 'strong'], ['italic', 'em'], ['strike', 's']]) {
+          if (span[key]) { const wrap = make(tag); wrap.append(part); part = wrap; }
+        }
+        if (span.href) try {
+          const a = anchor(span.href, '');
+          a.append(part);
+          part = a;
+        } catch { /* Shown as written. */ }
+        node.append(part);
+      }
+      return node;
+    });
+  }
   function reader(thread, records) {
-    const area = el('reader');
+    const area = el('readerBody');
     area.replaceChildren();
-    const title = document.createElement('strong');
-    title.textContent = thread.title;
-    area.append(title);
-    if (thread.nextStep) {
-      const step = document.createElement('p');
-      step.textContent = 'Next step · ' + thread.nextStep;
-      area.append(step);
+    text('readerTitle', thread.title);
+    const steps = make('div', '', 'steps');
+    for (const [label, value] of [['Next step', thread.nextStep], ['Where you left off', thread.whereLeftOff]]) {
+      if (!value || value === thread.title) continue;
+      const step = make('p', value);
+      step.dir = 'auto';
+      step.prepend(make('b', label));
+      steps.append(step);
     }
+    if (steps.childElementCount) area.append(steps);
     const notes = records.filter(r => r.entity === 'entry' && r.data.threadId === thread.id)
       .sort((a,b) => b.data.createdAt - a.data.createdAt);
     for (const { data } of notes) {
+      const note = make('div', '', 'entry');
+      note.append(make('time', when(data.createdAt) + (data.source === 'voice' ? ' · Voice note' : '')));
       for (const block of data.blocks) {
-        const p = document.createElement('p');
         if (block.kind === 'link') {
-          const a = document.createElement('a');
-          a.textContent = block.title || block.url;
-          a.href = cleanLink(block.url);
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          p.append(a);
-        } else if (block.kind === 'local') p.textContent = (block.reason === 'photo' ? 'Photo' : 'Private link') + ' on the original device';
-        else if (block.kind === 'text') p.textContent = block.markdown;
-        else if (block.kind === 'checklist') p.textContent = block.items
-          .map(row => (row.checked ? '✓ ' : '○ ') + row.text).join('\n');
-        else p.textContent = 'Open on your phone for this block.';
-        area.append(p);
+          const p = make('p');
+          p.append(anchor(block.url, block.title || block.url));
+          note.append(p);
+        } else if (block.kind === 'text') note.append(...rich(block.markdown));
+        else if (block.kind === 'checklist') note.append(...block.items.map(row => {
+          const p = make('p', row.text, row.checked ? 'item done' : 'item');
+          p.dir = 'auto';
+          p.prepend(make('span', row.checked ? '✓ ' : '○ '));
+          return p;
+        }));
+        else note.append(make('p', block.kind === 'local' ? (block.reason === 'photo' ? 'Photo' : 'Private link') + ' on the original device'
+          : 'Open on your phone to see this part.', 'away'));
       }
+      area.append(note);
     }
-    if (!notes.length) area.append('No note text in this thread.');
+    if (!notes.length) area.append(make('p', 'No notes in this thread yet.', 'away'));
     show('reader', true);
-    area.focus();
   }
 
+  const touchedAt = new Map();
   function destinations(records) {
-    const recent = new Map();
+    const recent = touchedAt;
+    recent.clear();
     for (const record of records) {
       const id = record.entity === 'entry' ? record.data.threadId : record.data.id;
       recent.set(id, Math.max(recent.get(id) || 0, record.data.updatedAt));
@@ -359,6 +426,7 @@ export function start() {
     const destination = options(threads, selected);
     const items = reviews(view);
     const flags = items.length;
+    statusUI();
     show('send', book.pending > 0);
     if (!driveReady || (book.pending && !grant && !access)) el('files').open = true;
     show('return', book.pending > 0);
@@ -367,6 +435,7 @@ export function start() {
     panel.replaceChildren();
     if (tab) for (const item of items) {
       const card = document.createElement('article');
+      card.className = 'card';
       const title = document.createElement('strong');
       title.textContent = item.title;
       const reason = document.createElement('p');
@@ -379,7 +448,7 @@ export function start() {
         const button = document.createElement('button');
         button.textContent = choice.label;
         button.onclick = () => {
-          if (busy || !window.confirm(choice.label + '? This will be shared on your next sync.')) return;
+          if (busy || !window.confirm(choice.label + '? Your other devices get this on the next sync.')) return;
           void run(async () => {
             await book.review(choice.id);
             queued();
@@ -391,9 +460,6 @@ export function start() {
       }
       panel.append(card);
     }
-    text('summary', (book.paired ? book.pending + (book.pending === 1 ? ' batch waiting · ' : ' batches waiting · ') : 'Local only · ') + threads.length +
-      (threads.length === 1 ? ' thread' : ' threads') + (flags ? ' · ' + flags + ' changes need review' : '') +
-      (waiting.length ? ' · Missing updates, sync again' : ''));
     show('recent', true);
     const places = book.locations(records);
     const place = id => waiting.length || flags ? 'check' : places.get(id);
@@ -408,10 +474,12 @@ export function start() {
       if ([...select.options].some(o => o.value === old)) select.value = old;
     };
     count(CATEGORIES.map(key => [key, capital(key)]), 'All categories', 'filterCategory');
-    count(Object.entries(storage), 'All storage', 'filterPlace');
-    text('scope', book.paired ? 'Device + Drive means both have the latest synced text.' :
-      'Device only · These notes stay in this browser.');
-    text('switch', book.paired ? 'Lock & open device-only notes' : 'Lock & open phone sync');
+    count(Object.entries(storage), 'Synced or not', 'filterPlace');
+    // Nothing to choose between while every thread is in the same state.
+    const mixed = el('filterPlace').options.length > 2;
+    if (!mixed) el('filterPlace').value = '';
+    show('filterPlace', mixed);
+    text('switch', book.paired ? 'Lock & open browser-only notes' : 'Lock & open phone sync');
     const content = new Map();
     if (library) for (const { entity, data } of records) {
       const id = entity === 'entry' ? data.threadId : data.id;
@@ -426,13 +494,10 @@ export function start() {
       const query = el('search').value.trim().toLowerCase();
       const matches = library ? threads.filter(t => (!category || category === t.category) &&
         (!source || place(t.id) === source) && content.get(t.id).includes(query)) : threads.slice(0, 3);
-      show('reader', false);
-      show('filing', false);
-      text('reader', '');
-      text('listTitle', library ? matches.length + (matches.length === 1 ? ' thread' : ' threads') : 'Recent');
+      text('listTitle', library ? many(matches.length, 'thread') : 'Recent');
       show('empty', !matches.length);
       if (!threads.length) text('empty', 'Your first note or link will appear here.');
-      else text('empty', 'No matches. Try another category or search.');
+      else text('empty', 'No matches. Try other words or another category.');
       el('threads').replaceChildren();
       for (const thread of matches) {
         const row = document.createElement('div');
@@ -444,58 +509,102 @@ export function start() {
         const meta = document.createElement('div');
         meta.className = 'meta';
         const tag = document.createElement('span');
+        tag.className = 'tag ' + thread.category;
         tag.textContent = capital(thread.category);
-        const badge = document.createElement('span');
-        badge.className = place(thread.id);
-        badge.textContent = storage[badge.className];
+        const date = document.createElement('span');
+        date.textContent = when(touchedAt.get(thread.id));
         meta.id = 'meta-' + el('threads').childElementCount;
         button.setAttribute('aria-describedby', meta.id);
-        meta.append(tag, badge);
+        meta.append(tag, date);
+        // Say it only when something is different from what people expect.
+        const state = place(thread.id);
+        if (state !== 'drive' && state !== 'local') {
+          const badge = document.createElement('span');
+          badge.className = state;
+          badge.textContent = storage[state];
+          meta.append(badge);
+        }
+        button.dataset.id = thread.id;
+        if (thread.id === opener) button.setAttribute('aria-current', 'true');
         row.append(button, meta);
         button.onclick = () => {
           if (busy) return;
-          reader(thread, records);
-          show('filing', true);
-          el('move').value = thread.category;
-          el('file').onclick = () => run(async () => {
-            const value = el('move').value;
-            await book.categorize(thread.id, value);
-            el('filterCategory').value = '';
-            el('filterPlace').value = '';
-            render(destination.value);
-            message('Filed in ' + capital(value) + '. ' + (book.paired ? 'Saved here.' : 'Device only.'));
-            queued();
-            if (stopQuick && grant) await exchange(grant);
-          });
-          el('append').onclick = () => {
-            choose(thread.id);
-            workspace(false);
-            keepDraft();
-            el('note').focus();
-          };
+          message('');
+          read(thread);
+          scrollTo(0, 0);
+          el('readerTitle').focus();
         };
         el('threads').append(row);
       }
     }
+    function read(thread) {
+      opener = thread.id;
+      document.body.classList.add('reading');
+      for (const row of el('threads').querySelectorAll('button')) {
+        if (row.dataset.id === opener) row.setAttribute('aria-current', 'true');
+        else row.removeAttribute('aria-current');
+      }
+      reader(thread, records);
+      show('hint', false);
+      el('move').value = thread.category;
+      el('move').onchange = () => run(async () => {
+        const value = el('move').value;
+        await book.categorize(thread.id, value);
+        render(destination.value);
+        message('Moved to ' + capital(value) + '.');
+        queued();
+        if (stopQuick && grant) await exchange(grant);
+      });
+      el('append').onclick = () => {
+        // This note is about the thread, not whichever page is open.
+        if (page && !hasDraft()) dropPage();
+        choose(thread.id);
+        workspace(false);
+        keepDraft();
+        el('note').focus();
+      };
+    }
     el('search').oninput = el('filterPlace').onchange = el('filterCategory').onchange = list;
     list();
+    const current = opener && threads.find(t => t.id === opener);
+    if (current) read(current);
+    else closeReader();
   }
+  function closeReader() {
+    opener = undefined;
+    document.body.classList.remove('reading');
+    show('reader', false);
+    show('hint', tab && library && !restoring && !el('empty').checkVisibility());
+    for (const row of el('threads').querySelectorAll('[aria-current]')) row.removeAttribute('aria-current');
+  }
+  function back() {
+    const id = opener;
+    closeReader();
+    message('');
+    [...el('threads').querySelectorAll('button')].find(row => row.dataset.id === id)?.focus();
+  }
+  el('back').onclick = back;
+  // Escape closes a toolbar popup unless the page handles it first.
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !opener || event.target.matches('select')) return;
+    event.preventDefault();
+    back();
+  });
 
   function workspace(browse) {
     library = browse;
+    closeReader();
     show('again', false);
     show('views', !restoring);
     show('capture', !library && !restoring);
     show('filters', library);
-    show('seeAll', !library);
-    show('switch', library && !tab);
+    show('switch', !tab);
     el('browse').setAttribute('aria-pressed', String(library));
     el('write').setAttribute('aria-pressed', String(!library));
-    if (!tab) text('deskTitle', library ? 'Library' : 'Capture');
     render(el('thread').value);
   }
-  el('browse').onclick = el('seeAll').onclick = () => { workspace(true); el('search').focus(); };
-  el('write').onclick = () => { workspace(false); el('note').focus(); };
+  el('browse').onclick = () => { message(''); workspace(true); el('search').focus(); };
+  el('write').onclick = () => { message(''); workspace(false); el('note').focus(); };
   el('switch').onclick = () => {
     const target = book.paired ? '#device' : '#phone';
     if (clipped && hasDraft() && !window.confirm('Discard this unsaved note and lock?')) return;
@@ -503,9 +612,49 @@ export function start() {
     location.hash = target;
     lock();
   };
+  // The page is filled in for people. On its own it is not something they wrote.
   function hasDraft() {
-    return ['title', 'note', 'url'].some(id => el(id).value.trim());
+    return ['title', 'note', 'url'].some(id => {
+      const value = el(id).value.trim();
+      return value && value !== page?.[id];
+    });
   }
+  const pageChoice = 'mnemo-add-page';
+  function pageUI() {
+    show('dropPage', !!el('url').value);
+    show('link', !el('url').value);
+  }
+  function attach(found) {
+    page = { title: found.title.trim(), url: found.url };
+    if (!el('title').value) el('title').value = found.title;
+    el('url').value = found.url;
+    pageUI();
+  }
+  async function offerPage() {
+    pageUI();
+    if (!canRead || tab || clipId) return;
+    try {
+      const found = await readPage(false);
+      if (ended) return;
+      show('grab', true);
+      if (!hasDraft() && localStorage.getItem(pageChoice) !== 'off') attach(found);
+    } catch { /* Browser pages cannot be captured. Leave an empty note. */ }
+  }
+  function dropPage() {
+    if (page && el('title').value.trim() === page.title) el('title').value = '';
+    el('url').value = '';
+    page = undefined;
+    resetCopy();
+    pageUI();
+  }
+  el('dropPage').onclick = () => {
+    if (page && el('url').value === page.url) {
+      try { localStorage.setItem(pageChoice, 'off'); } catch { /* Only a preference. */ }
+    }
+    dropPage();
+    keepDraft();
+    el('note').focus();
+  };
   async function opened(next) {
     if (ended) { next.close(); return; }
     book = next;
@@ -521,8 +670,10 @@ export function start() {
     show('desk', true);
     text('lock', 'Lock');
     text('footer', 'Test notes only · Locks on close or after 2 minutes idle');
-    text('deskTitle', restoring ? 'Local notebook' : tab ? 'Phone sync' : 'Capture');
-    if (!tab && book.paired) el('shortcut').append(el('transfer'));
+    text('deskTitle', restoring ? 'Your restored notes' : '');
+    show('lead', restoring);
+    document.body.classList.add('open');
+    if (!tab) el('options').prepend(el('transfer'));
     show('tools', book.paired && tab);
     if (book.paired && tab) void configured('local').then(ok => { if (!ended) show('bring', ok); }).catch(() => {});
     accessUI();
@@ -535,23 +686,23 @@ export function start() {
       }
     });
     quickHelp();
-    el('recent').before(el('status'), el('again'));
     show('transfer', book.paired && (!tab || driveReady));
     show('files', book.paired && tab);
     show('capture', !tab);
-    show('grab', canRead && !tab && !clipId);
     show('lock', !access);
-    text('transfer', tab ? 'Sync now' : 'Open sync tab');
+    text('transfer', tab ? 'Sync now' : 'Sync settings');
     workspace(tab);
     message('');
     if (clip) {
       for (const key of ['note', 'title', 'url']) el(key).value = clip[key];
       clip = undefined;
-      message('Check the destination before saving. Link parameters were removed.');
+      message('Choose where to save this. Tracking was removed from the link.');
+      pageUI();
     } else if (!clipped) {
       const draft = await drafts.load();
       if (ended) return;
       resume(draft);
+      await offerPage();
     }
     if (!library && !restoring) land = 'note';
   }
@@ -560,12 +711,11 @@ export function start() {
     el('quickToggle').setAttribute('aria-pressed', String(!!stopQuick));
     text('quickToggle', stopQuick ? 'Turn off Quick capture' : 'Turn on Quick capture');
     text('quickHelp', 'Temporary access while this tab stays open. Anyone using this profile can see titles and save. ' +
-      (driveReady ? grant ? 'Drive connected. ' : 'Sync once for automatic sends. ' : 'Use encrypted files for phone updates. ') +
+      (driveReady ? grant ? 'Saves sync at once. ' : 'Sync once to send saves automatically. ' : 'Use a file to update your phone. ') +
       'Locks after 2 minutes idle.');
   }
 
   async function exchange(session) {
-    const before = session.usage;
     grant = session;
     try {
       await book.sync(session);
@@ -576,8 +726,7 @@ export function start() {
       if (ended) return;
       render(el('thread').value);
       quickHelp();
-      message('Drive exchange verified. ' + (session.usage.requests - before.requests) + ' Drive requests · ' +
-        (session.usage.uploads - before.uploads) + ' upload attempts. Android will check automatically if auto-sync is on.');
+      message('Synced just now.');
     } catch (error) {
       grant = undefined;
       quickHelp();
@@ -626,8 +775,8 @@ export function start() {
       });
       if (ended) { stop(); return; }
       stopQuick = stop;
-      message(grant ? 'Ready. Toolbar saves will sync to Drive.' :
-        driveReady ? 'Ready for toolbar saves. Choose Sync now to also send each save to Drive.' : 'Ready for toolbar saves.');
+      message(grant ? 'Ready. Toolbar saves sync at once.' :
+        driveReady ? 'Ready for toolbar saves. Choose Sync now to also sync each one.' : 'Ready for toolbar saves.');
     }
     quickHelp();
     accessUI();
@@ -637,14 +786,15 @@ export function start() {
     options(threads);
     show('desk', true);
     show('capture', true);
-    show('grab', canRead);
     show('lock', true);
+    show('lead', true);
     text('deskTitle', 'Quick capture');
     show('showLibrary', true);
     el('showLibrary').onclick = () => guest.browse();
-    text('summary', automatic ? 'Saves here first, then syncs to Drive.' : 'Saves here. Send changes in the Phone sync tab.');
-    text('save', automatic ? 'Save and sync' : 'Save on this device');
-    text('footer', 'Close the Phone sync tab or lock to end Quick capture.');
+    text('summary', automatic ? 'Syncs each save' : 'Sync from the open tab');
+    show('summary', true);
+    text('save', automatic ? 'Save and sync' : 'Save');
+    text('footer', 'Close the sync tab or lock to end Quick capture.');
     resume(draft);
     land = 'note';
   }
@@ -661,7 +811,7 @@ export function start() {
     const invite = !tab && !paired && driveReady && !clipId && !await configured('paired');
     const welcome = first && invite && available && !exists;
     show('welcome', welcome);
-    text('local', welcome ? 'Start a device-only notebook' : 'Device only');
+    text('local', welcome ? 'Use without a phone' : 'This browser');
     if (welcome) el('local').before(el('drive'));
     else el('drive').before(el('local'));
     text('drive', invite ? 'Pair my phone' : 'Phone sync');
@@ -685,7 +835,7 @@ export function start() {
     show('repeatRow', !exists);
     text('heading', exists ? (paired ? 'Unlock phone sync' : 'Unlock your notebook') : paired ? 'Pair your phone' : 'Start a local notebook');
     text('intro', exists ? 'Use your browser passphrase. You can save offline.' :
-      paired ? 'Set up Sync Lab on Android first. Your local notebook stays separate.' :
+      paired ? 'Turn on sync in Mnemo on Android first. Notes in this browser stay separate.' :
       'Use 12 or more characters. Keep your passphrase safe. Clearing browser data deletes local notes.');
     if (needConnection && driveReady) {
       text('heading', phoneOnly ? 'Unlock with your phone' : 'Pair your phone');
@@ -718,7 +868,7 @@ export function start() {
       const session = pairingGrant;
       pairingGrant = undefined;
       await exchange(session);
-      message('Phone connected. This session locks after two minutes idle. Scan again to reopen.');
+      message('Phone connected. This tab locks after two minutes idle. Scan again to reopen.');
     }
   }
 
@@ -845,7 +995,7 @@ export function start() {
         await book.importPhone(raw);
         queued();
         render();
-        message('Phone file verified. Only confirmed changes have left the queue.');
+        message('Phone file added. Your notes are up to date with it.');
       }
     });
   };
@@ -977,6 +1127,7 @@ export function start() {
       el('capture').requestSubmit();
     }
   };
+  el('noticeGo').onclick = () => run(() => openSync());
   el('transfer').onclick = () => run(async () => {
     if (!tab) { await openSync(); return; }
     const session = grant ?? pairingGrant ?? await connect();
@@ -991,23 +1142,30 @@ export function start() {
     lock();
   };
   for (const id of ['quote', 'link']) el(id).onclick = () => run(async () => {
-    const page = await readPage(id === 'quote');
+    const found = await readPage(id === 'quote');
     const note = el('note');
-    const value = [note.value, page.note].filter(Boolean).join('\n\n');
+    const value = [note.value, found.note].filter(Boolean).join('\n\n');
     if (value.length > 8192) throw new PilotError('Shorten your note or selection.');
     resetCopy();
     note.value = value;
-    if (!el('title').value) el('title').value = page.title;
-    el('url').value = page.url;
+    attach(found);
+    if (id === 'link') try { localStorage.removeItem(pageChoice); } catch { /* Only a preference. */ }
     keepDraft();
-    message('Review the link before saving. Query and fragment removed.');
+    land = 'note';
+    message('');
   });
   let copyOf;
   function resetCopy() {
     copyOf = undefined;
     show('saveCopy', false);
   }
-  el('capture').addEventListener('input', () => { resetCopy(); keepDraft(); });
+  el('capture').addEventListener('input', () => {
+    resetCopy();
+    keepDraft();
+    pageUI();
+    // Old news once people move on to the next note.
+    if (!el('status').classList.contains('error')) message('');
+  });
   el('capture').onsubmit = event => {
     event.preventDefault();
     const input = { category: el('category').value, parent: el('thread').value, title: el('title').value, note: el('note').value, url: el('url').value };
@@ -1024,11 +1182,13 @@ export function start() {
         return;
       }
       el('capture').reset();
+      page = undefined;
+      pageUI();
       if (guest) {
         quickForm(result);
         offerMore(result.selected);
         keepDraft();
-        message(result.automatic ? 'Saved here. Check Phone sync for delivery.' : 'Saved here. Open sync to send it.');
+        message(result.automatic ? syncing : 'Saved here. Open sync to send it.');
         return;
       }
       render();
@@ -1074,7 +1234,7 @@ export function start() {
     if (!tab && await configured('paired')) {
       if (!clipId) guest = await joinQuick(lock);
       if (ended) { guest?.close(); return; }
-      if (guest) return quickForm(guest.initial);
+      if (guest) { quickForm(guest.initial); return offerPage(); }
       return gate('paired');
     }
     if (!restoring) return gate(tab ? 'paired' : 'local', true);

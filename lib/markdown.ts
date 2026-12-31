@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it';
+import { MARKDOWN_LIMIT } from './markdown-limit';
 
 // Note text can come from a web page, another app or a paired browser. Decrypting
 // it proves who sent it, not that it is harmless, so it is parsed as untrusted:
@@ -12,8 +13,7 @@ export const noteMarkdown = new MarkdownIt({ typographer: true }).disable('image
 // Read by the parser on every block; missing from the published option types.
 Object.assign(noteMarkdown.options, { maxNesting: 20 });
 
-/** Every bold word or link is its own view, so longer text than this is shown plain. */
-export const MARKDOWN_LIMIT = 32 * 1024;
+export { MARKDOWN_LIMIT };
 
 export function drawsAsMarkdown(text: string): boolean {
   return text.length <= MARKDOWN_LIMIT;

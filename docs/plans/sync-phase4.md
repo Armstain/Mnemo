@@ -15,9 +15,9 @@ The Chromium package uses the same development ID as the Phase 0 exchange. Use a
 ## Capture without a Google account
 
 1. Open Mnemo from the toolbar or use **Alt+Shift+M** where available. Choose **Local** and set a unique browser passphrase of at least 12 characters.
-2. Select a short passage on a public web page, open Mnemo and unlock. Choose **Use selection** or **Use page link**. Only this action reads the active tab. Check the preview before saving. The default link omits the query and fragment. You can edit or clear it. For restricted pages, paste text manually.
-3. Pick **New thread** or an existing destination. Save, open a recent thread under **Resume**, then append another thought. Test offline and reopen to check both entries.
-4. Choose **Lock** or close the popup. It also locks after two minutes of inactivity. Save first. Closing or locking discards an unsaved draft.
+2. Select a short passage on a public web page, open Mnemo and unlock. The page title and link are filled in without the query and fragment. Choose **Remove** to leave them out, or **Use selected text** to add the passage. Check the note before saving. For restricted pages, paste text manually.
+3. Pick **New thread** or an existing destination. Save, open a recent thread, then choose **Add a note**. Test offline and reopen to check both entries.
+4. Choose **Lock** or close the popup. It also locks after two minutes of inactivity. An unfinished note is kept, encrypted, until you return.
 
 The local notebook is independent of the paired notebook. It is never uploaded automatically. There is no passphrase reset, export or automatic local-to-Drive migration in this first pilot. Losing the passphrase or clearing the profile can lose local data.
 
@@ -26,7 +26,7 @@ The local notebook is independent of the paired notebook. It is never uploaded a
 1. On Android use **Sync Lab → Settings → Sync & devices**. Enable sync, save your new recovery code privately and finish the first Drive exchange. The old Phase 0 sample code cannot unlock this vault.
 2. In the popup choose **Phone sync → Choose Google account**. A separate extension tab keeps sign-in alive when the popup closes. In that tab choose the Google account and check the account label.
 3. Enter the Android recovery code and choose a separate browser passphrase. Do not send codes, tokens or screenshots containing them to anyone. Press **Pair this browser**, then **Sync now**. Let the exchange finish before closing the tab.
-4. Reopen the popup, unlock the paired notebook and save a selection offline. Reconnect, choose **Open sync tab**, unlock and choose **Sync now**. Confirm that zero batches are waiting. An upload confirms storage in Drive. Android still needs to receive it.
+4. Reopen the popup, unlock the paired notebook and save a selection offline. Reconnect, choose **Open sync**, unlock and choose **Sync now**. Confirm that it says **Synced**. An upload confirms storage in Drive. Android still needs to receive it.
 5. On Android choose **Sync now**, review the incoming counts and apply. Sync twice and check the quote appears once. If a different window saved while you were working, reopen to refresh the encrypted state.
 
 ## Resource and privacy limits

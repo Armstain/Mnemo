@@ -39,6 +39,8 @@ jobs:
       - run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-smoke.py
       - name: Keep drafts, separate notes and ask before forgetting the browser
         run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-draft.py
+      - name: Prefill the page, read formatted notes safely and check the full tab
+        run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-look.py
       - name: Verify toolbar popup size and phone pairing controls
         run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-popup.py
       - name: Pair the built popup with the Android SQLite adapter using synthetic Drive responses
