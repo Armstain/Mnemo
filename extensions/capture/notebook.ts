@@ -1,3 +1,4 @@
+import { fitsHistory, MAX_RECORDS } from '../../packages/sync-core/limits';
 import { accountTag, linkLifetime, readLink } from '../../packages/sync-core/browser-link';
 import { parseEnvelope, type Envelope } from '../../packages/sync-core/vault';
 import { bytesToHex, concatBytes, equalBytes, hexToBytes, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
@@ -196,12 +197,12 @@ export async function previewBackup(bytes: Uint8Array, passphrase: string) {
       async swap() { throw Error(); },
     }, vault, profile.device);
     const checkpoint = await journal.read();
-    if (!checkpoint || checkpoint.device !== profile.device || checkpoint.packets.length > 128) throw Error();
+    if (!checkpoint || checkpoint.device !== profile.device || !fitsHistory(checkpoint.packets)) throw Error();
     const replica = await Replica.open(vault, profile.device, {
       async read() { return checkpoint; }, async replace() { throw Error(); },
     });
     const { records, waiting } = replica.view();
-    if (waiting.length || records.length > 120) throw Error();
+    if (waiting.length || records.length > MAX_RECORDS) throw Error();
     const notes = records.filter(r => r.entity === 'entry').length;
     return {
       notes, threads: records.length - notes,
@@ -309,7 +310,7 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
   const replica = await Replica.open(vault, device, {
     async read() { return current; },
     async replace(expected, next) {
-      if (next.packets.length > 128 || next.packets.reduce((n,p) => n + p.bytes.length, 0) > 700000) {
+      if (!fitsHistory(next.packets)) {
         throw new PilotError('Lab history is full. Keep this profile and its notes.');
       }
       try { await journal.replace(expected, next); }
@@ -361,7 +362,7 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
       if (!connection || !records.length) throw Error();
       await fresh();
       const view = replica.view();
-      if (view.records.length + records.length > 120) throw new PilotError('This test notebook has a 120-record limit.');
+      if (view.records.length + records.length > MAX_RECORDS) throw new PilotError('Notebook full. Back up your notes.');
       const seen = new Set([...view.deleted, ...view.records.map(r => r.entity + '/' + r.data.id)]);
       if (records.some(r => seen.has(r.entity + '/' + r.data.id))) throw new PilotError('Already copied or removed here. Nothing changed.');
       await replica.save(records.map(record => ({ kind: 'put', record })));
@@ -385,7 +386,7 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
           return { duplicate };
         }
       }
-      if (replica.recordCount + edits.length > 120) throw new PilotError('This test notebook has a 120-record limit.');
+      if (replica.recordCount + edits.length > MAX_RECORDS) throw new PilotError('Notebook full. Back up your notes.');
       await replica.save(edits);
       return { selected: id };
     },

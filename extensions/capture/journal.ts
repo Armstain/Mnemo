@@ -1,3 +1,4 @@
+import { fitsHistory, MAX_HISTORY_PACKETS } from '../../packages/sync-core/limits';
 import { equalBytes } from '@noble/ciphers/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type { Packet, Vault } from '../../packages/sync-core/batch';
@@ -25,7 +26,7 @@ export function captureJournal(slot: IndexedSlot, vault: Vault, device: string):
       }, vault, indexed ? indexDevice : device);
       const data = await journal.read();
       if (!data || data.device !== (indexed ? indexDevice : device) ||
-          data.packets.length > 128 || bodies.length !== (indexed ? data.packets.length : 0)) {
+          data.packets.length > MAX_HISTORY_PACKETS || bodies.length !== (indexed ? data.packets.length : 0)) {
         throw Error('Incomplete capture history');
       }
       const packets = indexed ? data.packets.map(({ id, bytes }, i) => {
@@ -33,14 +34,14 @@ export function captureJournal(slot: IndexedSlot, vault: Vault, device: string):
         if (!(body instanceof Uint8Array) || !equalBytes(sha256(body), bytes)) throw Error('Damaged capture history');
         return { id, bytes: body };
       }) : data.packets;
-      if (packets.reduce((n, p) => n + p.bytes.length, 0) > 700000) throw Error('Oversized capture history');
+      if (!fitsHistory(packets)) throw Error('Oversized capture history');
       revision = data.revision;
       persisted = indexed ? packets : [];
       digests = indexed ? data.packets : [];
       return { ...data, packets, device };
     },
     async replace(expected, next) {
-      if (expected !== revision || next.device !== device || next.packets.length > 128 ||
+      if (expected !== revision || next.device !== device || !fitsHistory(next.packets) ||
           next.packets.length < persisted.length || persisted.some((packet, i) => packet !== next.packets[i])) {
         throw Error('Expected an append-only capture journal');
       }

@@ -1,3 +1,4 @@
+import { MAX_HISTORY_PACKETS } from './limits';
 import type { StorageSlot, Stored } from './checkpoint';
 
 type Head = Stored & { layout?: 'indexed' };
@@ -26,7 +27,7 @@ export async function indexedDBSlot(name: string): Promise<IndexedSlot> {
       const request = store.get(name);
       // Composite keys sort separately from the original profile and journal
       // string keys. Read the index and its immutable bodies in one snapshot.
-      const rows = snapshot ? store.getAll(IDBKeyRange.bound([name, 0], [name, 128]), 129) : undefined;
+      const rows = snapshot ? store.getAll(IDBKeyRange.bound([name, 0], [name, MAX_HISTORY_PACKETS]), MAX_HISTORY_PACKETS + 1) : undefined;
       let failure: unknown;
       request.onsuccess = () => {
         if (!edit) return;

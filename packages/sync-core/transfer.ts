@@ -1,6 +1,7 @@
 // Offline fallback for browsers without a registered identity callback.
 // Only opaque routing metadata and authenticated, already-sealed packets
 // cross the file picker. No recovery code, bearer token or raw key.
+import { MAX_HISTORY_PACKETS } from './limits';
 import { hmac } from '@noble/hashes/hmac.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -18,7 +19,7 @@ const payload = z.object({
   header: z.string().max(1024),
   packets: z.array(z.object({
     id: z.string().regex(/^[a-f0-9]{32}$/), data: z.string().min(80).regex(/^[a-f0-9]+$/),
-  }).strict()).max(128),
+  }).strict()).max(MAX_HISTORY_PACKETS),
 }).strict();
 type Payload = z.infer<typeof payload>;
 const error = () => new PilotError('Check the exchange file, its direction and the original recovery code.');

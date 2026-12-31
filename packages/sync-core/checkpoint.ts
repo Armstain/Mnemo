@@ -1,3 +1,4 @@
+import { MAX_HISTORY_PACKETS } from './limits';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToHex, concatBytes, hexToBytes, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
@@ -15,7 +16,7 @@ const schema = z.object({
   scope: z.object({ id: z.string().min(1).max(256), epoch: z.number().int().positive().safe() }).strict(),
   device: z.string().min(1).max(96), cursor: z.string().max(4096).nullable(),
   revision: z.number().int().positive().safe(),
-  pending: z.array(id).max(4096), relay: z.array(id).max(128).optional(),
+  pending: z.array(id).max(4096), relay: z.array(id).max(MAX_HISTORY_PACKETS).optional(),
   packets: z.array(z.object({ id, bytes: z.string().regex(/^[a-f0-9]+$/) }).strict()).max(4096),
 }).strict();
 

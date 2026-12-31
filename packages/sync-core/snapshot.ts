@@ -1,5 +1,6 @@
 // A snapshot is a baseline for a NEW vault, never a substitute for a v1
 // operation log. Old clients can still write to the source, so keep the log.
+import { MAX_HISTORY_BYTES as limit, MAX_RECORDS } from './limits';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToHex, concatBytes, equalBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
@@ -11,7 +12,6 @@ import { notebookSchema } from './notebook';
 import { Replica, type Checkpoint } from './replica';
 import { reviews } from './review';
 
-const limit = 700000;
 const snapshot = z.object({
   version: z.literal(1),
   source: z.string().min(1).max(256),
@@ -19,7 +19,7 @@ const snapshot = z.object({
   history: z.string().regex(/^[a-f0-9]{64}$/),
   vector: z.array(z.tuple([z.string().min(1).max(96), z.number().int().positive().safe()])).max(64),
   deleted: z.array(z.string().max(264)).max(128 * 128),
-  records: z.array(notebookSchema).max(120),
+  records: z.array(notebookSchema).max(MAX_RECORDS),
 }).strict();
 
 function fingerprint(checkpoint: Checkpoint) {

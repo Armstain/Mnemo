@@ -1,3 +1,4 @@
+import { MAX_RECORDS } from './limits';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToHex, concatBytes, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
@@ -23,7 +24,7 @@ const remove = z.object({
 const schema = z.object({
   version: z.literal(1), id: opaque, author: device, first: counter.positive(), time: counter,
   seen: z.array(z.tuple([device, counter.positive()])).max(64),
-  changes: z.array(z.discriminatedUnion('kind', [put, remove])).min(1).max(128),
+  changes: z.array(z.discriminatedUnion('kind', [put, remove])).min(1).max(MAX_RECORDS),
 }).strict();
 export type Batch = z.infer<typeof schema>;
 export type Operation = Batch['changes'][number];

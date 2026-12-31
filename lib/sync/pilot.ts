@@ -1,3 +1,4 @@
+import { fitsHistory, MAX_RECORDS } from '../../packages/sync-core/limits';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
@@ -111,6 +112,7 @@ async function journal(db: SQLiteDatabase, device: string, vault: Vault) {
   return {
     async read() { return cached ??= await storage.read(); },
     async replace(expected: number, next: Checkpoint) {
+      checkHistorySize(next.packets);
       await storage.replace(expected, next);
       cached = next;
     },
@@ -301,6 +303,7 @@ function memory(initial?: Checkpoint) {
     async read() { return checkpoint; },
     async replace(expected, next) {
       if (expected !== (checkpoint?.revision ?? 0)) throw Error('Concurrent session');
+      checkHistorySize(next.packets);
       checkpoint = next;
     },
   };
@@ -308,13 +311,17 @@ function memory(initial?: Checkpoint) {
 }
 
 const stale = () => new PilotError('The notebook changed. Open a fresh preview before continuing.');
+function checkHistorySize(packets: Packet[]) {
+  if (!fitsHistory(packets)) throw new PilotError('Sync history is full. Keep your local notes and export a backup.');
+}
+
 function checkRows(rows: Rows) {
   if (rows.entries.some(e => e.pending) || rows.items.some(i => i.pending)) {
     throw new PilotError('Finish processing pending notes before syncing.');
   }
   const unsupported = project(rows).filter(r => r.entity === 'entry' && r.data.blocks.some(b => b.kind === 'local'));
   if (unsupported.length) throw new PilotError(unsupported.length + ' notes have photos or private links. Use a text-only lab notebook.');
-  if (rows.items.length + rows.entries.length > 120) throw new PilotError('Use a smaller lab notebook with up to 120 records.');
+  if (rows.items.length + rows.entries.length > MAX_RECORDS) throw new PilotError('Sync supports up to ' + MAX_RECORDS + ' threads and entries combined.');
 }
 
 function preview(rows: Rows, replica: Replica) {
@@ -384,10 +391,12 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
   // causal credit for seeing edits that were made before pairing.
   const seed = records.filter(r => difference(existing.get(recordKey(r)), r).length);
   const parents = new Set(seed.flatMap(r => r.entity === 'entry' ? [r.data.threadId] : []));
-  const selected = records.filter(r => seed.includes(r) || (r.entity === 'thread' && parents.has(r.data.id)));
+  const seeded = new Set(seed);
+  const selected = records.filter(r => seeded.has(r) || (r.entity === 'thread' && parents.has(r.data.id)));
   if (selected.length) await replica.save(selected.map(record => ({ kind: 'put', record })));
   const staged = (await store.read())!;
   const merged = { ...staged, packets: [...staged.packets, ...packets], revision: 1 };
+  checkHistorySize(merged.packets);
   const combined = await Replica.open(vault, device, memory(merged), random);
   const { rows: next, ...summary } = preview(rows, combined);
   let confirming = false;
@@ -607,7 +616,7 @@ export async function prepareRotation(session: DriveSession) {
   const writer = await Replica.open(next.vault, device, store, random);
   if (data.records.length) await writer.save(data.records.map(record => ({ kind: 'put', record })));
   const packets = (await store.read())?.packets ?? [];
-  if (packets.reduce((n, packet) => n + packet.bytes.length, 0) > 700000) throw stale();
+  if (!fitsHistory(packets)) throw stale();
   let locked = false;
   return {
     code: next.code,

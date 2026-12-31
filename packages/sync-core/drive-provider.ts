@@ -1,3 +1,4 @@
+import { fitsHistory, MAX_HISTORY_PACKETS } from './limits';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, equalBytes, hexToBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { MAX_PACKET, type Packet } from './batch';
@@ -130,7 +131,7 @@ export class DriveSession {
         }
         files.push(file);
       }
-      if (files.length > 256) break;
+      if (files.length > 2 * MAX_HISTORY_PACKETS) break;
       if (data.nextPageToken == null || data.nextPageToken === '') return files;
       if (typeof data.nextPageToken !== 'string' || data.nextPageToken.length > 4000) {
         throw new PilotError('Incomplete list from Drive. Try again. (D09)');
@@ -307,7 +308,7 @@ export class DriveSession {
         if (!safeId.test(f.id) || typeof f.id !== 'string' || f.id !== change.fileId ||
             !Number.isSafeInteger(Number(f.size)) || Number(f.size) < 1) throw Error('Invalid Drive change');
         files.set(f.id, f);
-        if (files.size > 256) throw Error('Too many changes');
+        if (files.size > 2 * MAX_HISTORY_PACKETS) throw Error('Too many changes');
       }
       if (data.nextPageToken) {
         const next = token(data.nextPageToken);
@@ -379,7 +380,7 @@ export class DriveSession {
         }
         const packets = [...received.values()].filter(p => !incremental || !known.has(p.id));
         for (const p of received.values()) known.set(p.id, p);
-        if (known.size > 128) throw new PilotError('This pilot supports up to 128 batches. Export a backup.');
+        if (!fitsHistory([...known.values()])) throw new PilotError('Sync history is full. Export a backup.');
         return { packets, cursor: page.cursor, more: false };
       },
       put: async (scope, packet) => {
@@ -388,7 +389,7 @@ export class DriveSession {
         const name = prefix + packet.id;
         let files = await this.list(name);
         if (!files.length) {
-          if (known.size >= 128) throw new PilotError('Pilot limit reached. Export a backup before disconnecting.');
+          if (!fitsHistory([...known.values(), packet])) throw new PilotError('Sync history is full. Export a backup.');
           await this.create(name, bytesToHex(packet.bytes));
           files = await this.list(name);
         }

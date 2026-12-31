@@ -1146,3 +1146,49 @@ if (process.env.CAPTURE_LAB === '1') {
     ]));
   }, 200000);
 }
+
+it('seeds a larger phone notebook atomically, reopens and rehearses recovery', async () => {
+  for (let i = 0; i < 150; i++) await notebook.commitCapture(note('extra-' + i));
+  const code = await setup();
+  await syncNow(server.session);
+  const { replica } = await peer(code);
+  expect(replica.recordCount).toBe(152);
+  expect(readTransfer(await phoneFile(), 'phone', code).packets).toHaveLength(1);
+  expect(await checkHistory()).toMatchObject({ records: 152, nextBatches: 1 });
+  expect((await syncNow(server.session)).added).toBe(0);
+  expect((await pilotStatus())?.pending).toBe(0);
+}, 20000);
+
+it('keeps oversized setup local before publishing an empty Drive vault', async () => {
+  for (let i = 0; i < 4; i++) {
+    await notebook.commitCapture({ ...note('large-' + i),
+      blocks: [{ kind: 'text', blockId: 'block', markdown: 'ব'.repeat(62000) }] });
+  }
+  const flow = await inspectDrive(server.session);
+  await expect(flow.prepare(flow.code!.slice(-8))).rejects.toThrow('Sync history is full');
+  expect(server.files).toHaveLength(0);
+  expect(keys.size).toBe(0);
+  expect(await pilotStatus()).toBeNull();
+  expect((await notebook.getAllItems())[0].title).toBe(thread.title);
+});
+
+it('accepts 130 browser edits, then exports the whole history without replaying uploads', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const { replica, provider } = await peer(code);
+  const remote = replica.view().records.find(r => r.entity === 'thread')!;
+  for (let i = 1; i <= 130; i++) {
+    remote.data.title = 'Browser edit ' + i;
+    await replica.save([{ kind: 'put', record: remote }]);
+  }
+  await replica.sync(provider);
+  const preview = await syncNow(server.session);
+  expect(preview.changed).toBe(1);
+  await preview.apply!();
+  expect((await notebook.getAllItems()).map(i => i.title)).toEqual(['Browser edit 130']);
+  expect(readTransfer(await phoneFile(), 'phone', code).packets).toHaveLength(131);
+  const before = server.files.length;
+  expect((await syncNow(server.session)).changed).toBe(0);
+  expect(server.files).toHaveLength(before);
+  expect((await peer(code)).replica.view()).toEqual(replica.view());
+}, 30000);

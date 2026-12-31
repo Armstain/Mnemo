@@ -1,3 +1,4 @@
+import { MAX_HISTORY_PACKETS } from './limits';
 import { equalBytes, randomBytes } from '@noble/ciphers/utils.js';
 import { MAX_PACKET, last, openBatch, randomId, sealBatch, sees, type Batch, type Operation, type Packet, type Random, type Vault } from './batch';
 import { assemble, compare, difference, fields, recordKey, same } from './fields';
@@ -283,7 +284,7 @@ export class Replica {
         if (from === 'phone') pending.delete(packet.id);
       }
       if (stored.size === this.batches.size && this.pending === pending.size) return;
-      if (stored.size > 128 || replay([...batches.values()]).waiting.length) throw Error('Missing or excessive history');
+      if (stored.size > MAX_HISTORY_PACKETS || replay([...batches.values()]).waiting.length) throw Error('Missing or excessive history');
       await this.commit({ ...this.checkpoint, packets: [...stored.values()], pending: [...pending],
         relay: [...relay], cursor: null }, batches);
     });
@@ -303,7 +304,7 @@ export class Replica {
         continue;
       }
       if (page.more && page.cursor === cursor) throw Error('Sync cursor stalled');
-      if (page.packets.length > 128) throw Error('Too many packets in sync page');
+      if (page.packets.length > MAX_HISTORY_PACKETS) throw Error('Too many packets in sync page');
       if (typeof page.cursor !== 'string' || page.cursor.length > 4096) throw Error('Invalid sync cursor');
       if (page.packets.some(p => p.bytes.length > MAX_PACKET || p.bytes.length < 40)) {
         throw Error('Invalid sync packet size');
