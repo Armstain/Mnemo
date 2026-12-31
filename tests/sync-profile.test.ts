@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const load = createRequire(import.meta.url);
-const { productionSync, chromiumKey } = load('../scripts/sync-profile.js');
+const { productionSync, chromiumKey, firefoxRegistration } = load('../scripts/sync-profile.js');
 const configure = load('../app.config.js');
 const config = load('../app.json').expo;
 const env = {
@@ -76,4 +76,16 @@ describe('production sync build boundaries', () => {
     vi.doMock('react-native', () => ({ Platform: { OS } }));
     expect((await import('../lib/sync/enabled')).syncAvailable).toBe(expected);
   });
+});
+
+it('pins the Firefox production ID and callback to an explicit Web registration', () => {
+  const profile = productionSync(env);
+  const id = 'capture@sample.invalid';
+  const redirect = 'https://' + createHash('sha1').update(id).digest('hex') + '.extensions.allizom.org/';
+  const registered = { ...env, MNEMO_FIREFOX_ADDON_ID: id, MNEMO_FIREFOX_REDIRECT_URI: redirect };
+  expect(firefoxRegistration(env, profile)).toBeNull();
+  expect(firefoxRegistration(registered, profile)).toEqual({ id, redirect, client: profile.web });
+  expect(() => firefoxRegistration({ ...registered, MNEMO_FIREFOX_ADDON_ID: 'capture-lab@mnemo.invalid' }, profile)).toThrow();
+  expect(() => firefoxRegistration({ ...registered, MNEMO_FIREFOX_REDIRECT_URI: redirect.slice(0, -1) }, profile)).toThrow();
+  expect(() => firefoxRegistration({ ...registered, MNEMO_FIREFOX_CLIENT_ID: '899693387752-other.apps.googleusercontent.com' }, profile)).toThrow();
 });

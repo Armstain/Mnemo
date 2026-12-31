@@ -9,6 +9,7 @@ on:
       - plugins/with-production-sync.js
       - scripts/sync-profile.js
       - scripts/build-capture.mjs
+      - tests/fixtures/production-build.mjs
 permissions:
   contents: read
 jobs:
@@ -40,6 +41,8 @@ jobs:
           gradle-version: '9.3.1'
           cache-read-only: true
       - run: npm ci
+      - name: Verify isolated Chromium and Firefox builds
+        run: node tests/fixtures/production-build.mjs
       - name: Verify production manifest with synthetic identifiers
         run: |
           npx expo prebuild --platform android --no-install

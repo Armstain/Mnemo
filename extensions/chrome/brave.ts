@@ -7,12 +7,12 @@ type WebIdentity = {
 
 // Browser-only development clients use this flow with a registered redirect.
 // The identity API intercepts the callback. Never forward its URL to the UI.
-export async function authorizeBrave(identity: WebIdentity, extensionId: string, client: string, firefox = false, silent = false) {
+export async function authorizeBrave(identity: WebIdentity, extensionId: string, client: string, firefox = false, silent = false, expected = '') {
   const redirect = identity.getRedirectURL();
   const allowed = firefox
     ? /^https:\/\/[a-z0-9-]+\.extensions\.allizom\.org\/$/.test(redirect)
     : redirect === 'https://' + extensionId + '.chromiumapp.org/';
-  if (!allowed) {
+  if (!allowed || (expected && redirect !== expected)) {
     throw Error('Unexpected extension redirect. Check the installed extension ID.');
   }
   const state = crypto.randomUUID();
@@ -39,7 +39,8 @@ export async function authorizeBrave(identity: WebIdentity, extensionId: string,
   }
   if (fields.has('error')) throw Error('Google did not grant access. Check the test account and consent.');
   const token = fields.get('access_token');
-  if (!token || fields.getAll('access_token').length !== 1 ||
+  if (!token || !/^[!-~]+$/.test(token) || fields.getAll('access_token').length !== 1 ||
+      fields.getAll('token_type').length !== 1 ||
       fields.get('token_type')?.toLowerCase() !== 'bearer' ||
       fields.getAll('scope').length !== 1 || fields.get('scope') !== scope) {
     throw Error('Expected permission for Drive app data only. Check your Google authorization.');

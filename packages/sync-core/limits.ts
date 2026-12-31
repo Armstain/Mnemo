@@ -1,6 +1,7 @@
-// One phone checkpoint stores hex-encoded packets, IDs, cursor and queues
-// in a single SQLite row. Leave room for the metadata below 1,500,000 bytes.
-export const MAX_HISTORY_BYTES = 700000;
+// Indexed journals write sealed bodies once. Keep a bounded working set for
+// replay on low-memory phones and a single atomic baseline for key rotation.
+export const MAX_HISTORY_BYTES = 2 * 1024 * 1024;
+export const PORTABLE_LIMIT = 2 * MAX_HISTORY_BYTES + 128 * 1024;
 export const MAX_HISTORY_PACKETS = 512;
 export const MAX_RECORDS = 2048;
 

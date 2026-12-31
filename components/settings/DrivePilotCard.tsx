@@ -133,7 +133,7 @@ export function DrivePilotCard() {
       await action();
     } catch (error) {
       setMessage(error instanceof PilotError ? error.message :
-        'Sync stopped. Check free space, finish Undo and retry with a small text-only notebook. Keep a separate backup.');
+        'Sync stopped. Check free space, finish Undo and retry with a smaller notebook. Keep a separate backup.');
     } finally {
       try { setState(await pilotStatus()); }
       catch { setMessage('Unable to check local status. Reopen Settings.'); }
@@ -231,7 +231,8 @@ export function DrivePilotCard() {
         {setup?.separate && <Detail>New vault from this phone only. Your existing Drive vault will stay unchanged.</Detail>}
         <Detail>Confirming turns on automatic sync for this notebook. Drive receives encrypted text, categories and links. You can pause sync in Settings.</Detail>
         <Detail>{preview.threads} threads · {preview.entries} notes on this phone. {preview.outgoing} records to send, about {Math.ceil(preview.bytes / 1024)} KB before encryption.</Detail>
-        <Detail>Includes text, tags, links, checklists and steps. Photos, audio, drafts, reminders and keys stay here. Export an independent backup below first.</Detail>
+        <Detail>Includes text, tags, web links, checklists and steps. Photos, private links, audio, drafts, reminders and keys stay here. Export an independent backup below first.</Detail>
+        {!!preview.attachments && <Detail>{preview.attachments} phone-only {preview.attachments === 1 ? 'attachment' : 'attachments'} will appear as placeholders elsewhere.</Detail>}
         <Counts data={preview} />
         <Button disabled={blocked} onPress={() => run(async () => {
           await preview.confirm();
@@ -280,6 +281,7 @@ export function DrivePilotCard() {
         <Button variant="tonal" disabled={busy || state.locked} onPress={() => run(() => setAutomatic(!state.automatic))}>
           {state.automatic ? 'Turn off auto-sync' : 'Turn on auto-sync'}
         </Button>
+        {state.historyPercent >= 75 && <Detail>Sync history is {state.historyPercent}% full. Back up your notes, finish pending uploads, then pause sync and choose Device activity and new vault to compact history.</Detail>}
         {usage && <Detail>Last sync attempt · {usage.requests} Drive requests · {usage.uploads} upload attempts</Detail>}
         {!state.paused && !state.locked && <Button variant="tonal" disabled={blocked} onPress={() => run(linkBrowser)}>Pair browser</Button>}
         {!state.paused && <Button disabled={blocked || state.locked} onPress={() => run(transfer)}>Sync now</Button>}
@@ -365,7 +367,8 @@ export function DrivePilotCard() {
             {current ? 'This phone' : 'Writer · ' + suffix} · {new Date(time).toLocaleString()}
           </Detail>)}
           <Detail>To exclude old devices from future changes, remove their Google access first. Sync all trusted devices, save your old code, then pause this phone. A new vault copies current notes with a fresh key. Old copies and late edits stay separate.</Detail>
-          <Button variant="tonal" disabled={blocked || !state.paused || !state.last || state.locked || state.dirty || !!state.pending || !!state.review}
+          {state.dirty && state.historyPercent >= 75 && <Detail>Unsynced changes on this phone will go into the new vault only. Review this notebook before continuing.</Detail>}
+          <Button variant="tonal" disabled={blocked || !state.paused || !state.last || state.locked || (state.dirty && state.historyPercent < 75) || !!state.pending || !!state.review}
             onPress={() => Alert.alert('Move to a new vault?', 'Your old vault stays in Drive. Pair trusted browsers in fresh profiles. Keep both recovery codes.', [
               { text: 'Cancel', style: 'cancel' }, { text: 'Continue', onPress: () => run(async () => {
                 setInput('');

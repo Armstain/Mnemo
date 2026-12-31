@@ -54,3 +54,25 @@ function chromiumKey(env, labKey) {
   return value;
 }
 module.exports.chromiumKey = chromiumKey;
+
+// Firefox defines the public identity callback from the signed add-on ID.
+// SHA-1 is mandated by that routing convention and is not used for vault keys.
+function firefoxRegistration(env, production) {
+  const id = env.MNEMO_FIREFOX_ADDON_ID?.trim();
+  const redirect = env.MNEMO_FIREFOX_REDIRECT_URI;
+  if (!id && !redirect && !env.MNEMO_FIREFOX_CLIENT_ID) return null;
+  if (!id || id === 'capture-lab@mnemo.invalid' || id.length > 80 ||
+      !/^(?:[a-z0-9._-]+@[a-z0-9.-]+|\{[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\})$/.test(id)) {
+    throw Error('Use a separate production MNEMO_FIREFOX_ADDON_ID');
+  }
+  const host = require('node:crypto').createHash('sha1').update(id).digest('hex');
+  const expected = 'https://' + host + '.extensions.allizom.org/';
+  if (redirect !== expected) throw Error('Expected MNEMO_FIREFOX_REDIRECT_URI of ' + expected);
+  const client = env.MNEMO_FIREFOX_CLIENT_ID?.trim() || production.web;
+  if (client === production.android || !client.startsWith(production.project + '-') ||
+      !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) {
+    throw Error('Expected a Firefox Web client from the production project');
+  }
+  return { id, redirect, client };
+}
+module.exports.firefoxRegistration = firefoxRegistration;

@@ -7,7 +7,7 @@ These drafts cover the sync features. Review the complete app, third-party depen
 Save notes, selections and links in a searchable, encrypted browser notebook. File threads by category and check whether changes are on this device or waiting to sync. Optional Google Drive pairing exchanges encrypted text with Android. The extension does not collect browsing history or change browser bookmarks.
 
 - The toolbar command and active tab permissions let you request the current page link or selected text. A selection is read only when you ask. Check the result before saving.
-- The Chromium build uses browser identity and access to Google's API host for Google sign-in and the hidden app-data folder in your own Drive. It does not request general Drive file access. The default Firefox beta uses encrypted file exchange.
+- Drive-enabled Chromium and Firefox builds use browser identity and access to Google's API host for Google sign-in and the hidden app-data folder in your own Drive. They do not request general Drive file access. The default Firefox beta uses encrypted file exchange.
 - Choosing a browser context menu command passes the requested page, link or selection to Mnemo. Locked profiles show a preview. Trusted profiles save directly. The event worker uses alarms for automatic Drive exchanges while trusted and memory-only session storage for status and a temporary Google grant.
 - Remembering a notebook is optional. This stores a non-extractable unlock key in the browser profile. Anyone who can use the profile can read that notebook after a restart. Choose **Lock & forget** to remove remembered access and stop automatic browser sync. Keep the passphrase for future unlocks.
 - A passphrase protects the local encrypted notebook. Quick capture is optional. While it is active, someone using the same profile can see thread titles, save notes and open the unlocked library. Close the sync tab or lock to end the session. Uninstalling the extension or erasing browser data can remove unsynced notes.
@@ -16,7 +16,7 @@ Save notes, selections and links in a searchable, encrypted browser notebook. Fi
 
 Sync is optional. Pairing enables automatic checks after edits, when you return and when Android permits background work. You can switch to manual sync or pause. Android stores the sync key, recovery code and a verified account hint in protected storage. The ordinary phone database is separate and retains its existing protections.
 
-Google receives encrypted notebook data, version information and account and connection metadata. Text, categories, links, tags, next steps, supported structured blocks and deletion history can be included. Phone reminders, place settings, drafts and recordings stay on the phone. Files and sync are for disposable text notebooks in the beta. Neither Google access nor a Google password replaces the recovery code.
+Google receives encrypted notebook data, version information and account and connection metadata. Text, categories, links, tags, next steps, supported structured blocks and deletion history can be included. Phone reminders, place settings, drafts and recordings stay on the phone. Photos and non-web or credential-bearing link blocks stay on the source device. Other devices receive their block IDs and type markers. Text you add separately, including titles and descriptions, can still contain sensitive information. Use only disposable notes in the beta. Neither Google access nor a Google password replaces the recovery code.
 
 ## Retention and removal
 

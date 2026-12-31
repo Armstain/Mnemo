@@ -1,4 +1,4 @@
-import { fitsHistory, MAX_RECORDS } from '../../packages/sync-core/limits';
+import { fitsHistory, MAX_HISTORY_BYTES, MAX_HISTORY_PACKETS, MAX_RECORDS } from '../../packages/sync-core/limits';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
@@ -11,8 +11,8 @@ import { syncEvent } from './events';
 import { locations, type Location } from '@/packages/sync-core/location';
 import { pilotTransaction } from '@/lib/db';
 import { randomId, type Packet, type Vault } from '@/packages/sync-core/batch';
-import { encryptedJournal } from '@/packages/sync-core/checkpoint';
-import { sqliteSlot } from '@/packages/sync-core/sqlite-slot';
+import { packetJournal } from '@/packages/sync-core/packet-journal';
+import { phoneSlot, sqliteSlot } from '@/packages/sync-core/sqlite-slot';
 import { Replica, type Checkpoint, type Journal } from '@/packages/sync-core/replica';
 import { difference, recordKey } from '@/packages/sync-core/fields';
 import { encodeRecord } from '@/packages/sync-core/notebook';
@@ -98,15 +98,7 @@ async function unlock(p: Profile): Promise<Vault> {
   return { id, epoch, key: hexToBytes(raw) };
 }
 async function journal(db: SQLiteDatabase, device: string, vault: Vault) {
-  const slot = await sqliteSlot(db, device);
-  const storage = encryptedJournal({
-    load: slot.load,
-    async swap(expected, value) {
-      // Stay inside Android CursorWindow for this single-row test journal.
-      if (value.bytes.length > 1500000) throw new PilotError('Lab storage limit reached. Export a backup.');
-      await slot.swap(expected, value);
-    },
-  }, vault, device, random);
+  const storage = packetJournal(await phoneSlot(db, device), vault, device, 'phone', random);
   // Scope the cache to this one SQLite transaction, never across commands.
   let cached: Checkpoint | undefined;
   return {
@@ -139,6 +131,11 @@ export async function stagePilotChanges(db: SQLiteDatabase, device: string, chan
   }
 }
 
+function pressure(checkpoint: Checkpoint) {
+  const bytes = checkpoint.packets.reduce((total, p) => total + p.bytes.length, 0);
+  return Math.floor(100 * Math.max(bytes / MAX_HISTORY_BYTES, checkpoint.packets.length / MAX_HISTORY_PACKETS));
+}
+
 export function pilotStatus() {
   return pilotTransaction(async db => {
     const p = await profile(db);
@@ -148,13 +145,14 @@ export function pilotStatus() {
     try {
       const vault = await unlock(p);
       const store = await journal(db, p.device, vault);
-      if (!await store.read()) throw Error();
+      const checkpoint = await store.read();
+      if (!checkpoint) throw Error();
       const replica = await Replica.open(vault, p.device, store, random);
       const choices = reviews(replica.view());
-      return { ...base, pending: replica.pending, locked: false,
+      return { ...base, pending: replica.pending, locked: false, historyPercent: pressure(checkpoint),
         writers: replica.writers(), choices, review: choices.length };
     } catch {
-      return { ...base, locked: true, pending: 0, review: 0, writers: [], choices: [] };
+      return { ...base, locked: true, historyPercent: 0, pending: 0, review: 0, writers: [], choices: [] };
     }
   });
 }
@@ -319,8 +317,6 @@ function checkRows(rows: Rows) {
   if (rows.entries.some(e => e.pending) || rows.items.some(i => i.pending)) {
     throw new PilotError('Finish processing pending notes before syncing.');
   }
-  const unsupported = project(rows).filter(r => r.entity === 'entry' && r.data.blocks.some(b => b.kind === 'local'));
-  if (unsupported.length) throw new PilotError(unsupported.length + ' notes have photos or private links. Use a text-only lab notebook.');
   if (rows.items.length + rows.entries.length > MAX_RECORDS) throw new PilotError('Sync supports up to ' + MAX_RECORDS + ' threads and entries combined.');
 }
 
@@ -366,6 +362,18 @@ export async function inspectDrive(session: DriveSession) {
   };
 }
 
+async function seedNotebook(replica: Replica, records: ReturnType<typeof project>) {
+  if (!records.length) return;
+  try {
+    await replica.save(records.map(record => ({ kind: 'put', record })));
+  } catch (error) {
+    if (error instanceof Error && /Sync transaction too large|Notebook record too large/.test(error.message)) {
+      throw new PilotError('This notebook is too large for one encrypted setup. Keep a local backup. Nothing was uploaded.');
+    }
+    throw error;
+  }
+}
+
 async function prepareSetup(session: DriveSession, account: Account, header: Envelope, vault: Vault,
   code: string, fresh: boolean, original?: Envelope) {
   const rows = await pilotTransaction(async (db, read) => {
@@ -393,7 +401,7 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
   const parents = new Set(seed.flatMap(r => r.entity === 'entry' ? [r.data.threadId] : []));
   const seeded = new Set(seed);
   const selected = records.filter(r => seeded.has(r) || (r.entity === 'thread' && parents.has(r.data.id)));
-  if (selected.length) await replica.save(selected.map(record => ({ kind: 'put', record })));
+  await seedNotebook(replica, selected);
   const staged = (await store.read())!;
   const merged = { ...staged, packets: [...staged.packets, ...packets], revision: 1 };
   checkHistorySize(merged.packets);
@@ -401,6 +409,8 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
   const { rows: next, ...summary } = preview(rows, combined);
   let confirming = false;
   return {
+    attachments: records.reduce((n, r) => n + (r.entity === 'entry'
+      ? r.data.blocks.filter(b => b.kind === 'local').length : 0), 0),
     ...summary, threads: rows.items.length, entries: rows.entries.length, outgoing: seed.length,
     bytes: selected.reduce((n,r) => n + encodeRecord(r).length, 0),
     async confirm() {
@@ -586,10 +596,10 @@ export async function prepareRotation(session: DriveSession) {
   await viewRecoveryCode();
   const { p, old, checkpoint, rows } = await pilotTransaction(async (db, read) => {
     const p = await profile(db);
-    if (!p || !p.paused || !p.last || p.dirty || before !== generation) throw stale();
+    if (!p || !p.paused || !p.last || before !== generation) throw stale();
     const old = await unlock(p);
     const checkpoint = await (await journal(db, p.device, old)).read();
-    if (!checkpoint || checkpoint.pending.length) throw stale();
+    if (!checkpoint || checkpoint.pending.length || (p.dirty && pressure(checkpoint) < 75)) throw stale();
     const rows = await read();
     checkRows(rows);
     return { p, old, checkpoint, rows };
@@ -603,18 +613,22 @@ export async function prepareRotation(session: DriveSession) {
   }
   async function unchanged(db: SQLiteDatabase, current: Rows) {
     const profileNow = await profile(db);
-    if (before !== generation || profileNow?.device !== p.device || !profileNow.paused || profileNow.dirty ||
+    if (before !== generation || profileNow?.device !== p.device || !profileNow.paused || profileNow.dirty !== p.dirty ||
         (await (await sqliteSlot(db, p.device)).load())?.revision !== checkpoint.revision ||
         JSON.stringify(rows) !== JSON.stringify(current)) throw stale();
   }
   await verifySource();
   const next = createVault(p.account, random);
   const data = readSnapshot(next.vault, await makeSnapshot(old, next.vault, checkpoint, random), checkpoint);
-  if (changesFor(data.records, rows).length) throw stale();
+  // When a full journal rejected a local save, the database is newer.
+  // Rebuild only after authenticating the entire old log and checking that
+  // there are no pending packets, remote updates or unresolved conflicts.
+  if (!p.dirty && changesFor(data.records, rows).length) throw stale();
+  const baseline = p.dirty ? project(rows) : data.records;
   const device = randomId(random);
   const store = memory();
   const writer = await Replica.open(next.vault, device, store, random);
-  if (data.records.length) await writer.save(data.records.map(record => ({ kind: 'put', record })));
+  await seedNotebook(writer, baseline);
   const packets = (await store.read())?.packets ?? [];
   if (!fitsHistory(packets)) throw stale();
   let locked = false;
@@ -641,12 +655,12 @@ export async function prepareRotation(session: DriveSession) {
             packet.id !== packets[i].id || !equalBytes(packet.bytes, packets[i].bytes))) throw stale();
         const saved: Checkpoint = { version: 1, device, scope, revision: 1, packets: result.packets, pending: [], cursor: null };
         const reader = await Replica.open(recoverVault(next.header, p.account, next.code), device, memory(saved), random);
-        if (changesFor(reader.view().records, rows).length || reader.recordCount !== data.records.length) throw stale();
+        if (changesFor(reader.view().records, rows).length || reader.recordCount !== baseline.length) throw stale();
         await verifySource();
         await pilotTransaction(async (db, read) => {
           await unchanged(db, await read());
           await (await journal(db, device, next.vault)).replace(0, saved);
-          await db.runAsync('UPDATE pilot_profile SET device=?,header=?,last=?,paused=0 WHERE slot=1',
+          await db.runAsync('UPDATE pilot_profile SET device=?,header=?,last=?,paused=0,dirty=0 WHERE slot=1',
             device, JSON.stringify(next.header), Date.now());
           await db.runAsync('UPDATE vault_state SET vault_id=?,device_id=?,sequence=0 WHERE slot=1', 'pilot-' + next.vault.id, device);
           await db.runAsync('UPDATE pilot_auto SET device=?,attention=NULL WHERE device=?', device, p.device);

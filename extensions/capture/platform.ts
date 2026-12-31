@@ -3,6 +3,7 @@ import { authorizeBrave } from '../chrome/brave';
 import { cleanLink } from './notebook';
 
 declare const __CAPTURE_CLIENT__: string;
+declare const __CAPTURE_REDIRECT__: string;
 declare const __CAPTURE_BROWSER__: string;
 interface Extension {
   runtime: { id: string; getURL(path: string): string };
@@ -34,7 +35,7 @@ export async function connect(silent = false) {
   const identity = extension?.identity;
   if (!extension || !identity || !driveReady) throw new PilotError('Drive is unavailable in this build.');
   try {
-    const token = await authorizeBrave(identity, extension.runtime.id, __CAPTURE_CLIENT__, __CAPTURE_BROWSER__ === 'firefox', silent);
+    const token = await authorizeBrave(identity, extension.runtime.id, __CAPTURE_CLIENT__, __CAPTURE_BROWSER__ === 'firefox', silent, __CAPTURE_REDIRECT__);
     const session = new DriveSession(token);
     grants.set(session, { token, until: Date.now() + 45 * 60000 });
     return session;

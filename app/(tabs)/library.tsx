@@ -33,7 +33,7 @@ import { openThread } from '@/lib/navigation';
 import { capitalize } from '@/utils/text';
 
 const lab = syncAvailable;
-const labels = { local: 'Phone only', waiting: 'Waiting for Drive', drive: 'Phone + Drive', check: 'Check sync' };
+const labels = { local: 'Phone only', waiting: 'Waiting for Drive', drive: 'Phone + Drive', partial: 'Drive · files excluded', check: 'Check sync' };
 const places = Object.keys(labels) as Location[];
 const SEARCH_FILTERS = [{ key: 'all' as const, label: 'All' }, ...STATUS_FILTERS];
 

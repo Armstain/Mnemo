@@ -1,21 +1,21 @@
 // Version 1 is an allowlisted projection for a future encrypted payload.
 // Never upload raw SQLite rows, backups or the output of this module directly.
-import { z } from 'zod';
+import * as z from 'zod/mini';
 import type { Block, Entry, MnemoItem } from '../../types/mnemo';
 
-const id = z.string().min(1).max(256);
-const time = z.number().int().nonnegative().safe();
-const text = z.string().max(256 * 1024);
-const number = z.number().finite();
-const flag = z.boolean().optional();
+const id = z.string().check(z.minLength(1)).check(z.maxLength(256));
+const time = z.int().check(z.nonnegative());
+const text = z.string().check(z.maxLength(256 * 1024));
+const number = z.number();
+const flag = z.optional(z.boolean());
 const base = { id, createdAt: time, updatedAt: time };
-const thread = z.object({
+const thread = z.strictObject({
   ...base, title: text, category: z.enum(['general', 'work', 'personal', 'study', 'shopping', 'health', 'ideas', 'errands']),
-  kind: z.enum(['task', 'idea', 'project']).optional(),
-  tags: z.array(text).max(256), status: z.enum(['active', 'paused', 'completed', 'archived']),
-  starred: flag, completedAt: time.optional(), nextStep: text.optional(), whereLeftOff: text.optional(),
-  pinned: z.object({ title: flag, kind: flag, nextStep: flag, whereLeftOff: flag }).strict().optional(),
-}).strict();
+  kind: z.optional(z.enum(['task', 'idea', 'project'])),
+  tags: z.array(text).check(z.maxLength(256)), status: z.enum(['active', 'paused', 'completed', 'archived']),
+  starred: flag, completedAt: z.optional(time), nextStep: z.optional(text), whereLeftOff: z.optional(text),
+  pinned: z.optional(z.strictObject({ title: flag, kind: flag, nextStep: flag, whereLeftOff: flag })),
+});
 
 function webUrl(value: string) {
   try {
@@ -25,28 +25,29 @@ function webUrl(value: string) {
     return false;
   }
 }
+export const isPrivateLink = (url: string) => !webUrl(url);
 const unique = (rows: { id: string }[]) => new Set(rows.map(row => row.id)).size === rows.length;
 const block = z.discriminatedUnion('kind', [
-  z.object({ id, kind: z.literal('text'), markdown: text }).strict(),
-  z.object({ id, kind: z.literal('link'), url: text.refine(webUrl), title: text.optional() }).strict(),
-  z.object({ id, kind: z.literal('checklist'), items: z.array(z.object({
+  z.strictObject({ id, kind: z.literal('text'), markdown: text }),
+  z.strictObject({ id, kind: z.literal('link'), url: text.check(z.refine(webUrl)), title: z.optional(text) }),
+  z.strictObject({ id, kind: z.literal('checklist'), items: z.array(z.strictObject({
     id, text, checked: z.boolean(),
-  }).strict()).max(4096).refine(unique) }).strict(),
-  z.object({ id, kind: z.literal('measures'), items: z.array(z.object({
-    metric: text, value: number, unit: text.optional(), label: text.optional(), group: text.optional(),
+  })).check(z.maxLength(4096)).check(z.refine(unique)) }),
+  z.strictObject({ id, kind: z.literal('measures'), items: z.array(z.strictObject({
+    metric: text, value: number, unit: z.optional(text), label: z.optional(text), group: z.optional(text),
     rollup: z.enum(['sum', 'latest', 'average', 'compare']),
-  }).strict()).max(4096) }).strict(),
-  z.object({ id, kind: z.literal('chart'), chart: z.enum(['bar', 'line']), title: text, unit: text.optional(),
-    points: z.array(z.object({ label: text, value: number }).strict()).max(4096) }).strict(),
-  z.object({ id, kind: z.literal('local'), reason: z.enum(['photo', 'link']) }).strict(),
+  })).check(z.maxLength(4096)) }),
+  z.strictObject({ id, kind: z.literal('chart'), chart: z.enum(['bar', 'line']), title: text, unit: z.optional(text),
+    points: z.array(z.strictObject({ label: text, value: number })).check(z.maxLength(4096)) }),
+  z.strictObject({ id, kind: z.literal('local'), reason: z.enum(['photo', 'link']) }),
 ]);
-const entry = z.object({
-  ...base, threadId: id, source: z.enum(['text', 'share', 'voice']), nextStep: text.optional(),
-  leftOff: text.optional(), stepDone: flag, blocks: z.array(block).max(4096).refine(unique),
-}).strict();
+const entry = z.strictObject({
+  ...base, threadId: id, source: z.enum(['text', 'share', 'voice']), nextStep: z.optional(text),
+  leftOff: z.optional(text), stepDone: flag, blocks: z.array(block).check(z.maxLength(4096)).check(z.refine(unique)),
+});
 export const notebookSchema = z.discriminatedUnion('entity', [
-  z.object({ version: z.literal(1), entity: z.literal('thread'), data: thread }).strict(),
-  z.object({ version: z.literal(1), entity: z.literal('entry'), data: entry }).strict(),
+  z.strictObject({ version: z.literal(1), entity: z.literal('thread'), data: thread }),
+  z.strictObject({ version: z.literal(1), entity: z.literal('entry'), data: entry }),
 ]);
 export type NotebookRecord = z.infer<typeof notebookSchema>;
 export const MAX_RECORD_BYTES = 512 * 1024;
@@ -68,12 +69,20 @@ export function projectThread(item: MnemoItem): NotebookRecord {
   } });
 }
 
+export function attachmentLabel(reason: 'photo' | 'link') {
+  return (reason === 'photo' ? 'Photo' : 'Private link') + ' on the original device';
+}
+
 function projectBlock(b: Block): z.infer<typeof block> {
   const { blockId: id, kind } = b;
   if (!id) throw Error('Missing persisted block identity');
   switch (kind) {
     case 'image': return { id, kind: 'local', reason: 'photo' };
-    case 'text': return { id, kind, markdown: b.markdown };
+    case 'text':
+      if (b.missingAttachment && b.markdown === attachmentLabel(b.missingAttachment)) {
+        return { id, kind: 'local', reason: b.missingAttachment };
+      }
+      return { id, kind, markdown: b.markdown };
     case 'link': return webUrl(b.url) ? { id, kind, url: b.url, title: b.title } : { id, kind: 'local', reason: 'link' };
     case 'checklist': return { id, kind, items: b.items.map(({ id, text, checked }) => ({ id, text, checked })) };
     case 'chart': return { id, kind, chart: b.chart, title: b.title, unit: b.unit,

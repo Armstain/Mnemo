@@ -1,4 +1,4 @@
-import { fitsHistory, MAX_RECORDS } from '../../packages/sync-core/limits';
+import { fitsHistory, MAX_RECORDS, PORTABLE_LIMIT } from '../../packages/sync-core/limits';
 import { accountTag, linkLifetime, readLink } from '../../packages/sync-core/browser-link';
 import { parseEnvelope, type Envelope } from '../../packages/sync-core/vault';
 import { bytesToHex, concatBytes, equalBytes, hexToBytes, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
@@ -168,7 +168,7 @@ async function lockedProfile(mode: Mode) {
 // Reuse the two authenticated blobs already protected by the browser passphrase.
 // The journal authenticates its revision, original writer, vault ID and epoch.
 const signature = new TextEncoder().encode('mnemo-local-v1\n');
-export const backupLimit = 1500000;
+export const backupLimit = PORTABLE_LIMIT;
 
 async function localBackup(vault: Vault, current: Checkpoint) {
   const profile = await lockedProfile('local');

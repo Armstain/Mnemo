@@ -2,13 +2,13 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { z } from 'zod';
+import * as z from 'zod/mini';
 import { randomId, type Random, type Vault } from './batch';
 
-const envelope = z.object({
-  version: z.literal(1), id: z.string().regex(/^[a-f0-9]{32}$/), epoch: z.literal(1),
-  wrapped: z.string().regex(/^[a-f0-9]{144}$/),
-}).strict();
+const envelope = z.strictObject({
+  version: z.literal(1), id: z.string().check(z.regex(/^[a-f0-9]{32}$/)), epoch: z.literal(1),
+  wrapped: z.string().check(z.regex(/^[a-f0-9]{144}$/)),
+});
 export type Envelope = z.infer<typeof envelope>;
 export function parseEnvelope(raw: string) {
   try { return envelope.parse(JSON.parse(raw)); }

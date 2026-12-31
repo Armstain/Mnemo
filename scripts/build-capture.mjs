@@ -14,7 +14,9 @@ const src = 'extensions/capture';
 const chromium = process.env.MNEMO_BRAVE_CLIENT_ID?.trim() ||
   '899693387752-8lv785u1j9q3n7kq4m03bd7qu62bkqoc.apps.googleusercontent.com';
 const firefox = process.env.MNEMO_FIREFOX_CLIENT_ID?.trim() || '';
+const registration = production && profile.firefoxRegistration(process.env, production);
 const clients = production ? { chromium: production.web } : { chromium, firefox };
+if (registration) clients.firefox = registration.client;
 if (!production && process.env.MNEMO_INCLUDE_SAFARI === '1') clients.safari = '';
 const icons = {};
 // Use Mnemo's transparent marks for both the toolbar and the appearance-aware header.
@@ -38,7 +40,7 @@ for (const [browser, client] of Object.entries(clients)) {
   if (client && !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error('Expected a public client ID');
   const manifest = {
     icons: iconPaths,
-    manifest_version: 3, name: production ? 'Mnemo Capture' : 'Mnemo Capture Lab', version: '0.8.2',
+    manifest_version: 3, name: production ? 'Mnemo Capture' : 'Mnemo Capture Lab', version: '0.8.3',
     description: 'Save text and links in a locked notebook. For disposable test notes only.',
     action: { default_icon: iconPaths, default_title: 'Save to Mnemo', default_popup: 'index.html' },
     commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+M' } } },
@@ -49,11 +51,14 @@ for (const [browser, client] of Object.entries(clients)) {
       key: chromiumKey, minimum_chrome_version: '120',
     } : {}),
     ...(browser === 'firefox' ? { browser_specific_settings: { gecko: {
-      id: 'capture-lab@mnemo.invalid', strict_min_version: '128.0',
+      id: registration?.id ?? 'capture-lab@mnemo.invalid', strict_min_version: '128.0',
     } } } : {}),
   };
   await mkdir(outDir, { recursive: true });
   await build({ configFile: false, publicDir: false, define: {
+    __CAPTURE_REDIRECT__: JSON.stringify(production
+      ? browser === 'firefox' ? registration.redirect : process.env.MNEMO_WEB_REDIRECT_URI
+      : ''),
     __CAPTURE_CLIENT__: JSON.stringify(client), __CAPTURE_BROWSER__: JSON.stringify(browser),
   }, build: {
     outDir, emptyOutDir: true, minify: true, target: ['chrome120', 'firefox128', 'safari17'],

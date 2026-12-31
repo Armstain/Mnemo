@@ -1,3 +1,4 @@
+import { packetJournal } from '@/packages/sync-core/packet-journal';
 import { browserBundle } from './fixtures/browser-roundtrip';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,7 @@ import { afterEach, expect, it } from 'vitest';
 import { encryptedJournal } from '@/packages/sync-core/checkpoint';
 import { FakeProvider, MemoryJournal } from '@/packages/sync-core/fake-provider';
 import { Replica, type Edit } from '@/packages/sync-core/replica';
-import { sqliteSlot } from '@/packages/sync-core/sqlite-slot';
+import { phoneSlot, sqliteSlot } from '@/packages/sync-core/sqlite-slot';
 
 const scope = { id: 'lab', epoch: 1 };
 const vault = { ...scope, key: crypto.getRandomValues(new Uint8Array(32)) };
@@ -128,3 +129,40 @@ if (process.env.CHROMIUM) {
     expect(reopened.pending).toBe(0);
   }, 75000);
 }
+
+it('migrates the old phone journal on first successful append and preserves the original after interruption', async () => {
+  const dir = temporary();
+  const original = await connect(dir);
+  await (await original.open()).save([seed]);
+  const initial = await original.slot.load();
+  original.close();
+  const db = new DatabaseSync(join(dir, 'pilot.sqlite'));
+  connections.add(db);
+  const slot = await phoneSlot({
+    execAsync: async sql => db.exec(sql),
+    getFirstAsync: async <T>(sql: string, ...args: string[]) =>
+      (db.prepare(sql).get(...args) as T | undefined) ?? null,
+    getAllAsync: async <T>(sql: string, ...args: string[]) => db.prepare(sql).all(...args) as T[],
+    runAsync: async (sql, ...args) => ({ changes: Number(db.prepare(sql).run(...args).changes) }),
+  }, 'slot');
+  const open = () => Replica.open(vault, 'phone', packetJournal(slot, vault, 'phone', 'phone'));
+  const migrated = await open();
+  expect(migrated.pending).toBe(1);
+  expect(await slot.load()).toEqual(initial);
+  db.exec("CREATE TRIGGER fault BEFORE INSERT ON sync_packet_parts WHEN NEW.packet=1 BEGIN SELECT RAISE(ABORT, 'interrupted'); END");
+  const edit: Edit = { kind: 'delete', entity: 'thread', id: 'private-thread' };
+  await expect(migrated.save([edit])).rejects.toThrow('interrupted');
+  expect(await slot.load()).toEqual(initial);
+  expect((await slot.snapshot()).bodies).toHaveLength(0);
+  db.exec('DROP TRIGGER fault');
+  const stale = await open();
+  await migrated.save([edit]);
+  await expect(stale.save([edit])).rejects.toThrow('Stale journal');
+  const index = await slot.snapshot();
+  expect(index.bodies).toHaveLength(2);
+  for (const body of index.bodies) expect(Buffer.from(body).includes('private-thread')).toBe(false);
+  expect((await open()).pending).toBe(2);
+  await expect(encryptedJournal(slot, vault, 'phone').read()).rejects.toThrow('unlock');
+  db.exec('DELETE FROM sync_packet_parts WHERE packet=0');
+  await expect(open()).rejects.toThrow();
+});

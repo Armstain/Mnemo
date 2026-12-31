@@ -3,22 +3,22 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToHex, concatBytes, hexToBytes, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { z } from 'zod';
+import * as z from 'zod/mini';
 import type { Vault, Random } from './batch';
 import type { Checkpoint, Journal } from './replica';
 
 // Small test vaults only. The complete encrypted checkpoint makes cursor,
 // pending and held packet updates one conditional write on either platform.
 const limit = 16 * 1024 * 1024;
-const id = z.string().regex(/^[a-f0-9]{32}$/);
-const schema = z.object({
+const id = z.string().check(z.regex(/^[a-f0-9]{32}$/));
+const schema = z.strictObject({
   version: z.literal(1),
-  scope: z.object({ id: z.string().min(1).max(256), epoch: z.number().int().positive().safe() }).strict(),
-  device: z.string().min(1).max(96), cursor: z.string().max(4096).nullable(),
-  revision: z.number().int().positive().safe(),
-  pending: z.array(id).max(4096), relay: z.array(id).max(MAX_HISTORY_PACKETS).optional(),
-  packets: z.array(z.object({ id, bytes: z.string().regex(/^[a-f0-9]+$/) }).strict()).max(4096),
-}).strict();
+  scope: z.strictObject({ id: z.string().check(z.minLength(1)).check(z.maxLength(256)), epoch: z.int().check(z.positive()) }),
+  device: z.string().check(z.minLength(1)).check(z.maxLength(96)), cursor: z.nullable(z.string().check(z.maxLength(4096))),
+  revision: z.int().check(z.positive()),
+  pending: z.array(id).check(z.maxLength(4096)), relay: z.optional(z.array(id).check(z.maxLength(MAX_HISTORY_PACKETS))),
+  packets: z.array(z.strictObject({ id, bytes: z.string().check(z.regex(/^[a-f0-9]+$/)) })).check(z.maxLength(4096)),
+});
 
 export interface Stored {
   revision: number;

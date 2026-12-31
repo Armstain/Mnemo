@@ -1,6 +1,7 @@
 import { deriveThreadCache } from '@/lib/threads';
 import type { Entry, MnemoItem, Block } from '@/types/mnemo';
-import { projectEntry, projectThread, type NotebookRecord } from '@/packages/sync-core/notebook';
+import { PilotError } from '@/packages/sync-core/drive-provider';
+import { attachmentLabel, isPrivateLink, projectEntry, projectThread, type NotebookRecord } from '@/packages/sync-core/notebook';
 import { difference, recordKey } from '@/packages/sync-core/fields';
 import type { Edit } from '@/packages/sync-core/replica';
 import type { Change } from './local-changes';
@@ -37,8 +38,12 @@ export function toRows(records: NotebookRecord[], local: Rows): Rows {
     const blocks: Block[] = r.data.blocks.map(({ id, ...block }) => {
       const old = prior?.blocks.find(b => b.blockId === id);
       if (block.kind === 'local') {
-        if (old && (old.kind === 'image' || old.kind === 'link')) return old;
-        throw Error('This pilot cannot import a device-only attachment');
+        if (old && ((old.kind === 'image' && block.reason === 'photo') ||
+            (old.kind === 'link' && block.reason === 'link' &&
+              isPrivateLink(old.url)))) return old;
+        // A second phone has no local file. Round-trip the placeholder until
+        // the user explicitly edits it, without synthesizing a link or URI.
+        return { blockId: id, kind: 'text', missingAttachment: block.reason, markdown: attachmentLabel(block.reason) };
       }
       if (block.kind === 'link' && old?.kind === 'link' && old.url === block.url) {
         return { ...old, title: undefined, ...block, blockId: id };
@@ -64,6 +69,18 @@ export function toRows(records: NotebookRecord[], local: Rows): Rows {
       starred: undefined, completedAt: undefined, ...r.data, ...deriveThreadCache(children),
     };
     items.push(item);
+  }
+  // A remote delete, move or replacement must not discard the only copy
+  // of a local attachment. A deliberate local removal can still be synced.
+  const byId = new Map(entries.map(e => [e.id, e]));
+  for (const source of local.entries) {
+    const target = byId.get(source.id);
+    for (const b of source.blocks) {
+      if ((b.kind === 'image' || (b.kind === 'link' && isPrivateLink(b.url))) &&
+          (target?.threadId !== source.threadId || !target.blocks.includes(b))) {
+        throw new PilotError('A change would remove a phone-only photo or private link. Save it separately and remove it on this phone before retrying.');
+      }
+    }
   }
   return { items, entries };
 }

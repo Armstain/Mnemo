@@ -220,7 +220,7 @@ export interface Measure {
 }
 
 export type Block = { blockId?: string } & (
-  | { kind: 'text'; markdown: string }
+  | { kind: 'text'; markdown: string; missingAttachment?: 'photo' | 'link' }
   | { kind: 'checklist'; items: ChecklistItem[] }
   | {
       kind: 'chart';

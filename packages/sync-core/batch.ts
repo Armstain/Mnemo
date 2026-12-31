@@ -3,29 +3,29 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToHex, concatBytes, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { z } from 'zod';
+import * as z from 'zod/mini';
 import { encodeRecord, notebookSchema } from './notebook';
 
 // A batch is one atomic user action on one replica. Only its random ID and
 // opaque bytes go to storage. Neither the provider nor clocks order edits.
-const opaque = z.string().regex(/^[0-9a-f]{32}$/);
-const counter = z.number().int().safe().nonnegative();
-const device = z.string().regex(/^[a-zA-Z0-9_-]{1,96}$/);
-const field = z.string().min(1).max(4096);
-const put = z.object({
+const opaque = z.string().check(z.regex(/^[0-9a-f]{32}$/));
+const counter = z.int().check(z.nonnegative());
+const device = z.string().check(z.regex(/^[a-zA-Z0-9_-]{1,96}$/));
+const field = z.string().check(z.minLength(1)).check(z.maxLength(4096));
+const put = z.strictObject({
   kind: z.literal('put'), op: opaque, record: notebookSchema,
-  fields: z.array(field).min(1).max(32768),
-  resolves: z.array(z.object({ field, versions: z.array(opaque).min(2).max(64) }).strict()).max(4096),
-}).strict();
-const remove = z.object({
+  fields: z.array(field).check(z.minLength(1)).check(z.maxLength(32768)),
+  resolves: z.array(z.strictObject({ field, versions: z.array(opaque).check(z.minLength(2)).check(z.maxLength(64)) })).check(z.maxLength(4096)),
+});
+const remove = z.strictObject({
   kind: z.literal('delete'), op: opaque, entity: z.enum(['thread', 'entry']),
-  id: z.string().min(1).max(256),
-}).strict();
-const schema = z.object({
-  version: z.literal(1), id: opaque, author: device, first: counter.positive(), time: counter,
-  seen: z.array(z.tuple([device, counter.positive()])).max(64),
-  changes: z.array(z.discriminatedUnion('kind', [put, remove])).min(1).max(MAX_RECORDS),
-}).strict();
+  id: z.string().check(z.minLength(1)).check(z.maxLength(256)),
+});
+const schema = z.strictObject({
+  version: z.literal(1), id: opaque, author: device, first: counter.check(z.positive()), time: counter,
+  seen: z.array(z.tuple([device, counter.check(z.positive())])).check(z.maxLength(64)),
+  changes: z.array(z.discriminatedUnion('kind', [put, remove])).check(z.minLength(1)).check(z.maxLength(MAX_RECORDS)),
+});
 export type Batch = z.infer<typeof schema>;
 export type Operation = Batch['changes'][number];
 export type Vault = { id: string; epoch: number; key: Uint8Array };

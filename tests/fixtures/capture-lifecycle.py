@@ -55,7 +55,13 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
         expect(page.locator('#reader')).to_contain_text('Offline note')
         expect(page.locator('#thread')).to_have_value('')
         page.click('#append')
-        for number in range(40):
+        for number in range(100):
+            if number == 15:
+                with page.expect_download() as download:
+                    page.click('#backup summary')
+                    page.click('#exportBackup')
+                small = download.value.path().read_bytes()
+                page.click('#backup summary')
             marker = 'Saved passage ' + str(number) + ' · '
             note = marker + 'ব' * 8100
             page.fill('#note', note)
@@ -68,7 +74,7 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
                 break
         else:
             raise AssertionError('Expected the encrypted history limit to stop the write')
-        assert number > 0
+        assert number > 60
         with page.expect_download() as download:
             page.click('#backup summary')
             page.click('#exportBackup')
@@ -78,22 +84,24 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
     finally:
         ctx.close()
 
-    # Recovery in the previous build also proves the portable envelope did
-    # not turn into a collection of references to the original IndexedDB.
-    ctx = install(previous, recovery)
-    try:
-        page = ctx.new_page()
-        page.goto(origin + '#restore')
-        page.set_input_files('#backupFile', {'name': 'test.mnemo-local', 'mimeType': 'application/octet-stream',
-                                             'buffer': backup})
-        page.fill('#backupPass', password)
-        page.press('#backupPass', 'Enter')
-        expect(page.locator('#counts')).to_contain_text(str(number + 1) + ' notes')
-        page.click('#applyBackup')
-        page.click('#threads button')
-        expect(page.locator('#reader')).to_contain_text('Saved passage ' + str(number - 1) + ' ·')
-        expect(page.locator('#reader')).not_to_contain_text(marker)
-        assert not external and all(w.url.endswith("/capture.js") for w in ctx.service_workers)
-    finally:
-        ctx.close()
-print('PASS idle lock, full-journal refusal with draft intact and recovery of', number + 1, 'notes in 0.5.0')
+    # Old readers can still reopen small exports. Large portable backups
+    # must also work in a fresh profile with no access to the original DB.
+    assert len(backup) > 1500000
+    for build, file, saved in [(previous, small, 15), (current, backup, number)]:
+        ctx = install(build, str(Path(recovery) / str(saved)))
+        try:
+            page = ctx.new_page()
+            page.goto(origin + '#restore')
+            page.set_input_files('#backupFile', {'name': 'test.mnemo-local', 'mimeType': 'application/octet-stream',
+                                                 'buffer': file})
+            page.fill('#backupPass', password)
+            page.press('#backupPass', 'Enter')
+            expect(page.locator('#counts')).to_contain_text(str(saved + 1) + ' notes')
+            page.click('#applyBackup')
+            page.click('#threads button')
+            expect(page.locator('#reader')).to_contain_text('Saved passage ' + str(saved - 1) + ' ·')
+            expect(page.locator('#reader')).not_to_contain_text(marker)
+            assert not external and all(w.url.endswith("/capture.js") for w in ctx.service_workers)
+        finally:
+            ctx.close()
+print('PASS idle lock, draft retention, backward-compatible backup and recovery of', number + 1, 'notes')

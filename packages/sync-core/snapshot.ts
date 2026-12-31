@@ -5,22 +5,22 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToHex, concatBytes, equalBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { z } from 'zod';
+import * as z from 'zod/mini';
 import { randomId, type Random, type Vault } from './batch';
 import { compare, recordKey, same } from './fields';
 import { notebookSchema } from './notebook';
 import { Replica, type Checkpoint } from './replica';
 import { reviews } from './review';
 
-const snapshot = z.object({
+const snapshot = z.strictObject({
   version: z.literal(1),
-  source: z.string().min(1).max(256),
-  epoch: z.number().int().positive().safe(),
-  history: z.string().regex(/^[a-f0-9]{64}$/),
-  vector: z.array(z.tuple([z.string().min(1).max(96), z.number().int().positive().safe()])).max(64),
-  deleted: z.array(z.string().max(264)).max(128 * 128),
-  records: z.array(notebookSchema).max(MAX_RECORDS),
-}).strict();
+  source: z.string().check(z.minLength(1)).check(z.maxLength(256)),
+  epoch: z.int().check(z.positive()),
+  history: z.string().check(z.regex(/^[a-f0-9]{64}$/)),
+  vector: z.array(z.tuple([z.string().check(z.minLength(1)).check(z.maxLength(96)), z.int().check(z.positive())])).check(z.maxLength(64)),
+  deleted: z.array(z.string().check(z.maxLength(264))).check(z.maxLength(128 * 128)),
+  records: z.array(notebookSchema).check(z.maxLength(MAX_RECORDS)),
+});
 
 function fingerprint(checkpoint: Checkpoint) {
   if (checkpoint.pending.length || checkpoint.relay?.length) throw Error('Unconfirmed history');

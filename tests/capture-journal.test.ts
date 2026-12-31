@@ -3,7 +3,7 @@ import { captureJournal, portableCheckpoint } from '../extensions/capture/journa
 import { capture, recentCopy } from '../extensions/capture/notebook';
 import { encryptedJournal, type Stored } from '../packages/sync-core/checkpoint';
 import { FakeProvider } from '../packages/sync-core/fake-provider';
-import { fitsHistory, MAX_HISTORY_BYTES, MAX_HISTORY_PACKETS } from '../packages/sync-core/limits';
+import { fitsHistory, MAX_HISTORY_BYTES, MAX_HISTORY_PACKETS, PORTABLE_LIMIT } from '../packages/sync-core/limits';
 import type { IndexedSlot } from '../packages/sync-core/indexeddb-slot';
 import { Replica } from '../packages/sync-core/replica';
 
@@ -159,7 +159,7 @@ it('reopens more than 128 encrypted batches and preserves the pending queue', as
   expect(s.writes.every(n => n === 1)).toBe(true);
 }, 20000);
 
-it('keeps a full packet budget, relay queue and cursor inside the phone checkpoint window', async () => {
+it('keeps a full packet budget, relay queue and cursor inside the portable backup budget', async () => {
   const size = Math.floor(MAX_HISTORY_BYTES / MAX_HISTORY_PACKETS);
   const packets = Array.from({ length: MAX_HISTORY_PACKETS }, (_, i) => ({
     id: i.toString(16).padStart(32, '0'),
@@ -172,7 +172,7 @@ it('keeps a full packet budget, relay queue and cursor inside the phone checkpoi
     version: 1, scope: { id: vault.id, epoch: vault.epoch }, device, revision: 1,
     packets, pending, relay: pending, cursor: 'a'.repeat(4096),
   });
-  expect(checkpoint.bytes.length).toBeLessThan(1500000);
+  expect(checkpoint.bytes.length).toBeLessThan(PORTABLE_LIMIT);
   packets[1].bytes = new Uint8Array(size + 1);
   expect(fitsHistory(packets)).toBe(false);
 });

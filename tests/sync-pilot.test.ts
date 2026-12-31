@@ -588,21 +588,57 @@ it('re-pairs differing notebooks with a conflict and never silently chooses the 
   expect(remote.records).toContainEqual(expect.objectContaining({ data: expect.objectContaining({ title: 'Offline version' }) }));
 });
 
-it('keeps a text-only vault unmodified on unsupported attachments or a missing header at setup', async () => {
-  const code = await setup();
-  await syncNow(server.session);
+it('syncs text beside private attachments, protects local originals and restores placeholders', async () => {
   const image = note('photo');
-  image.blocks.push({ blockId: 'local', kind: 'image', file: 'local.jpg', width: 30, height: 50 });
+  image.blocks.push({ blockId: 'local', kind: 'image', file: 'local.jpg', width: 30, height: 50, caption: 'hidden caption' },
+    { blockId: 'secret', kind: 'link', url: 'file:///private.pdf', title: 'hidden title' });
   await notebook.commitCapture(image);
-  await expect(syncNow(server.session)).rejects.toThrow('text-only');
-  expect(server.files).toHaveLength(2);
+  const flow = await inspectDrive(server.session);
+  const code = flow.code!;
+  const summary = await flow.prepare(code.slice(-8));
+  expect(summary.attachments).toBe(2);
+  await summary.confirm();
+  await syncNow(server.session);
+  expect((await pilotLocations())?.get('thread')).toBe('partial');
+  const { replica, provider } = await peer(code);
+  const remote = replica.view().records.find(r => r.entity === 'entry' && r.data.id === 'photo')!;
+  expect(JSON.stringify(remote)).not.toMatch(/local.jpg|private.pdf|hidden caption|hidden title|private-transcript/);
+  expect(remote).toMatchObject({ data: { blocks: [{ markdown: 'বই পড়ি' },
+    { kind: 'local', reason: 'photo' }, { kind: 'local', reason: 'link' }] } });
+  remote.data.nextStep = 'Read later';
+  await replica.save([{ kind: 'put', record: remote }]);
+  await replica.sync(provider);
+  await (await syncNow(server.session)).apply!();
+  expect((await notebook.getAllEntries()).find(e => e.id === image.id)?.blocks).toEqual(image.blocks);
   await disconnectPilot();
-  expect(await notebook.getAllEntries()).toHaveLength(2);
+  await notebook.deleteAllItems();
   const recovery = await inspectDrive(server.session);
-  await expect(recovery.prepare(code)).rejects.toThrow('text-only');
+  const restored = await recovery.prepare(code);
+  expect(restored.outgoing).toBe(0);
+  await restored.confirm();
+  expect((await notebook.getAllEntries()).find(e => e.id === image.id)?.blocks.slice(1)).toMatchObject([
+    { kind: 'text', missingAttachment: 'photo' }, { kind: 'text', missingAttachment: 'link' },
+  ]);
+  const count = server.files.length;
+  await syncNow(server.session);
+  expect(server.files).toHaveLength(count);
+  await disconnectPilot();
   server.files.shift();
   await expect(inspectDrive(server.session)).rejects.toThrow('missing');
   expect(keys.size).toBe(0);
+});
+
+it('stops before applying a remote deletion of a phone-only photo', async () => {
+  const code = await setup();
+  const entry = note('local-photo');
+  entry.blocks.push({ blockId: 'image', kind: 'image', file: 'private.jpg', width: 5, height: 5 });
+  await notebook.commitCapture(entry);
+  await syncNow(server.session);
+  const { replica, provider } = await peer(code);
+  await replica.save([{ kind: 'delete', entity: 'entry', id: entry.id }]);
+  await replica.sync(provider);
+  await expect(syncNow(server.session)).rejects.toThrow('phone-only photo');
+  expect((await notebook.getAllEntries()).find(e => e.id === entry.id)?.blocks).toEqual(entry.blocks);
 });
 
 it('skips unchanged packet bodies in browser sync and checks fallback, tampering and missing history', async () => {
@@ -1160,12 +1196,12 @@ it('seeds a larger phone notebook atomically, reopens and rehearses recovery', a
 }, 20000);
 
 it('keeps oversized setup local before publishing an empty Drive vault', async () => {
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 12; i++) {
     await notebook.commitCapture({ ...note('large-' + i),
       blocks: [{ kind: 'text', blockId: 'block', markdown: 'ব'.repeat(62000) }] });
   }
   const flow = await inspectDrive(server.session);
-  await expect(flow.prepare(flow.code!.slice(-8))).rejects.toThrow('Sync history is full');
+  await expect(flow.prepare(flow.code!.slice(-8))).rejects.toThrow('too large for one encrypted setup');
   expect(server.files).toHaveLength(0);
   expect(keys.size).toBe(0);
   expect(await pilotStatus()).toBeNull();
@@ -1192,3 +1228,63 @@ it('accepts 130 browser edits, then exports the whole history without replaying 
   expect(server.files).toHaveLength(before);
   expect((await peer(code)).replica.view()).toEqual(replica.view());
 }, 30000);
+
+it('stores a large baseline as small sealed chunks and refuses a damaged chunk', async () => {
+  for (let i = 0; i < 6; i++) {
+    await notebook.commitCapture({ ...note('large-' + i),
+      blocks: [{ kind: 'text', blockId: 'block', markdown: 'ব'.repeat(62000) }] });
+  }
+  const code = await setup();
+  const sizes = db.prepare('SELECT count(*) AS n, max(length(body)) AS max, sum(length(body)) AS bytes FROM sync_packet_parts').get()!;
+  expect(Number(sizes.bytes)).toBeGreaterThan(1000000);
+  expect(Number(sizes.max)).toBeLessThanOrEqual(131072);
+  expect(Number(db.prepare('SELECT length(bytes) AS n FROM sync_journals').get()!.n)).toBeLessThan(4096);
+  await syncNow(server.session);
+  expect((await peer(code)).replica.recordCount).toBe(8);
+  expect((await checkHistory()).records).toBe(8);
+  expect(readTransfer(await phoneFile(), 'phone', code).packets).toHaveLength(1);
+  expect(db.prepare('SELECT count(*) AS n FROM sync_packet_parts').get()!.n).toBe(sizes.n);
+  db.exec('UPDATE sync_packet_parts SET body=zeroblob(length(body)) WHERE part=1');
+  expect((await pilotStatus())?.locked).toBe(true);
+  await expect(syncNow(server.session)).rejects.toThrow();
+  expect(await notebook.getAllEntries()).toHaveLength(7);
+  await disconnectPilot();
+  expect(db.prepare('SELECT count(*) AS n FROM sync_packet_parts').get()!.n).toBe(0);
+}, 30000);
+
+it('rolls back a partially appended packet and keeps the local save for one retry', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const before = db.prepare('SELECT revision FROM sync_journals').get();
+  db.exec("CREATE TRIGGER partial BEFORE INSERT ON sync_packet_parts WHEN NEW.part=1 BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  await notebook.commitCapture({ ...note('offline-large'),
+    blocks: [{ kind: 'text', blockId: 'block', markdown: 'ব'.repeat(60000) }] });
+  expect(db.prepare('SELECT revision FROM sync_journals').get()).toEqual(before);
+  expect(db.prepare('SELECT count(*) AS n FROM sync_packet_parts').get()!.n).toBe(1);
+  expect(await pilotStatus()).toMatchObject({ dirty: true, locked: false });
+  db.exec('DROP TRIGGER partial');
+  await syncNow(server.session);
+  await syncNow(server.session);
+  expect((await peer(code)).replica.view().records.filter(r => r.data.id === 'offline-large')).toHaveLength(1);
+}, 20000);
+
+it('compacts a full confirmed log plus an unstaged phone edit under a new key', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  for (let i = 0; i < 4; i++) {
+    await notebook.updatePartialItem('thread', { title: 'ব'.repeat(157000) + i, updatedAt: i + 2 });
+  }
+  await syncNow(server.session);
+  expect((await pilotStatus())!.historyPercent).toBeGreaterThanOrEqual(75);
+  await notebook.updatePartialItem('thread', { title: 'ব'.repeat(157000) + 'last', updatedAt: 10 });
+  expect((await pilotStatus())!.dirty).toBe(true);
+  await pausePilot(true);
+  auth.mockResolvedValue({ success: true });
+  const move = await prepareRotation(await silent());
+  await move.confirm(move.code.slice(-8));
+  expect(await pilotStatus()).toMatchObject({ dirty: false, pending: 0, paused: false });
+  expect((await pilotStatus())!.historyPercent).toBeLessThan(30);
+  expect((await checkHistory()).batches).toBe(1);
+  expect((await notebook.getAllItems())[0].title.endsWith('last')).toBe(true);
+  expect(JSON.stringify((await peer(code)).replica.view()).includes('last')).toBe(false);
+}, 40000);

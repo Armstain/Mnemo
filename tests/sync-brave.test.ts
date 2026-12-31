@@ -53,6 +53,8 @@ it('rejects wrong origin, path, state, permission and duplicate tokens', async (
     u => { u.hash = u.hash.replace('state=', 'state=other'); },
     u => { u.hash += '&state=repeated'; },
     u => { u.hash += '&access_token=extra'; },
+    u => { u.hash += '&token_type=Bearer'; },
+    u => { u.hash = u.hash.replace('sample-token', 'bad%0Atoken'); },
     u => { u.hash = u.hash.replace('appdata', 'file'); },
     u => { u.hash += '&error=access_denied'; },
   ];
@@ -74,4 +76,12 @@ it('requests a noninteractive grant with no consent UI for background sync', asy
   const denied = signIn(url => { url.hash = 'error=login_required'; });
   await expect(authorizeBrave(denied.identity, id, client, false, true)).rejects.toThrow();
   expect(denied.identity.launchWebAuthFlow).toHaveBeenCalledTimes(1);
+});
+
+it('blocks a valid browser redirect for the wrong production item before opening consent', async () => {
+  const { identity } = signIn();
+  await expect(authorizeBrave(identity, id, client, false, true, 'https://other.chromiumapp.org/')).rejects.toThrow();
+  identity.getRedirectURL = () => 'https://other.extensions.allizom.org/';
+  await expect(authorizeBrave(identity, id, client, true, true, 'https://expected.extensions.allizom.org/')).rejects.toThrow();
+  expect(identity.launchWebAuthFlow).not.toHaveBeenCalled();
 });

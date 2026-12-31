@@ -16,7 +16,7 @@ export function start() {
   document.body.classList.toggle('tab', tab);
   let mode = 'local';
   let library = tab;
-  const storage = { local: 'Device only', waiting: 'Waiting for Drive', drive: 'Device + Drive', check: 'Check sync' };
+  const storage = { local: 'Device only', waiting: 'Waiting for Drive', drive: 'Device + Drive', partial: 'Drive · files excluded', check: 'Check sync' };
   const capital = s => s[0].toUpperCase() + s.slice(1);
   for (const id of ['category', 'move']) {
     for (const value of CATEGORIES) el(id).add(new Option(capital(value), value));
@@ -224,7 +224,8 @@ export function start() {
           a.target = '_blank';
           a.rel = 'noopener noreferrer';
           p.append(a);
-        } else if (block.kind === 'text') p.textContent = block.markdown;
+        } else if (block.kind === 'local') p.textContent = (block.reason === 'photo' ? 'Photo' : 'Private link') + ' on the original device';
+        else if (block.kind === 'text') p.textContent = block.markdown;
         else if (block.kind === 'checklist') p.textContent = block.items
           .map(row => (row.checked ? '✓ ' : '○ ') + row.text).join('\n');
         else p.textContent = 'Open on your phone for this block.';
