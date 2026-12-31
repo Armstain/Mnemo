@@ -40,6 +40,10 @@ At 75% of either history limit Android shows a warning. Sync the other devices a
 
 The source phone keeps image data, captions, recordings, original transcripts and private link metadata. Device-only markers for photos and non-web or credential-bearing links sync alongside supported text. Another phone renders those markers without manufacturing a file path. A deliberate edit to a placeholder becomes text. A remote removal or move that would discard an original photo or private link stops before applying the change. Save the original separately before removing it locally. The storage filter identifies synced notes with excluded files. Web URLs, manually entered text, titles and tags can contain sensitive information and are included in the encrypted projection.
 
+## Notes still being written out
+
+A voice note can wait a long time for the phone's speech pack or for Gemini. It stays on the source phone, with its recording, until it is finished. The rest of the notebook keeps syncing in both directions, and Library shows its thread as **Waiting for Drive**. Its half-read text is never uploaded. A synced note that is being read again still pauses sync, because leaving it out would look like a deletion. If another device removes a thread that holds an unfinished note, sync stops before applying the removal. Automatic imports also wait while a note is being read. First setup, exports and a move to a new vault still need every note finished.
+
 ## Verification and release gates
 
 - Run `npm run check`, then `npm run sync:capture`. Capture Lab exercises old and new backups, interrupted upgrades, lock, context menus and automatic sync with synthetic Google responses. The production profile workflow uses synthetic public identifiers and verifies both browser bundles, prebuild and the Kotlin module.
