@@ -9,7 +9,8 @@ import MarkdownIt from 'markdown-it';
 // HTML stays off. The parser version is pinned in package.json: before 14.3.3, 256 KB
 // of quotes or brackets, which one synced block may hold, froze it for many seconds.
 export const noteMarkdown = new MarkdownIt({ typographer: true }).disable('image');
-noteMarkdown.set({ maxNesting: 20 });
+// Read by the parser on every block; missing from the published option types.
+Object.assign(noteMarkdown.options, { maxNesting: 20 });
 
 /** Every bold word or link is its own view, so longer text than this is shown plain. */
 export const MARKDOWN_LIMIT = 32 * 1024;
