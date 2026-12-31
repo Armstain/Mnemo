@@ -35,10 +35,10 @@ def unlock(page):
 
 
 def mistakes(page):
+    expect(page.locator('#password')).to_be_focused()
     # Choosing between notebooks: only the current one looks selected.
     fills = page.evaluate("['local','drive'].map(id => getComputedStyle(document.getElementById(id)).backgroundColor)")
     assert fills[0] != fills[1] and fills[1] == 'rgba(0, 0, 0, 0)', fills
-    expect(page.locator('#password')).to_be_focused()
     page.fill('#password', 'short')
     page.fill('#repeat', 'short')
     page.click('#enter')
