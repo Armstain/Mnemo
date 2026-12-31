@@ -23,11 +23,11 @@ jobs:
           for browser in chromium firefox; do
             (cd "dist/capture/$browser" && zip -qr "../../mnemo-$browser.zip" .)
             du -b "dist/mnemo-$browser.zip"
-            test "$(stat -c%s "dist/mnemo-$browser.zip")" -lt 65536
+            test "$(stat -c%s "dist/mnemo-$browser.zip")" -lt 73728
           done
       - name: Install disposable browser test runners
         run: |
-          python3 -m pip install playwright==1.56.0
+          python3 -m pip install playwright==1.56.0 pillow zxing-cpp
           python3 -m playwright install --with-deps chromium firefox
       - name: Install Brave from its official signed repository
         run: |

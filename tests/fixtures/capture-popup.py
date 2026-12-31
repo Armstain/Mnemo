@@ -30,20 +30,19 @@ with sync_playwright() as runner:
                   return drive && !drive.disabled && drive.offsetWidth > 0;
                 }""")
                 page.evaluate("() => { window.popup = chrome.extension.getViews({type:'popup'})[0]; }")
-                for selector in ["#drive", "#connect"]:
-                    if selector == "#connect":
-                        page.evaluate("() => popup.document.querySelector('#drive').click()")
-                        page.wait_for_function("""() => {
-                          const el = popup.document.querySelector('#connect');
-                          return !el.hidden && !el.disabled && el.textContent === 'Open pairing tab';
-                        }""")
-                    page.wait_for_function("""selector => {
-                      const doc = popup.document;
-                      const rect = doc.querySelector(selector).getBoundingClientRect();
-                      return popup.innerWidth >= 320 && doc.documentElement.scrollWidth <= popup.innerWidth &&
-                        rect.width >= 110 && rect.left >= 0 && rect.right <= popup.innerWidth &&
-                        rect.top >= 0 && rect.bottom <= popup.innerHeight;
-                    }""", arg=selector, timeout=8000)
-                    print("PASS", engine, selector, page.evaluate("() => [popup.innerWidth, popup.innerHeight]"))
+                selector = '#drive'
+                page.wait_for_function("""selector => {
+                  const doc = popup.document;
+                  const rect = doc.querySelector(selector).getBoundingClientRect();
+                  return popup.innerWidth >= 320 && doc.documentElement.scrollWidth <= popup.innerWidth &&
+                    rect.width >= 110 && rect.left >= 0 && rect.right <= popup.innerWidth &&
+                    rect.top >= 0 && rect.bottom <= popup.innerHeight;
+                }""", arg=selector, timeout=8000)
+                print("PASS", engine, selector, page.evaluate("() => [popup.innerWidth, popup.innerHeight]"))
+                with ctx.expect_page() as target:
+                    page.evaluate("() => popup.document.querySelector('#drive').click()")
+                expect(target.value).to_have_url(url)
+                expect(target.value.locator('#connect')).to_be_visible()
+                expect(target.value.locator('#remember')).not_to_be_checked()
             finally:
                 ctx.close()

@@ -31,7 +31,7 @@ def route(handler):
     if url.scheme == 'chrome-extension':
         handler.continue_()
         return
-    if url.hostname == "localhost" and url.path in ("/index.html", "/capture.css", "/capture.js", "/icon-48.png", "/logo-dark.png"):
+    if url.hostname == "localhost" and url.path in ("/index.html", "/capture.css", "/capture.js", "/qr.js", "/icon-48.png", "/logo-dark.png"):
         handler.fulfill(path=root / url.path[1:])
         return
     if url.hostname == "localhost" and url.path == "/favicon.ico":
@@ -342,6 +342,8 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     assert not attempts
     failure = None
     page.click("#connect")
+    expect(page.locator("#qr")).to_be_visible()
+    page.click("#useCode")
     page.fill("#code", payload["code"])
     page.fill("#password", profile_pass)
     page.fill("#repeat", profile_pass)

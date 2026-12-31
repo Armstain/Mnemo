@@ -16,6 +16,10 @@
 </picture>
 <b>Mnemo</b><small>BETA</small>
 <button class="text" id="lock" hidden>Lock</button></header>
+<section id="welcome" hidden>
+<h1>Bring your notes here</h1>
+<p>Scan a QR with Mnemo on Android to sync notes, links and categories. No browser passphrase needed.</p>
+</section>
 <nav aria-label="Notebook" hidden id="modes">
 <button id="local" aria-pressed="true">Device only</button>
 <button id="drive" aria-pressed="false">Phone sync</button>
@@ -24,15 +28,28 @@
 <h1 id="heading"></h1>
 <p id="intro"></p>
 <button id="startQuick" hidden>Open sync &amp; Quick capture</button>
+<label id="rememberRow" hidden>
+<input type="checkbox" id="remember">
+<span>Remember this browser &amp; auto-sync
+<span>Anyone using this profile can access your notes, even after a restart. Lock &amp; forget stops access.</span></span>
+</label>
 <button id="connect" class="primary" hidden>Choose Google account</button>
-<div id="byFile" hidden>
+<div id="scan" hidden>
+<canvas id="qr" role="img" aria-label="Scan with Pair browser on your phone"></canvas>
+<div id="compare">Match on both screens <strong id="number"></strong></div>
+<p id="remaining"></p>
+<button id="refreshQR" hidden>Show new QR</button>
+<button id="useCode" class="text">Use recovery code instead</button>
+</div>
+<details id="byFile" hidden>
+<summary>Use an encrypted phone file</summary>
 <p>In Sync Lab, choose Exchange with a browser, then Export phone file.</p>
 <label>Phone file<input type="file" id="pairFile" accept=".json,application/json"></label>
-</div>
+</details>
 <button id="changeFile" hidden>Choose another file</button>
 <form id="access" hidden autocomplete="off">
 <label id="codeRow" hidden>Android recovery code<input type="password" id="code" autocomplete="off" maxlength="60" spellcheck="false"></label>
-<label>Browser passphrase<input type="password" id="password" aria-describedby="intro" autocomplete="new-password" maxlength="256" required></label>
+<label id="passRow">Browser passphrase<input type="password" id="password" aria-describedby="intro" autocomplete="new-password" maxlength="256" required></label>
 <label id="repeatRow" hidden>Confirm passphrase<input type="password" id="repeat" autocomplete="new-password" maxlength="256"></label>
 <button class="primary" id="enter"></button>
 </form>

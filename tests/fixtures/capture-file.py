@@ -20,6 +20,9 @@ def exercise(page, url, target):
     phone = {'name': 'mnemo-phone.json', 'mimeType': 'application/json',
              'buffer': payload['phone'].encode()}
     page.goto(url + '#sync')
+    expect(page.locator('#byFile')).to_be_visible()
+    if not page.locator('#byFile').evaluate('el => el.open'):
+        page.click('#byFile summary')
     expect(page.locator('#pairFile')).to_be_visible()
     page.set_input_files('#pairFile', phone)
     page.fill('#code', payload['code'])

@@ -24,6 +24,9 @@ for target in ("chromium", "firefox"):
 def exercise(page, url):
     page.set_default_timeout(12000)
     page.goto(url)
+    if url.startswith("chrome-extension://"):
+        expect(page.locator("#password")).to_be_hidden()
+        page.click("#local")
     expect(page.locator("#enter")).to_have_text("Create notebook")
     page.fill("#password", password)
     page.fill("#repeat", password)

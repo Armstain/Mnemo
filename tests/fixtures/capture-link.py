@@ -1,0 +1,74 @@
+"""Read the QR pixels in an installed test extension and relay to the phone adapter."""
+import io
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+from PIL import Image
+from playwright.sync_api import expect, sync_playwright
+import zxingcpp
+
+url = 'chrome-extension://lodjlaigpeklkbiamkminfhignogkcnf/index.html#sync'
+seed = json.loads(input())
+options = {'executable_path': os.environ['BRAVE']} if os.getenv('BRAVE') else {'channel': 'chromium'}
+with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
+    root = Path(tmp) / 'extension'
+    shutil.copytree('dist/capture/chromium', root)
+    script = root / 'capture.js'
+    harness = Path('tests/fixtures/capture-worker.js').read_text()
+    # Only the foreground test page may show the simulated account picker.
+    harness = harness.replace('self.pickers++; throw Error();', "self.pickers++; if (typeof document === 'undefined') throw Error();")
+    script.write_text(harness + '\n' + script.read_text())
+    ctx = runner.chromium.launch_persistent_context(str(Path(tmp) / 'user'), headless=True, **options,
+        args=['--disable-extensions-except=' + str(root), '--load-extension=' + str(root)])
+    page = ctx.new_page()
+    page.set_default_timeout(12000)
+    expect.set_options(timeout=12000)
+    page.clock.install()
+    page.goto(url)
+    page.evaluate('seed => chrome.storage.local.set(seed)', {'account': seed['account'], 'files': seed['files']})
+    page.check('#remember')
+    page.click('#connect')
+    expect(page.locator('#qr')).to_be_visible()
+    expect(page.locator('#access')).to_be_hidden()
+    assert page.evaluate('pickers === 1')
+    pic = page.locator('#qr').screenshot()
+    result = zxingcpp.read_barcode(Image.open(io.BytesIO(pic)))
+    assert result and result.valid
+    print(result.text, flush=True)
+    response = json.loads(input())
+    expect(page.locator('#number')).to_have_text(response['number'])
+    page.evaluate('files => chrome.storage.local.set({files})', response['files'])
+    expect(page.locator('#autoState')).to_contain_text('Drive checked')
+    expect(page.locator('#threads button')).to_have_count(1)
+    page.reload()
+    expect(page.locator('#threads button')).to_have_count(1)
+    page.click('#lock')
+    expect(page.locator('#heading')).to_have_text('Unlock with your phone')
+    page.click('#connect')
+    expect(page.locator('#qr')).to_be_visible()
+    page.clock.fast_forward(121000)
+    expect(page.locator('#qr')).to_be_hidden()
+    expect(page.locator('#remaining')).to_contain_text('expired')
+    page.click('#refreshQR')
+    expect(page.locator('#qr')).to_be_visible()
+    assert page.evaluate('pickers === 1')
+    page.click('#useCode')
+    expect(page.locator('#password')).to_be_hidden()
+    page.fill('#code', seed['code'])
+    page.click('#enter')
+    expect(page.locator('#threads button')).to_have_count(1)
+    expect(page.locator('#status')).to_contain_text('Phone connected')
+    page.click('#write')
+    page.fill('#note', 'Pending from temporary pairing')
+    page.click('#save')
+    expect(page.locator('#summary')).to_contain_text('1 batch waiting')
+    page.click('#lock')
+    page.click('#connect')
+    page.click('#useCode')
+    page.fill('#code', seed['code'])
+    page.click('#enter')
+    expect(page.locator('#summary')).to_contain_text('0 batches waiting')
+    expect(page.locator('#threads button')).to_have_count(2)
+    ctx.close()

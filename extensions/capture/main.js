@@ -2,7 +2,7 @@ import { CATEGORIES } from '../../types/mnemo';
 import { PilotError } from '../../packages/sync-core/drive-provider';
 import { reviews } from '../../packages/sync-core/review';
 import { transferLimit } from '../../packages/sync-core/transfer';
-import { backupLimit, previewBackup, pairFile, cleanLink, configured, createLocal, pairing, unlock } from './notebook';
+import { backupLimit, previewBackup, pairFile, cleanLink, configured, needsPhone, createLocal, pairing, unlock } from './notebook';
 import { api, available, cacheGrant, changes, trust, wake } from './trust';
 import { verifiedGrant, canRead, connect, driveReady, openSync, readPage } from './platform';
 import { hostQuick, joinQuick, supported } from './quick';
@@ -22,6 +22,7 @@ export function start() {
     for (const value of CATEGORIES) el(id).add(new Option(capital(value), value));
   }
   let book, pair, timer, exists, recovery;
+  let phoneOnly, request, pollTimer, clock, remember;
   let busy = false;
   let ended = false;
   let stopQuick, guest, grant, pairingGrant;
@@ -66,7 +67,8 @@ export function start() {
     changes.postMessage('locked');
     await wake('forget');
   }
-  el('enableTrust').onclick = () => run(async () => {
+  el('enableTrust').onclick = () => run(enableTrust);
+  async function enableTrust() {
     const target = { mode: book.paired ? 'paired' : 'local', key: book.unlockKey, id: crypto.randomUUID() };
     el('lock').disabled = true;
     try {
@@ -81,7 +83,7 @@ export function start() {
     await cacheGrant(target.id, verifiedGrant(grant ?? pairingGrant)).catch(() => {});
     message(autoDrive() ? 'Auto-sync is on. You can close this tab.' : 'This browser will remember your notebook.');
     void wake('enabled');
-  });
+  }
   function refresh() {
     if (ended || busy || !access || !book || refreshing || !stale) return;
     stale = false;
@@ -136,6 +138,7 @@ export function start() {
 
   function clear() {
     ended = true;
+    stopScan();
     clip = undefined;
     hidePreview();
     clearTimeout(timer);
@@ -165,6 +168,7 @@ export function start() {
     if ((guest || stopQuick) && expires && Date.now() >= expires) { lock(); return; }
     clearTimeout(timer);
     if (access && !el('localPass').value && el('previewCopy').hidden) return;
+    if (request) return;
     if (clip || book || guest || pair || recovery || el('backupPass').value || el('password').value || el('repeat').value || el('code').value) {
       expires = Date.now() + 120000;
       timer = setTimeout(lock, 120000);
@@ -415,6 +419,8 @@ export function start() {
     show('restore', false);
     show('backup', !book.paired);
     show('desk', true);
+    text('lock', 'Lock');
+    text('footer', 'Test notes only · Locks on close or after 2 minutes idle');
     text('deskTitle', restoring ? 'Local notebook' : tab ? 'Phone sync' : 'Capture');
     if (!tab && book.paired) el('shortcut').append(el('transfer'));
     show('tools', book.paired && tab);
@@ -531,35 +537,152 @@ export function start() {
     text('footer', 'Close the Phone sync tab or lock to end Quick capture.');
   }
 
-  async function gate(target) {
+  async function gate(target, first = false) {
     mode = target;
     pair = undefined;
     el('access').reset();
     exists = await configured(mode);
     if (ended) return;
     const paired = target === 'paired';
-    const needConnection = !exists && paired;
+    phoneOnly = paired && exists && await needsPhone();
+    const invite = !tab && !paired && driveReady && !clipId && !await configured('paired');
+    const welcome = first && invite && available && !exists;
+    show('welcome', welcome);
+    text('local', welcome ? 'Start a device-only notebook' : 'Device only');
+    if (welcome) el('local').before(el('drive'));
+    else el('drive').before(el('local'));
+    text('drive', invite ? 'Pair my phone' : 'Phone sync');
+    el('drive').classList.toggle('invite', invite);
+    const needConnection = (!exists || phoneOnly) && paired;
+    show('rememberRow', tab && needConnection && driveReady && available);
+    show('passRow', !phoneOnly);
+    el('password').required = !phoneOnly;
     for (const id of ['local', 'drive']) el(id).setAttribute('aria-pressed', String((id === 'drive') === paired));
-    show('gate', true);
+    if (welcome) for (const id of ['local', 'drive']) el(id).removeAttribute('aria-pressed');
+    show('gate', !welcome);
     show('access', !needConnection);
     show('modes', !tab);
-    show('startQuick', !tab && !clipId && paired && exists && supported);
+    show('startQuick', !tab && !clipId && paired && exists && !phoneOnly && supported);
     show('restoreTab', !tab && !exists && !paired);
     show('connect', needConnection && (!tab || driveReady));
     text('connect', tab ? 'Choose Google account' : 'Open pairing tab');
-    show('byFile', needConnection && tab);
+    show('byFile', needConnection && tab && !phoneOnly);
+    el('byFile').open = !driveReady;
     show('codeRow', false);
     show('repeatRow', !exists);
     text('heading', exists ? (paired ? 'Unlock phone sync' : 'Unlock your notebook') : paired ? 'Pair your phone' : 'Start a local notebook');
     text('intro', exists ? 'Use your browser passphrase. You can save offline.' :
       paired ? 'Set up Sync Lab on Android first. Your local notebook stays separate.' :
       'Use 12 or more characters. Keep your passphrase safe. Clearing browser data deletes local notes.');
+    if (needConnection && driveReady) {
+      text('heading', phoneOnly ? 'Unlock with your phone' : 'Pair your phone');
+      text('intro', tab ? 'Choose the Google account you use for Mnemo on Android. Then scan the QR with your phone.' :
+        'Open a tab to scan a QR with Mnemo on Android.');
+    }
     text('enter', exists ? 'Unlock' : 'Create notebook');
     message(clip ? 'Unlock to review your right-click capture.' : clipId ? 'That preview expired. Right-click again.' : '');
   }
 
+  function stopScan() {
+    clearTimeout(pollTimer);
+    clearInterval(clock);
+    request?.cancel();
+    request = undefined;
+    el('qr').width = 0;
+    text('number', '');
+    show('scan', false);
+  }
+
+  async function receive(next) {
+    if (ended) { next.close(); return; }
+    stopScan();
+    opened(next);
+    if (remember) {
+      await enableTrust();
+    } else {
+      const session = pairingGrant;
+      pairingGrant = undefined;
+      await exchange(session);
+      message('Phone connected. This session locks after two minutes idle. Scan again to reopen.');
+    }
+  }
+
+  async function startScan() {
+    message('Creating your private QR…');
+    show('rememberRow', false);
+    show('connect', false);
+    show('byFile', false);
+    show('lock', true);
+    show('scan', true);
+    text('lock', 'Cancel');
+    text('footer', 'Test notes only · Keep this QR private');
+    show('refreshQR', false);
+    show('qr', false);
+    show('compare', false);
+    text('remaining', '');
+    text('heading', 'Scan with Mnemo');
+    text('intro', 'On Android, open Settings → Sync & devices → Pair browser. Scan here and approve only if the numbers match.');
+    try {
+      if (!globalThis.MnemoQR) await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'qr.js';
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+      });
+      const link = await pair.request();
+      if (ended) return;
+      globalThis.MnemoQR.draw(el('qr'), link.raw);
+      request = link;
+      show('qr', true);
+      show('compare', true);
+      text('number', link.number);
+      message('');
+      function retry(reason) {
+        stopScan();
+        show('scan', true);
+        show('qr', false);
+        show('compare', false);
+        show('refreshQR', true);
+        text('remaining', reason);
+        activity();
+      }
+      function tick() {
+        const left = Math.ceil((link.expires - Date.now()) / 1000);
+        if (left <= 0) return retry('QR expired.');
+        text('remaining', 'Waiting for approval · ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'));
+      }
+      async function poll() {
+        if (request !== link || ended) return;
+        try {
+          const next = await link.poll();
+          if (request !== link || ended) { next?.close(); return; }
+          if (next) return void run(() => receive(next), 'Opening notebook…');
+          pollTimer = setTimeout(poll, 4000);
+        } catch (error) {
+          if (request === link) retry(error instanceof PilotError ? error.message : 'Could not check approval. Try again.');
+        }
+      }
+      tick();
+      clock = setInterval(tick, 1000);
+      pollTimer = setTimeout(poll, 4000);
+    } catch {
+      show('refreshQR', true);
+      throw new PilotError('QR unavailable. Try again or use your recovery code.');
+    }
+  }
+  el('refreshQR').onclick = () => run(startScan);
+  el('useCode').onclick = () => run(async () => {
+    stopScan();
+    text('footer', 'Test notes only · Keep your recovery code private');
+    text('heading', phoneOnly ? 'Unlock with recovery code' : 'Pair with recovery code');
+    beginPairing(pair.label);
+  });
+
   function beginPairing(label) {
+    show('rememberRow', false);
     text('intro', label + ' · Enter your Android recovery code and set a browser passphrase of at least 12 characters.');
+    if (phoneOnly) text('intro', label + ' · Enter your Android recovery code to unlock this notebook.');
     show('byFile', false);
     show('changeFile', !!pair.file);
     show('connect', false);
@@ -586,7 +709,8 @@ export function start() {
       throw error;
     }
     if (ended) return;
-    beginPairing(pair.label);
+    remember = available && el('remember').checked;
+    await startScan();
   }, 'Checking Drive…');
 
   for (const id of ['pairFile', 'receive']) el(id).onchange = () => {
@@ -665,8 +789,13 @@ export function start() {
     el('access').reset();
     void run(async () => {
       if (!exists && password !== repeat) throw new PilotError('Passphrases don’t match. Try again.');
-      if (exists) opened(await unlock(mode, password));
-      else if (pair) opened(await pair.finish(code, password));
+      if (phoneOnly) await receive(await pair.finish(code));
+      else if (exists) opened(await unlock(mode, password));
+      else if (pair) {
+        const next = await pair.finish(code, password);
+        if (remember && !pair.file) await receive(next);
+        else opened(next);
+      }
       else if (mode === 'local') opened(await createLocal(password));
     }, 'Opening…');
   };
@@ -731,7 +860,7 @@ export function start() {
     else await exchange(session);
   }, 'Checking Drive…');
   el('local').onclick = () => run(() => gate('local'));
-  el('drive').onclick = () => run(() => gate('paired'));
+  el('drive').onclick = () => run(() => el('drive').classList.contains('invite') ? openSync() : gate('paired'));
   el('lock').onclick = async () => {
     if (guest) return guest.lock();
     if (access) {
@@ -794,7 +923,7 @@ export function start() {
           return;
         } catch {
           await gate(saved.mode);
-          message('Could not open automatically. Unlock with your browser passphrase.', true);
+          message(phoneOnly ? 'Approve with your phone to reopen.' : 'Could not open automatically. Unlock with your browser passphrase.', true);
           return;
         }
       }
@@ -807,7 +936,7 @@ export function start() {
       if (guest) return quickForm(guest.initial);
       return gate('paired');
     }
-    if (!restoring) return gate(tab ? 'paired' : 'local');
+    if (!restoring) return gate(tab ? 'paired' : 'local', true);
     if (await configured('local')) throw new PilotError('A local notebook already exists. Use a fresh browser profile.');
     show('restore', true);
     show('lock', true);

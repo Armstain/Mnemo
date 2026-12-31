@@ -29,6 +29,8 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
             return round(metrics()["JSHeapUsedSize"] / 1048576, 2)
 
         page.goto(origin)
+        if page.locator('#welcome').count():
+            page.click('#local')
         page.fill("#password", password)
         page.fill("#repeat", password)
         page.click("#enter")

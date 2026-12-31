@@ -33,7 +33,7 @@ for (const [browser, client] of Object.entries(clients)) {
   if (client && !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error('Expected a public client ID');
   const manifest = {
     icons: iconPaths,
-    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.7.0',
+    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.8.0',
     description: 'Save text and links in a locked notebook. For disposable test notes only.',
     action: { default_icon: iconPaths, default_title: 'Save to Mnemo', default_popup: 'index.html' },
     commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+M' } } },
@@ -54,6 +54,14 @@ for (const [browser, client] of Object.entries(clients)) {
     outDir, emptyOutDir: true, minify: true, target: ['chrome120', 'firefox128', 'safari17'],
     lib: { entry: src + '/entry.js', formats: ['iife'], name: 'MnemoCapture', fileName: () => 'capture.js' },
   } });
+  if (client) {
+    await build({ configFile: false, publicDir: false, build: {
+      outDir, emptyOutDir: false, minify: true,
+      lib: { entry: src + '/qr.js', formats: ['iife'], name: 'MnemoQR', fileName: () => 'qr.js' },
+    } });
+    await copyFile('node_modules/toqr/LICENSE.md', outDir + '/LICENSE-toqr.txt');
+    if ((await stat(outDir + '/qr.js')).size > 12000) throw Error('QR module exceeded its budget');
+  }
   await writeFile(outDir + '/logo-dark.png', darkMark);
   for (const [size, png] of Object.entries(icons)) await writeFile(outDir + '/icon-' + size + '.png', png);
   for (const name of ['index.html', 'capture.css']) await copyFile(src + '/' + name, outDir + '/' + name);
@@ -63,5 +71,5 @@ for (const [browser, client] of Object.entries(clients)) {
   await writeFile(outDir + '/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
   const size = (await stat(outDir + '/capture.js')).size;
   console.log(browser, size, 'bytes of JS, Drive', !!client);
-  if (size > 150000) throw Error('Capture script exceeded the pilot budget');
+  if (size > 158000) throw Error('Capture script exceeded the pilot budget');
 }

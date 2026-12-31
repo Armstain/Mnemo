@@ -1,5 +1,9 @@
-import { execFileSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { pairing } from '@/extensions/capture/notebook';
+import { createInterface } from 'node:readline';
+import { once } from 'node:events';
+import { readLink, accountTag } from '@/packages/sync-core/browser-link';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomUUID, createPublicKey, publicEncrypt } from 'node:crypto';
 import { browserBundle } from './fixtures/browser-roundtrip';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -12,13 +16,14 @@ import { hexToBytes } from '@noble/ciphers/utils.js';
 import type { Entry, MnemoItem } from '@/types/mnemo';
 import * as notebook from '@/lib/db';
 import { exportTransfer, readTransfer } from '@/packages/sync-core/transfer';
-import { prepareRotation, automaticSync, pilotLocations, setAutomatic, checkHistory, previewFile, phoneFile, resolvePilot, inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot, viewRecoveryCode } from '@/lib/sync/pilot';
+import { scanBrowser, prepareRotation, automaticSync, pilotLocations, setAutomatic, checkHistory, previewFile, phoneFile, resolvePilot, inspectDrive, syncNow, pilotStatus, pausePilot, disconnectPilot, viewRecoveryCode } from '@/lib/sync/pilot';
 
 const auth = vi.hoisted(() => vi.fn());
 const platform = vi.hoisted(() => ({ OS: 'android', Version: 34 }));
+const bridge = vi.hoisted(() => ({ scanBrowser: vi.fn(), authorizeQuietly: vi.fn(), sealBrowser: vi.fn() }));
 const screenLock = vi.hoisted(() => vi.fn());
 vi.mock('react-native', () => ({ Platform: platform }));
-vi.mock('expo', () => ({ requireNativeModule: () => ({ confirmScreenLock: screenLock }) }));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ confirmScreenLock: screenLock, ...bridge }) }));
 vi.mock('expo-local-authentication', () => ({ authenticateAsync: auth }));
 
 let db: DatabaseSync;
@@ -144,6 +149,57 @@ async function setup() {
   await preview.confirm();
   return flow.code!;
 }
+
+it('rejects replayed, altered, duplicated and cancelled approvals before creating a profile', async () => {
+  await setup();
+  await syncNow(server.session);
+  const pair = await pairing(server.session);
+  const active = await pair.request();
+  const older = await pair.request();
+  const before = readLink(older.raw, server.options.account);
+  const link = readLink(active.raw, server.options.account);
+  const header = (await server.session.header())!;
+  const key = createPublicKey({ key: { kty: 'RSA', n: link.modulus, e: 'AQAB' }, format: 'jwk' });
+  const seal = (proof: string) => publicEncrypt({ key, oaepHash: 'sha256' },
+    Buffer.from(proof + '0'.repeat(64), 'hex')).toString('hex');
+  await server.session.approveBrowser(link.id, header, seal(before.proof(header)));
+  await expect(active.poll()).rejects.toThrow('verify this approval');
+  const file = server.files.at(-1)!;
+  file.body = JSON.stringify({ header: { ...header, wrapped: '1'.repeat(144) }, sealed: seal(link.proof(header)) });
+  await expect(active.poll()).rejects.toThrow('verify this approval');
+  await server.session.approveBrowser(link.id, header, seal(link.proof(header)));
+  await expect(active.poll()).rejects.toThrow('Multiple approvals');
+  older.cancel();
+  await expect(older.poll()).rejects.toThrow('stopped');
+});
+
+it('refuses expired, wrong-account, cancelled, denied and stale browser approvals', async () => {
+  await setup();
+  await syncNow(server.session);
+  const connect = vi.fn(async () => server.session);
+  const nonce = 'a'.repeat(32);
+  const request = (account: string, delta = 100000) =>
+    ['Mnemo1', Date.now() + delta, nonce, accountTag(account, nonce), 'A'.repeat(342)].join('.');
+  bridge.scanBrowser.mockResolvedValueOnce(null).mockResolvedValueOnce('https://example.org')
+    .mockResolvedValueOnce(request('wrong')).mockResolvedValueOnce(request(server.options.account, -1000))
+    .mockResolvedValue(request(server.options.account));
+  expect(await scanBrowser(connect)).toBeUndefined();
+  await expect(scanBrowser(connect)).rejects.toThrow('QR');
+  await expect(scanBrowser(connect)).rejects.toThrow('same Google');
+  await expect(scanBrowser(connect)).rejects.toThrow('expired');
+  expect(auth).not.toHaveBeenCalled();
+  auth.mockResolvedValueOnce({ success: false });
+  const first = (await scanBrowser(connect))!;
+  await expect(first.approve()).rejects.toThrow('cancelled');
+  await expect(first.approve()).rejects.toThrow('fresh QR');
+  auth.mockImplementationOnce(async () => {
+    await pausePilot(true);
+    return { success: true };
+  });
+  await expect((await scanBrowser(connect))!.approve()).rejects.toThrow('fresh preview');
+  expect(connect).not.toHaveBeenCalled();
+  expect(bridge.sealBrowser).not.toHaveBeenCalled();
+});
 
 it('requires a new device check for each reveal, keeps codes out of status and erases them on disconnect', async () => {
   const code = await setup();
@@ -570,6 +626,37 @@ it('skips unchanged packet bodies in browser sync and checks fallback, tampering
 });
 
 if (process.env.CAPTURE_LAB === '1') {
+  it('pairs the built capture UI by scanning the rendered QR and reopens after forgetting', async () => {
+    const code = await setup();
+    await syncNow(server.session);
+    const client = spawn('python3', ['tests/fixtures/capture-link.py'], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const output = createInterface({ input: client.stdout })[Symbol.asyncIterator]();
+    const exited = once(client, 'exit');
+    const send = (payload: unknown) => client.stdin.write(JSON.stringify(payload) + '\n');
+    try {
+      send({ account: server.options.account, files: server.files, code });
+      const raw = (await output.next()).value;
+      if (!raw) throw Error('No QR decoded');
+      const request = readLink(raw, server.options.account);
+      bridge.scanBrowser.mockResolvedValueOnce(raw);
+      bridge.authorizeQuietly.mockResolvedValueOnce(null);
+      bridge.sealBrowser.mockImplementationOnce(async (n: string, hex: string) => {
+        const key = createPublicKey({ key: { kty: 'RSA', n, e: 'AQAB' }, format: 'jwk' });
+        return publicEncrypt({ key, oaepHash: 'sha256' }, Buffer.from(hex, 'hex')).toString('hex');
+      });
+      auth.mockResolvedValueOnce({ success: true });
+      const approval = (await scanBrowser(async () => new DriveSession('lab', server.transport)))!;
+      expect(approval.number).toBe(request.number);
+      await approval.approve();
+      const files = JSON.stringify(server.files);
+      expect(files).not.toContain(raw);
+      expect(files).not.toContain(code);
+      expect(files).not.toContain(bridge.sealBrowser.mock.calls.at(-1)![1].slice(-64));
+      send({ number: approval.number, files: server.files });
+      expect((await exited)[0]).toBe(0);
+    } finally { client.kill(); }
+  }, 90000);
+
   it('pairs the built capture UI for quick note and link saves across popup closes', async () => {
     const code = await setup();
     await syncNow(server.session);

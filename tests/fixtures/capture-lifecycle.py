@@ -34,6 +34,7 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
         page = ctx.new_page()
         page.clock.install()
         page.goto(origin)
+        page.click('#local')
         page.fill('#repeat', password)
         unlock(page)
         page.fill('#title', 'Private reading')

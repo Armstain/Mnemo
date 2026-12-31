@@ -135,3 +135,21 @@ summary{cursor:pointer;color:var(--accent);font-weight:600;padding:4px 0}
 #trustPanel p{color:var(--ink);margin:4px 0 10px}
 #enableTrust{color:var(--on);background:var(--accent);margin-bottom:6px}
 #autoState{color:var(--accent);font-size:12px;font-weight:600;margin:-8px 0 10px}
+
+#rememberRow{display:flex;align-items:flex-start;gap:10px;padding:14px;border:1px solid var(--line);border-radius:18px;background:var(--card);cursor:pointer}
+#remember{flex:none;width:18px;height:18px;min-height:0;margin:1px 0;accent-color:var(--accent)}
+#rememberRow span span{display:block;color:var(--sub);font-size:12px;font-weight:400;margin-top:4px}
+#scan{text-align:center}
+#qr{display:block;margin:auto;width:auto;max-width:100%;height:auto;border-radius:14px;image-rendering:pixelated}
+#compare{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:12px;color:var(--sub)}
+#number{background:var(--tint);color:var(--accent);padding:5px 12px;border-radius:12px;font-size:20px;font-variant-numeric:tabular-nums;letter-spacing:2px}
+#remaining{font-size:13px;margin:8px 0 0}
+#refreshQR{margin-top:12px}
+body.tab:has(#scan:not([hidden])) main{margin:1vh auto}
+#drive.invite{background:var(--accent);color:var(--on)}
+
+#welcome:not([hidden])+nav{flex-direction:column;border:0;padding:0}
+#welcome:not([hidden])+nav button{min-height:45px}
+#welcome:not([hidden])+nav #local{border:1px solid var(--line);background:var(--card)}
+#byFile:not([open]){border:0;background:transparent;padding:0 4px}
+#byFile[open] summary{margin-bottom:10px}

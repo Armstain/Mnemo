@@ -1,4 +1,6 @@
-import { bytesToHex, concatBytes, hexToBytes, randomBytes } from '@noble/ciphers/utils.js';
+import { accountTag, linkLifetime, readLink } from '../../packages/sync-core/browser-link';
+import { parseEnvelope, type Envelope } from '../../packages/sync-core/vault';
+import { bytesToHex, concatBytes, equalBytes, hexToBytes, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { CATEGORIES, type Category } from '../../types/mnemo';
 import { locations } from '../../packages/sync-core/location';
 import { randomId, type Packet, type Vault } from '../../packages/sync-core/batch';
@@ -31,16 +33,31 @@ export async function configured(mode: Mode) {
   finally { slot.close(); }
 }
 
-async function prepare(mode: Mode, passphrase: string, vault: Vault, connection?: Connection, initial?: Packet[]) {
-  if (passphrase.trim().length < 12) throw new PilotError('Use a passphrase of at least 12 characters.');
+// A phone-approved profile can be reopened after Lock & forget with the
+// phone or recovery code. The public marker is separate from the random salt.
+const phoneMarker = utf8ToBytes('mnemoQR1');
+const phoneProfile = (bytes: Uint8Array) => equalBytes(bytes.slice(0, phoneMarker.length), phoneMarker);
+export async function needsPhone() { return phoneProfile(await lockedProfile('paired')); }
+
+async function profileKey(secret: string | CryptoKey | Uint8Array, salt: Uint8Array) {
+  if (typeof secret === 'string') return wrappingKey(secret, salt);
+  if (!(secret instanceof Uint8Array)) return secret;
+  const material = await crypto.subtle.importKey('raw', new Uint8Array(secret), 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(salt),
+    info: new TextEncoder().encode('mnemo/capture/phone-unlock/v1') }, material,
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+async function prepare(mode: Mode, passphrase: string | Uint8Array, vault: Vault, connection?: Connection, initial?: Packet[]) {
+  if (typeof passphrase === 'string' && passphrase.trim().length < 12) throw new PilotError('Use a passphrase of at least 12 characters.');
   const device = randomId();
   const salt = randomBytes(16);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const profile: Profile = { device, id: vault.id, key: bytesToHex(vault.key), connection };
-  const key = await wrappingKey(passphrase, salt);
+  const key = await profileKey(passphrase, salt);
   const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: context(mode) },
     key, new TextEncoder().encode(JSON.stringify(profile)));
-  const bytes = concatBytes(salt, iv, new Uint8Array(encrypted));
+  const bytes = concatBytes(typeof passphrase === 'string' ? new Uint8Array() : phoneMarker, salt, iv, new Uint8Array(encrypted));
   // Create the empty encrypted journal before publishing its pointer. Races
   // cannot replace an existing profile or reuse its device counter.
   const slot = await indexedDBSlot(device);
@@ -69,19 +86,68 @@ export async function pairing(session: DriveSession) {
   const account = await session.account();
   const header = await session.header();
   if (!header) throw new PilotError('Turn on sync in Android Sync Lab first. Check the Google account.');
+  async function open(match: { header: Envelope; vault: Vault }, pass?: string, check?: () => void) {
+    await session.verify(account.id, match.header);
+    check?.();
+    if (pass === undefined && await configured('paired')) {
+      if (!await needsPhone()) throw new PilotError('Reopen with your existing browser passphrase.');
+      try { return await unlock('paired', match.vault.key); }
+      catch { throw new PilotError('This browser has another notebook or cannot open it. Your local copy is unchanged.'); }
+    }
+    check?.();
+    return prepare('paired', pass ?? match.vault.key, match.vault, { header: match.header, account: account.id });
+  }
   return {
     label: account.label,
-    async finish(code: string, passphrase: string) {
-      const match = await session.openWithCode(account.id, header, code);
-      await session.verify(account.id, match.header);
-      return prepare('paired', passphrase, match.vault, { header: match.header, account: account.id });
+    async finish(code: string, passphrase?: string) {
+      return open(await session.openWithCode(account.id, header, code), passphrase);
+    },
+    async request() {
+      const keys = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, false, ['encrypt', 'decrypt']);
+      const nonce = bytesToHex(randomBytes(16));
+      const { n } = await crypto.subtle.exportKey('jwk', keys.publicKey);
+      const raw = ['Mnemo1', Date.now() + linkLifetime, nonce, accountTag(account.id, nonce), n].join('.');
+      const link = readLink(raw, account.id);
+      let done = false;
+      const check = () => {
+        if (done) throw new PilotError('Pairing stopped.');
+        link.check();
+      };
+      return {
+        raw, number: link.number, expires: link.expires,
+        cancel() { done = true; },
+        async poll() {
+          check();
+          const body = await session.browserReply(link.id);
+          if (!body) return;
+          let match;
+          try {
+            const reply = JSON.parse(body);
+            const header = parseEnvelope(JSON.stringify(reply.header));
+            if (typeof reply.sealed !== 'string' || !/^[a-f0-9]{512}$/.test(reply.sealed)) throw Error();
+            const data = new Uint8Array(await crypto.subtle.decrypt('RSA-OAEP', keys.privateKey,
+              new Uint8Array(hexToBytes(reply.sealed))));
+            try {
+              if (data.length !== 64 || !equalBytes(data.subarray(0, 32), hexToBytes(link.proof(header)))) throw Error();
+              match = { header, vault: { id: header.id, epoch: header.epoch, key: data.slice(32) } };
+            } finally { data.fill(0); }
+          } catch { throw new PilotError('Could not verify this approval. Show a new QR.'); }
+          check();
+          const next = await open(match, undefined, check);
+          if (done) { next.close(); return; }
+          done = true;
+          return next;
+        },
+      };
     },
   };
 }
 
-async function decryptProfile(mode: Mode, passphrase: string | CryptoKey, bytes: Uint8Array) {
+async function decryptProfile(mode: Mode, passphrase: string | CryptoKey | Uint8Array, bytes: Uint8Array) {
   if (bytes.length < 45 || bytes.length > 4096) throw Error();
-  const key = typeof passphrase === 'string' ? await wrappingKey(passphrase, bytes.slice(0, 16)) : passphrase;
+  if (mode === 'paired' && phoneProfile(bytes)) bytes = bytes.subarray(phoneMarker.length);
+  const key = await profileKey(passphrase, bytes.slice(0, 16));
   const data = await crypto.subtle.decrypt({ name: 'AES-GCM', additionalData: context(mode),
     iv: new Uint8Array(bytes.slice(16, 28)) }, key, new Uint8Array(bytes.subarray(28)));
   const profile: Profile = JSON.parse(new TextDecoder().decode(data));
@@ -149,7 +215,7 @@ export async function previewBackup(bytes: Uint8Array, passphrase: string) {
   } catch { throw new PilotError('Check the browser passphrase and backup file. Nothing was restored.'); }
 }
 
-export async function unlock(mode: Mode, passphrase: string | CryptoKey) {
+export async function unlock(mode: Mode, passphrase: string | CryptoKey | Uint8Array) {
   let opened;
   try { opened = await decryptProfile(mode, passphrase, await lockedProfile(mode)); }
   catch { throw new PilotError('Couldn’t unlock. Check your browser passphrase.'); }

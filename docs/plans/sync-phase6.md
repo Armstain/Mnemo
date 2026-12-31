@@ -15,6 +15,19 @@ Use **Capture** to save text, a selection or a page link. Choose a category for 
 
 The device-only notebook uses its own encrypted profile. To copy one thread, open the paired tab, choose **Copy a device-only thread**, unlock the device notebook, check the account and thread and confirm. The original remains separate. Repeat copies with the same IDs are refused. A copy is queued for sync. The Phone sync notebook is available offline. **Device + Drive** means the latest syncable text has a receipt. A phone file can carry receipts from Android. These labels cannot detect later changes to Drive until the next exchange.
 
+## Capture Lab 0.8.0 · Pair by scanning
+
+1. Keep the connected Sync Lab app and its recovery code. Update the APK in place. On a fresh Brave or Chrome profile, open Mnemo and choose **Pair my phone**. A local notebook can stay separate. Existing passphrase profiles keep their original unlock method.
+2. On a private computer, opt into **Remember this browser & auto-sync** if desired. Anyone using this browser profile will be able to open the notebook and save to it. Choose the Google account already connected on the phone.
+3. On Android, go to **Settings → Sync & devices → Pair browser**, scan the QR in your own Mnemo tab, compare the six digits and approve using your phone screen lock. Never scan a QR sent by someone else. A temporary session checks Drive immediately. A remembered browser starts background sync and can close the tab.
+4. **Lock & forget** removes remembered access. To reopen the same QR profile, scan again or choose **Use recovery code instead** after selecting the account. Pending records stay in the same journal. File exchange and manual pairing remain available. The default Firefox package uses encrypted files until its own Google client is registered.
+
+The pairing tab loads a local QR encoder only while needed. The QR contains a fresh Web Crypto public key, a random challenge, a salted account tag and an expiry. The tab polls one opaque Drive filename every four seconds for at most two minutes per QR. Cancellation and expiry drop the transient non-extractable private key. Google Play services handles scanning, so Mnemo requires no new camera permission for this feature. If the scanner is unavailable, use the code fallback.
+
+After checking the current profile, account and vault, the phone encrypts the challenge and header binding plus vault key with RSA-OAEP (SHA-256, MGF1-SHA256). The hidden Drive entry retains only the existing public header and the sealed reply. The browser checks the binding and Drive header again. It uses HKDF-SHA256 with a separate random salt and purpose to protect the local profile. Only explicit trust persists a non-extractable unlock key. The six digits are for visual comparison only. The recovery secret never enters QR pairing.
+
+The package budget is 72 KiB compressed. The shared script is capped at 158,000 bytes and the separate QR module at 12,000 bytes. The lab exercises real QR pixels and synthetic Drive, scanner, screen-lock and encryption bridge responses. A physical phone check and security review are still needed before release.
+
 ## Capture Lab 0.7.0 · Background sync and the browser menu
 
 1. Finish pending exchanges and back up both notebooks. Close Mnemo tabs, replace the unpacked extension files in the existing folder and reload. Keep the existing extension installed. Approve the new context menu, session storage and alarm permissions if the browser asks.
