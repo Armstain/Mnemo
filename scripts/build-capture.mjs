@@ -3,14 +3,19 @@ import { PNG } from 'pngjs';
 import { build } from 'vite';
 import { generateImageAsync } from '@expo/image-utils';
 
+import profile from './sync-profile.js';
+
+const production = profile.productionSync(process.env);
+const labKey = (await readFile('extensions/chrome/public-key.txt', 'utf8')).trim();
+const chromiumKey = production ? profile.chromiumKey(process.env, labKey) : labKey;
 const src = 'extensions/capture';
 // Public Web OAuth client registered for the pinned Chromium lab callback.
 // No secret, authorization grant, recovery code or notebook ships in a build.
 const chromium = process.env.MNEMO_BRAVE_CLIENT_ID?.trim() ||
   '899693387752-8lv785u1j9q3n7kq4m03bd7qu62bkqoc.apps.googleusercontent.com';
 const firefox = process.env.MNEMO_FIREFOX_CLIENT_ID?.trim() || '';
-const clients = { chromium, firefox };
-if (process.env.MNEMO_INCLUDE_SAFARI === '1') clients.safari = '';
+const clients = production ? { chromium: production.web } : { chromium, firefox };
+if (!production && process.env.MNEMO_INCLUDE_SAFARI === '1') clients.safari = '';
 const icons = {};
 // Use Mnemo's transparent marks for both the toolbar and the appearance-aware header.
 async function mark(theme, size) {
@@ -29,11 +34,11 @@ for (const size of [16, 32, 48, 128]) {
 }
 const iconPaths = Object.fromEntries(Object.keys(icons).map(size => [size, 'icon-' + size + '.png']));
 for (const [browser, client] of Object.entries(clients)) {
-  const outDir = 'dist/capture/' + browser;
+  const outDir = (production ? 'dist/capture-production/' : 'dist/capture/') + browser;
   if (client && !/^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error('Expected a public client ID');
   const manifest = {
     icons: iconPaths,
-    manifest_version: 3, name: 'Mnemo Capture Lab', version: '0.8.1',
+    manifest_version: 3, name: production ? 'Mnemo Capture' : 'Mnemo Capture Lab', version: '0.8.2',
     description: 'Save text and links in a locked notebook. For disposable test notes only.',
     action: { default_icon: iconPaths, default_title: 'Save to Mnemo', default_popup: 'index.html' },
     commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+M' } } },
@@ -41,7 +46,7 @@ for (const [browser, client] of Object.entries(clients)) {
     background: browser === 'chromium' ? { service_worker: 'capture.js' } : { scripts: ['capture.js'], persistent: false },
     ...(client ? { host_permissions: ['https://www.googleapis.com/*'] } : {}),
     ...(browser === 'chromium' ? {
-      key: (await readFile('extensions/chrome/public-key.txt', 'utf8')).trim(), minimum_chrome_version: '120',
+      key: chromiumKey, minimum_chrome_version: '120',
     } : {}),
     ...(browser === 'firefox' ? { browser_specific_settings: { gecko: {
       id: 'capture-lab@mnemo.invalid', strict_min_version: '128.0',

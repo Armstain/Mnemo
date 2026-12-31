@@ -21,6 +21,9 @@ import type { Entry, MnemoItem } from '@/types/mnemo';
 // (offline, rate-limited), the remaining items are simply picked up on the
 // next launch, so there's no need to retry within the same sweep.
 const BACKFILL_BATCH_SIZE = 20;
+// Stay conservative even if the production signing check blocks the sync UI.
+const syncBuild = Constants.expoConfig?.extra?.mnemoDrivePilot === true ||
+  !!Constants.expoConfig?.extra?.mnemoProductionSync;
 
 /** Made before Gemini was turned on, and not agreed to be sent since. */
 function earlier(item: MnemoItem): boolean {
@@ -197,15 +200,15 @@ export function PendingProcessor() {
           current.updateItem(item.id, { pending: false });
         }
         // Notes the on-device model hadn't named yet when the app last closed.
-        if (!Constants.expoConfig?.extra?.mnemoDrivePilot) void polishWaiting(current);
+        if (!syncBuild) void polishWaiting(current);
         return;
       }
       if (pending.length > 0) trace('queue', `${pending.length} note${pending.length === 1 ? '' : 's'} waiting for Gemini`);
       // A thread left "Being read…" with nothing of it waiting any more (lib/capture.ts releaseThread).
       for (const item of items) if (item.pending) releaseThread(current, item.id);
       void sendWaiting(pending, current);
-      // A received lab note must not enter Gemini's automatic backfill.
-      if (Constants.expoConfig?.extra?.mnemoDrivePilot) return;
+      // A received note must not enter Gemini's automatic backfill.
+      if (syncBuild) return;
       if (meaningSearchOn()) void embedPassages(items, entries);
       if (!backfilled && meaningSearchOn()) {
         backfilled = true;

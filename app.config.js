@@ -1,8 +1,19 @@
 // The manual APK workflow on this lab branch produces a side-by-side test app.
 // Local builds opt in explicitly. Keep the normal app and its storage untouched.
 module.exports = ({ config }) => {
+  const production = require('./scripts/sync-profile').productionSync(process.env);
+  if (production) {
+    if (config.android?.package !== 'com.mnemo.app') throw Error('Unexpected production package');
+    const { android, signer } = production;
+    return {
+      ...config,
+      android: { ...config.android, allowBackup: false },
+      extra: { ...config.extra, mnemoProductionSync: android },
+      plugins: [...config.plugins, ['./plugins/with-production-sync', { android, signer }]],
+    };
+  }
   const pilot = process.env.MNEMO_DRIVE_PILOT === '1' ||
-    (['refs/heads/codex/mnemo-sync-phase3', 'refs/heads/codex/mnemo-sync-phase4-5', 'refs/heads/codex/mnemo-sync-phase5', 'refs/heads/codex/mnemo-sync-phase6'].includes(process.env.GITHUB_REF) && process.env.GITHUB_WORKFLOW === 'Build APK');
+    (['refs/heads/codex/mnemo-sync-phase3', 'refs/heads/codex/mnemo-sync-phase4-5', 'refs/heads/codex/mnemo-sync-phase5', 'refs/heads/codex/mnemo-sync-phase6', 'refs/heads/codex/mnemo-sync-phase6b'].includes(process.env.GITHUB_REF) && process.env.GITHUB_WORKFLOW === 'Build APK');
   if (pilot) {
     return {
       ...config,

@@ -13,6 +13,12 @@
       "distribution": "internal",
       "android": { "buildType": "apk" }
     },
+    "production-sync": {
+      "extends": "production",
+      "environment": "production",
+      "distribution": "store",
+      "env": { "MNEMO_PRODUCTION_SYNC": "1" }
+    },
     "production": {
       "android": { "buildType": "app-bundle" }
     }

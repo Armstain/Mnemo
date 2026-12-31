@@ -1,5 +1,10 @@
 package expo.modules.mnemoprobe
 
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import java.security.MessageDigest
 import android.util.Base64
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import java.math.BigInteger
@@ -27,7 +32,32 @@ private const val UNLOCK = 46318
 private const val APP_DATA = "https://www.googleapis.com/auth/drive.appdata"
 private const val PROBE_PACKAGE = "com.mnemo.app.syncprobe"
 
+// Inspect the installed app signer, not the upload key or a JS-provided flag.
+// No certificate history fallback after rotation. A new build must pin its signer.
+@Suppress("DEPRECATION")
+private fun productionClient(context: Context): String? {
+  if (context.packageName != "com.mnemo.app" ||
+      (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) return null
+  return try {
+    val pm = context.packageManager
+    val pkg = context.packageName
+    val meta = pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA).metaData ?: return null
+    val expected = meta.getString("com.mnemo.sync.SIGNER") ?: return null
+    val signature = if (Build.VERSION.SDK_INT >= 28) {
+      pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners?.singleOrNull()
+    } else {
+      pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures?.singleOrNull()
+    } ?: return null
+    val digest = MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+      .joinToString("") { "%02x".format(it) }
+    if (expected == "sha256/$digest") meta.getString("com.mnemo.sync.CLIENT")?.takeIf { it.isNotBlank() } else null
+  } catch (_: Exception) { null }
+}
+
 class MnemoProbeModule : Module() {
+  private fun allowed(context: Context) =
+    context.packageName == PROBE_PACKAGE || productionClient(context) != null
+
   private var pending: Promise? = null
   private var unlock: Promise? = null
 
@@ -44,12 +74,13 @@ class MnemoProbeModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("MnemoProbe")
+    Constant("productionClient") { appContext.reactContext?.let { productionClient(it) } ?: "" }
     Constant("isProbe") { appContext.reactContext?.packageName == PROBE_PACKAGE }
 
     // Protect the code without requesting media access or observing screenshots.
     AsyncFunction("protectRecoveryScreen") { protect: Boolean ->
       val activity = appContext.currentActivity
-      if (activity == null || activity.packageName != PROBE_PACKAGE) {
+      if (activity == null || !allowed(activity)) {
         false
       } else {
         val flag = WindowManager.LayoutParams.FLAG_SECURE
@@ -62,7 +93,7 @@ class MnemoProbeModule : Module() {
     // in a BiometricPrompt. Use the system lock screen on older versions.
     AsyncFunction("confirmScreenLock") { promise: Promise ->
       val activity = appContext.currentActivity
-      if (activity == null || activity.packageName != PROBE_PACKAGE || unlock != null) {
+      if (activity == null || !allowed(activity) || unlock != null) {
         promise.resolve(false)
         return@AsyncFunction
       }
@@ -85,7 +116,7 @@ class MnemoProbeModule : Module() {
     // Google Play services owns the camera UI. Mnemo never receives frames.
     AsyncFunction("scanBrowser") { promise: Promise ->
       val activity = appContext.currentActivity
-      if (activity == null || activity.packageName != PROBE_PACKAGE) {
+      if (activity == null || !allowed(activity)) {
         promise.reject("E_PROBE", "Open Sync Lab.", null)
         return@AsyncFunction
       }
@@ -96,7 +127,7 @@ class MnemoProbeModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("sealBrowser") { modulus: String, payload: String ->
-      require(appContext.reactContext?.packageName == PROBE_PACKAGE)
+      require(appContext.reactContext?.let { allowed(it) } == true)
       require(modulus.length == 342 && payload.matches(Regex("[a-f0-9]{128}")))
       val n = BigInteger(1, Base64.decode(modulus, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP))
       require(n.bitLength() == 2048 && n.testBit(0))
@@ -114,7 +145,7 @@ class MnemoProbeModule : Module() {
     // A headless WorkManager task must never open an account picker.
     AsyncFunction("authorizeQuietly") { email: String, promise: Promise ->
       val context = appContext.reactContext
-      if (context == null || context.packageName != PROBE_PACKAGE || pending != null) {
+      if (context == null || !allowed(context) || pending != null) {
         promise.resolve(null)
         return@AsyncFunction
       }
@@ -134,7 +165,7 @@ class MnemoProbeModule : Module() {
 
     AsyncFunction("authorize") { promise: Promise ->
       val activity = appContext.currentActivity
-      if (activity == null || activity.packageName != PROBE_PACKAGE || pending != null) {
+      if (activity == null || !allowed(activity) || pending != null) {
         promise.reject("E_PROBE", "Open the lab app and try again.", null)
         return@AsyncFunction
       }

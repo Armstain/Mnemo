@@ -1,3 +1,4 @@
+import { syncAvailable } from '@/lib/sync/enabled';
 import { StatusBar } from 'expo-status-bar';
 import { useEnter } from '@/hooks/use-enter';
 import { View, ScrollView, Pressable, Platform, Linking } from 'react-native';
@@ -106,7 +107,7 @@ export default function ModalScreen() {
             ) : null}
           </SettingsSection>
 
-          {Platform.OS === 'android' && Constants.expoConfig?.extra?.mnemoDrivePilot === true && (
+          {syncAvailable && (
             <SettingsSection title="Sync & devices" step={2}>
               <DrivePilotCard />
             </SettingsSection>

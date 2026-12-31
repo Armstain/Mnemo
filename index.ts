@@ -1,13 +1,14 @@
 // Registered here, not in a screen: Android runs the widget handler and the place-reminder task with the app closed.
+import { syncAvailable } from '@/lib/sync/enabled';
 import { requireOptionalNativeModule, registerRootComponent } from 'expo';
 import { Platform } from 'react-native';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 
-const probe = Constants.expoConfig?.extra?.mnemoDrivePilot !== true && Platform.OS === 'android' && requireOptionalNativeModule<{ isProbe: boolean }>('MnemoProbe')?.isProbe;
+const probe = !syncAvailable && Platform.OS === 'android' && requireOptionalNativeModule<{ isProbe: boolean }>('MnemoProbe')?.isProbe;
 if (probe) {
   registerRootComponent(require('./phase0/ProbeScreen').default);
 } else {
-  if (Platform.OS === 'android' && Constants.expoConfig?.extra?.mnemoDrivePilot === true) require('./lib/sync/worker');
+  if (syncAvailable) require('./lib/sync/worker');
   require('expo-router/entry');
 }
 

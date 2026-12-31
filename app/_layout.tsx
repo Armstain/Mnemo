@@ -1,4 +1,5 @@
-// One import per weight: the package roots pull in every weight they have.
+import { syncAvailable } from '@/lib/sync/enabled';
+// One import per weight, as the package roots pull in every weight they have.
 import { InstrumentSans_400Regular } from '@expo-google-fonts/instrument-sans/400Regular';
 import { InstrumentSans_500Medium } from '@expo-google-fonts/instrument-sans/500Medium';
 import { InstrumentSans_600SemiBold } from '@expo-google-fonts/instrument-sans/600SemiBold';
@@ -26,7 +27,6 @@ import "../global.css";
 import { isOnboarded } from '@/lib/onboarding';
 import { NudgeScheduler } from '@/components/NudgeScheduler';
 import { PlaceReminderSync } from '@/components/PlaceReminderSync';
-import ExpoConfig from 'expo-constants';
 import { AutoBackup } from '@/components/AutoBackup';
 import { ReminderActions } from '@/components/ReminderActions';
 import { installGlobalErrorLog } from '@/lib/errors';
@@ -109,7 +109,7 @@ export const NavThemes = {
   },
 };
 
-const AutoSync = Platform.OS === 'android' && ExpoConfig.expoConfig?.extra?.mnemoDrivePilot === true
+const AutoSync = syncAvailable
   ? require('@/components/AutomaticSync').AutomaticSync : null;
 
 export default function RootLayout() {

@@ -26,7 +26,7 @@ async function connect() {
     const auth = requireNativeModule<{ authorize(): Promise<string> }>('MnemoProbe');
     return new DriveSession(await auth.authorize());
   } catch {
-    throw new PilotError('No Drive connection. Choose your Google test account and allow hidden app data access.');
+    throw new PilotError('No Drive connection. Choose your Google account and allow hidden app data access.');
   }
 }
 
@@ -229,6 +229,7 @@ export function DrivePilotCard() {
       {preview && <>
         <Detail>{setup?.account.label}</Detail>
         {setup?.separate && <Detail>New vault from this phone only. Your existing Drive vault will stay unchanged.</Detail>}
+        <Detail>Confirming turns on automatic sync for this notebook. Drive receives encrypted text, categories and links. You can pause sync in Settings.</Detail>
         <Detail>{preview.threads} threads · {preview.entries} notes on this phone. {preview.outgoing} records to send, about {Math.ceil(preview.bytes / 1024)} KB before encryption.</Detail>
         <Detail>Includes text, tags, links, checklists and steps. Photos, audio, drafts, reminders and keys stay here. Export an independent backup below first.</Detail>
         <Counts data={preview} />

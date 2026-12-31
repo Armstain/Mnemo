@@ -1,0 +1,53 @@
+name: Sync production profile check
+on:
+  push:
+    branches: [codex/mnemo-sync-phase6b, main]
+    paths:
+      - .github/workflows/sync-profile.yml
+      - modules/mnemo-probe/**
+      - app.config.js
+      - plugins/with-production-sync.js
+      - scripts/sync-profile.js
+      - scripts/build-capture.mjs
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Synthetic public identifiers only. Never sign, upload or request consent.
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      MNEMO_PRODUCTION_SYNC: '1'
+      MNEMO_SYNC_PROJECT_NUMBER: '123456789123'
+      MNEMO_ANDROID_CLIENT_ID: 123456789123-android.apps.googleusercontent.com
+      MNEMO_WEB_CLIENT_ID: 123456789123-web.apps.googleusercontent.com
+      MNEMO_SYNC_SIGNER_SHA256: abababababababababababababababababababababababababababababababab
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+          cache-read-only: true
+      - run: npm ci
+      - name: Verify production manifest with synthetic identifiers
+        run: |
+          npx expo prebuild --platform android --no-install
+          manifest=android/app/src/main/AndroidManifest.xml
+          grep -F 'android:allowBackup="false"' "$manifest"
+          grep -F 'com.mnemo.sync.CLIENT' "$manifest" | grep -F "$MNEMO_ANDROID_CLIENT_ID"
+          grep -F 'com.mnemo.sync.SIGNER' "$manifest" | grep -F "sha256/$MNEMO_SYNC_SIGNER_SHA256"
+          grep -F "applicationId 'com.mnemo.app'" android/app/build.gradle
+      - name: Compile native sync module
+        working-directory: android
+        run: gradle :mnemo-probe:compileReleaseKotlin

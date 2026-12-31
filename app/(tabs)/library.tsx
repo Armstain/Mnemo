@@ -1,10 +1,10 @@
+import { syncAvailable } from '@/lib/sync/enabled';
 import React, { useState, useEffect, useCallback } from 'react';
 import { SlidersHorizontal } from 'lucide-react-native';
 import { useLocalDay } from '@/hooks/use-local-day';
 import { addDays } from '@/utils/time';
 import { FlatList, Pressable, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import Constants from 'expo-constants';
 import { onSyncEvent } from '@/lib/sync/events';
 import type { Location } from '@/packages/sync-core/location';
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
@@ -32,7 +32,7 @@ import { KINDS, type ThreadKind, CATEGORIES, type Category, type MnemoItem } fro
 import { openThread } from '@/lib/navigation';
 import { capitalize } from '@/utils/text';
 
-const lab = Constants.expoConfig?.extra?.mnemoDrivePilot === true;
+const lab = syncAvailable;
 const labels = { local: 'Phone only', waiting: 'Waiting for Drive', drive: 'Phone + Drive', check: 'Check sync' };
 const places = Object.keys(labels) as Location[];
 const SEARCH_FILTERS = [{ key: 'all' as const, label: 'All' }, ...STATUS_FILTERS];
