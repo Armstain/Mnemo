@@ -9,6 +9,7 @@ import { TextInput } from '@/components/ui/TextInput';
 import { Text } from '@/components/ui/Text';
 import Markdown from 'react-native-markdown-display';
 
+import { drawsAsMarkdown, noteMarkdown } from '@/lib/markdown';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ChecklistEditor } from '@/components/ui/ChecklistEditor';
 import { Icon, type IconName } from '@/components/ui/Icon';
@@ -144,7 +145,8 @@ const MarkdownText = React.memo(function MarkdownText({
   markdown: string;
   style: ReturnType<typeof markdownStyles>;
 }) {
-  return <Markdown style={style}>{markdown}</Markdown>;
+  if (!drawsAsMarkdown(markdown)) return <Text selectable style={style.body}>{markdown}</Text>;
+  return <Markdown style={style} markdownit={noteMarkdown}>{markdown}</Markdown>;
 });
 
 /**
