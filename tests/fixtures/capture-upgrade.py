@@ -18,6 +18,8 @@ options = {'executable_path': os.environ['BRAVE']} if os.environ.get('BRAVE') el
 
 def create(page, sync):
     page.goto(origin + ('?pair#sync' if sync else ''))
+    if not sync and page.locator('#welcome').count():
+        page.click('#local')
     if sync:
         page.set_input_files('#pairFile', {'name': 'phone.json', 'mimeType': 'application/json',
                                             'buffer': payload['phone'].encode()})
