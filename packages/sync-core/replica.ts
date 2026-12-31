@@ -141,6 +141,7 @@ export class Replica {
   }
 
   view(): View { return clone(this.state); }
+  get keys() { return new Set(this.state.records.map(recordKey)); }
   get recordCount() { return this.state.records.length; }
   recordsFor(keys: Set<string>) { return clone(this.state.records.filter(r => keys.has(recordKey(r)))); }
   // A capture retry should not clone every note and conflict in the notebook.

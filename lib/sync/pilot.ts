@@ -22,7 +22,7 @@ import { exportTransfer, readTransfer } from '@/packages/sync-core/transfer';
 import { choose, reviews } from '@/packages/sync-core/review';
 import { makeSnapshot, readSnapshot, rehearseSnapshot } from '@/packages/sync-core/snapshot';
 import type { Change } from './local-changes';
-import { changesFor, project, toRows, type Rows } from './projection';
+import { changesFor, holdBack, project, toRows, type Rows } from './projection';
 
 const random = (n: number) => Crypto.getRandomValues(new Uint8Array(n));
 const secret = (device: string) => 'mnemo.sync.v1.' + device;
@@ -87,6 +87,8 @@ export function pilotLocations() {
     const rows = await read();
     if (p.dirty || view.waiting.length) return new Map(rows.items.map(i => [i.id, 'check' as Location]));
     for (const i of rows.items) if (!result.has(i.id)) result.set(i.id, 'local');
+    const { held } = holdBack(rows, replica.keys);
+    for (const id of [...held.items.map(i => i.id), ...held.entries.map(e => e.threadId)]) result.set(id, 'waiting');
     return result;
   });
 }
@@ -124,7 +126,7 @@ export async function stagePilotChanges(db: SQLiteDatabase, device: string, chan
     if (!await store.read()) throw Error('Missing journal');
     const replica = await Replica.open(vault, device, store, random);
     const keys = new Set(changes.map(c => c.entity + '/' + c.id));
-    const edits = changesFor(replica.recordsFor(keys), rows, changes);
+    const edits = changesFor(replica.recordsFor(keys), rows, changes, replica.keys);
     if (edits.length) await replica.save(edits);
   } catch {
     await db.runAsync('UPDATE pilot_profile SET dirty=1 WHERE slot=1');
@@ -313,8 +315,10 @@ function checkHistorySize(packets: Packet[]) {
   if (!fitsHistory(packets)) throw new PilotError('Sync history is full. Keep your local notes and export a backup.');
 }
 
-function checkRows(rows: Rows) {
-  if (rows.entries.some(e => e.pending) || rows.items.some(i => i.pending)) {
+// With `known`, only a note sync has already seen has to finish first.
+function checkRows(rows: Rows, known?: ReadonlySet<string>) {
+  const { items, entries } = known ? holdBack(rows, known).ready : rows;
+  if (entries.some(e => e.pending) || items.some(i => i.pending)) {
     throw new PilotError('Finish processing pending notes before syncing.');
   }
   if (rows.items.length + rows.entries.length > MAX_RECORDS) throw new PilotError('Sync supports up to ' + MAX_RECORDS + ' threads and entries combined.');
@@ -323,16 +327,19 @@ function checkRows(rows: Rows) {
 function preview(rows: Rows, replica: Replica) {
   const view = replica.view();
   if (view.waiting.length) throw new PilotError('Drive history is incomplete. Retry when the other device has finished.');
-  const prior = project(rows);
   const current = new Map(view.records.map(r => [recordKey(r), r]));
+  const known = new Set(current.keys());
+  const { ready, held } = holdBack(rows, known);
+  const prior = project(ready);
   const removed = prior.filter(r => !current.has(recordKey(r)));
   const changed = prior.filter(r => {
     const next = current.get(recordKey(r));
     return next && difference(r, next).length;
   });
   const next = toRows(view.records, rows);
-  checkRows(next);
+  checkRows(next, known);
   return {
+    held: held.entries.length,
     rows: next, removed: removed.length, changed: changed.length,
     added: current.size - prior.length + removed.length, matching: prior.length - changed.length - removed.length,
     reviews: reviews(view).length,
@@ -486,11 +493,11 @@ async function exchange(session: DriveSession | string, background?: { device: s
     if (background && (background.device !== p.device || background.version !== generation ||
         !(await options(db, p.device)).enabled)) throw stale();
     const rows = await read();
-    checkRows(rows);
     const vault = await unlock(p);
     const store = await journal(db, p.device, vault);
     if (!await store.read()) throw new PilotError('Missing local history. Use recovery.');
     const replica = await Replica.open(vault, p.device, store, random);
+    checkRows(rows, replica.keys);
     const edits = changesFor(replica.view().records, rows);
     if (edits.length) await replica.save(edits);
     await db.execAsync('UPDATE pilot_profile SET dirty=0 WHERE slot=1');

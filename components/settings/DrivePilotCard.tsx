@@ -147,7 +147,8 @@ export function DrivePilotCard() {
     const session = await connect();
     const result = await syncNow(session).finally(() => setUsage(session.usage));
     if (result.apply) setIncoming(result);
-    else setMessage('Drive exchange verified. Your phone is up to date.');
+    else setMessage('Drive exchange verified. Your phone is up to date.' + (result.held
+      ? ` ${result.held} ${result.held === 1 ? 'note is' : 'notes are'} still being written out and will sync when finished.` : ''));
   }
 
   async function linkBrowser() {

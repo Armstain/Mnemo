@@ -4,18 +4,20 @@ import * as TaskManager from 'expo-task-manager';
 import * as Network from 'expo-network';
 import { requireNativeModule } from 'expo';
 import { DriveSession } from '@/packages/sync-core/drive-provider';
+import { structuring } from '@/lib/structuring';
 import { automaticEnabled, automaticSync } from './pilot';
 
 const name = 'mnemo-drive-v1';
 
-export async function runAutomatic(safe?: () => boolean) {
+export async function runAutomatic(safe: () => boolean = () => true) {
   const network = await Network.getNetworkStateAsync();
   if (network.isConnected === false || network.isInternetReachable === false) return 'retry';
   return automaticSync(async email => {
     const google = requireNativeModule<{ authorizeQuietly(email: string): Promise<string | null> }>('MnemoProbe');
     const token = await google.authorizeQuietly(email);
     return token ? new DriveSession(token) : null;
-  }, safe);
+    // A note being read right now writes its thread when it finishes. Import after that.
+  }, () => !structuring.size && safe());
 }
 
 export async function scheduleAndroid(enabled: boolean) {

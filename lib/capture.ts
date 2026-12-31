@@ -41,6 +41,7 @@ import { deleteAudio, joinAudio, loadAudio, presentAudio, splitAudio } from '@/l
 import { phoneVoiceOn, phoneVoiceReady, writeOutOnPhone } from '@/lib/phone-voice';
 import { PhoneVoiceError } from '@/lib/phone-voice-error';
 import { hasGroq, transcribeAudio } from '@/lib/groq';
+import { structuring } from '@/lib/structuring';
 import {
   ATTACH_CONFIDENCE,
   decideFiling,
@@ -396,8 +397,8 @@ async function structurePendingEntry(
   store: CaptureStore,
 ): Promise<void> {
   // A manual Retry during a background run would process (and bill) the note twice.
-  if (inFlight.has(entry.id)) return;
-  inFlight.add(entry.id);
+  if (structuring.has(entry.id)) return;
+  structuring.add(entry.id);
   try {
     if (!entry.pendingAudioUri || !phoneVoiceOn()) return await structure(entry, store);
     const written = await writeOutWaiting(entry, store);
@@ -411,11 +412,10 @@ async function structurePendingEntry(
     }
     await structure(written.entry, store, written.said);
   } finally {
-    inFlight.delete(entry.id);
+    structuring.delete(entry.id);
   }
 }
 
-const inFlight = new Set<string>();
 /** The last reason each voice note couldn't be written out, so the log says it once. */
 const lastVoiceFailure = new Map<string, string>();
 
@@ -510,7 +510,7 @@ const WHISPER_AFTER_BUSY_TRIES = 3;
 const MAX_PHOTOS_TO_AI = 3;
 
 export function isStructuring(entryId: string): boolean {
-  return inFlight.has(entryId);
+  return structuring.has(entryId);
 }
 
 function textOf(e: Pick<Entry, 'blocks'>): string {

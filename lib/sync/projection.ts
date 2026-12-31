@@ -11,9 +11,26 @@ export function project(rows: Rows) {
   return [...rows.items.map(projectThread), ...rows.entries.map(projectEntry)];
 }
 
-export function changesFor(before: NotebookRecord[], rows: Rows, changes?: Change[]) {
+// A note still being written out stays on this phone until it is finished. It is
+// never uploaded half-read and never holds up the rest of the notebook. Only
+// rows sync has not seen can wait: a missing known row would look like a deletion.
+// `partial`: rows of one local command, without the threads it did not change.
+export function holdBack(rows: Rows, known: ReadonlySet<string>, partial = false) {
+  const threads = new Map(rows.items.map(i => [i.id, i]));
+  const synced = new Set(rows.entries.filter(e => known.has('entry/' + e.id)).map(e => e.threadId));
+  const threadWaits = (id: string) => !known.has('thread/' + id) && !synced.has(id) &&
+    (threads.get(id)?.pending ?? (partial && !threads.has(id)));
+  const entryWaits = (e: Entry) => !known.has('entry/' + e.id) && (!!e.pending || threadWaits(e.threadId));
+  return {
+    ready: { items: rows.items.filter(i => !threadWaits(i.id)), entries: rows.entries.filter(e => !entryWaits(e)) },
+    held: { items: rows.items.filter(i => threadWaits(i.id)), entries: rows.entries.filter(entryWaits) },
+  };
+}
+
+export function changesFor(before: NotebookRecord[], rows: Rows, changes?: Change[],
+  known: ReadonlySet<string> = new Set(before.map(recordKey))) {
   const old = new Map(before.map(r => [recordKey(r), r]));
-  const after = new Map(project(rows).map(r => [recordKey(r), r]));
+  const after = new Map(project(holdBack(rows, known, !!changes).ready).map(r => [recordKey(r), r]));
   const edits: Edit[] = [];
   const keys = changes ? changes.map(c => c.entity + '/' + c.id) : [...old.keys(), ...after.keys()];
   for (const key of new Set(keys)) {
@@ -60,6 +77,17 @@ export function toRows(records: NotebookRecord[], local: Rows): Rows {
     if (group) group.push(entry);
     else grouped.set(entry.threadId, [entry]);
   }
+  // Notes still being written out were never offered to another device. Keep
+  // them exactly as they are, with any recording or photo they wait for.
+  const { held } = holdBack(local, new Set(records.map(recordKey)));
+  const homes = new Set([...held.items.map(i => i.id), ...records.flatMap(r => r.entity === 'thread' ? [r.data.id] : [])]);
+  for (const entry of held.entries) {
+    if (!homes.has(entry.threadId)) {
+      throw new PilotError('Another device removed a thread with a note still being written out here. Let it finish or move it, then retry.');
+    }
+    entries.push(entry);
+    grouped.set(entry.threadId, [...grouped.get(entry.threadId) ?? [], entry]);
+  }
   for (const r of records) {
     if (r.entity !== 'thread') continue;
     const prior = oldThreads.get(r.data.id);
@@ -70,6 +98,7 @@ export function toRows(records: NotebookRecord[], local: Rows): Rows {
     };
     items.push(item);
   }
+  items.push(...held.items);
   // A remote delete, move or replacement must not discard the only copy
   // of a local attachment. A deliberate local removal can still be synced.
   const byId = new Map(entries.map(e => [e.id, e]));

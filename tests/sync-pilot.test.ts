@@ -641,6 +641,70 @@ it('stops before applying a remote deletion of a phone-only photo', async () => 
   expect((await notebook.getAllEntries()).find(e => e.id === entry.id)?.blocks).toEqual(entry.blocks);
 });
 
+// A voice note can wait a long time for the phone's speech pack or for Gemini.
+const waitingNote = (id: string, threadId: string): Entry => ({ ...note(id), threadId, source: 'voice', filing: { by: 'new' },
+  blocks: [{ kind: 'text', blockId: 'p', markdown: 'half-read words' }], pending: true, pendingRawText: 'half-read words', pendingAudioUri: 'file:///recordings/1.m4a' });
+const untitled: MnemoItem = { ...thread, id: 'voice', title: 'Voice note', content: '', pending: true, dueDate: undefined, place: undefined };
+
+it('syncs around notes still being written out, then sends each once it is finished', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  await notebook.commitCapture(waitingNote('own', 'voice'), untitled);
+  await notebook.commitCapture(waitingNote('added', 'thread'));
+  await notebook.commitCapture(note('typed'));
+  expect(await pilotStatus()).toMatchObject({ dirty: false, pending: 1 });
+  expect((await pilotLocations())?.get('voice')).toBe('waiting');
+  expect((await syncNow(server.session)).held).toBe(2);
+  expect((await pilotLocations())?.get('thread')).toBe('waiting');
+  const { replica, provider } = await peer(code);
+  expect(replica.view().records.map(r => r.data.id).sort()).toEqual(['initial', 'thread', 'typed']);
+  expect(JSON.stringify(replica.view())).not.toContain('half-read');
+
+  // Incoming changes arrive while both recordings wait, and leave them alone.
+  const before = await notebook.getAllEntries();
+  const record = replica.view().records.find(r => r.entity === 'thread')!;
+  record.data.category = 'work';
+  await replica.save([{ kind: 'put', record }]);
+  await replica.sync(provider);
+  expect(await automaticSync(silent)).toBe('imported');
+  const waiting = (rows: Entry[]) => rows.filter(e => e.pending).sort((a, b) => a.id < b.id ? -1 : 1);
+  expect(waiting(await notebook.getAllEntries())).toEqual(waiting(before));
+  expect((await notebook.getAllItems()).find(i => i.id === 'voice')).toMatchObject({ pending: true, title: 'Voice note' });
+  expect((await notebook.getAllItems()).find(i => i.id === 'thread')).toMatchObject({ category: 'work', content: expect.stringContaining('half-read') });
+  const count = server.files.length;
+  expect(await automaticSync(silent)).toBe('current');
+  expect(server.files).toHaveLength(count);
+
+  const done = (id: string, threadId: string): Entry => ({ ...waitingNote(id, threadId), blocks: [{ kind: 'text', blockId: 'p', markdown: 'finished ' + id }],
+    pending: false, pendingRawText: undefined, pendingAudioUri: undefined });
+  // The note finishes before its thread is named. Neither leaves until both are done.
+  await notebook.commitEdits([{ kind: 'entry', entry: done('own', 'voice') }]);
+  expect((await syncNow(server.session)).held).toBe(2);
+  await notebook.commitEdits([{ kind: 'patch', id: 'voice', fields: { title: 'Named', pending: false } }, { kind: 'entry', entry: done('added', 'thread') }]);
+  expect((await syncNow(server.session)).held).toBe(0);
+  await replica.sync(provider);
+  const texts = replica.view().records.flatMap(r => r.entity === 'entry' ? r.data.blocks.flatMap(b => b.kind === 'text' ? [b.markdown] : []) : []);
+  expect(texts.filter(t => t.startsWith('finished')).sort()).toEqual(['finished added', 'finished own']);
+  expect(replica.view().records.find(r => r.data.id === 'voice')).toMatchObject({ data: { title: 'Named' } });
+  expect(await pilotStatus()).toMatchObject({ pending: 0, dirty: false });
+});
+
+it('never deletes a synced note that is waiting again, or a waiting note whose thread was removed elsewhere', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  await notebook.commitEdits([{ kind: 'entry', entry: waitingNote('initial', 'thread') }]);
+  await expect(syncNow(server.session)).rejects.toThrow('pending notes');
+  await notebook.commitEdits([{ kind: 'entry', entry: note('initial') }]);
+  await notebook.commitCapture(waitingNote('added', 'thread'));
+  await syncNow(server.session);
+  const { replica, provider } = await peer(code);
+  expect(replica.view().records).toHaveLength(2);
+  await replica.save([{ kind: 'delete', entity: 'entry', id: 'initial' }, { kind: 'delete', entity: 'thread', id: 'thread' }]);
+  await replica.sync(provider);
+  await expect(syncNow(server.session)).rejects.toThrow('still being written out');
+  expect((await notebook.getAllEntries()).find(e => e.id === 'added')).toMatchObject({ pending: true, pendingAudioUri: 'file:///recordings/1.m4a' });
+});
+
 it('skips unchanged packet bodies in browser sync and checks fallback, tampering and missing history', async () => {
   await setup();
   await syncNow(server.session);
