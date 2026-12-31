@@ -6,6 +6,7 @@ import { haptic } from '@/lib/haptics';
 import { Surface } from '@/components/ui/Card';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { LocalModelCard } from '@/components/settings/LocalModelCard';
+import { PhoneVoiceCard } from '@/components/settings/PhoneVoiceCard';
 import { useThemeColors } from '@/hooks/use-theme';
 import { getActiveApiKey } from '@/lib/api-key';
 import { setPreferences, usePreferences, type AiMode } from '@/lib/preferences';
@@ -76,6 +77,7 @@ export function AiModeCard({ children }: { children?: React.ReactNode }) {
       </Surface>
 
       {mode === 'gemini' ? children : null}
+      <PhoneVoiceCard />
       <LocalModelCard />
     </View>
   );

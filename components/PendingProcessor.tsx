@@ -11,6 +11,7 @@ import { getPreferences, setPreferences, usePreferences } from '@/lib/preference
 import { confirmAction } from '@/utils/confirm';
 import { onApiKeyChanged } from '@/lib/api-key';
 import { aiEnabled, appReady } from '@/lib/ai-mode';
+import { phoneVoiceOn } from '@/lib/phone-voice';
 import { embedBatch, embeddableText, embeddingModel, meaningSearchOn, toBlob, EMBEDDING_DIMS } from '@/lib/embeddings';
 import { getChunkVectors, getEmbeddedItemIds, pruneChunkEmbeddings, upsertChunkEmbeddings, upsertEmbedding } from '@/lib/db';
 import { chunkEntries } from '@/lib/retrieve';
@@ -167,7 +168,8 @@ async function sendWaiting(pending: Waiting[0][], store: Waiting[1]): Promise<vo
  * 1. Sends notes still waiting for Gemini, at startup, whenever the app
  *    comes back to the foreground, and every minute while any wait (each
  *    note backs off on its own after a failure; see resolvePendingEntry).
- * 2. Offline, finishes any waiting note with the phone's own reading, and
+ * 2. Offline, finishes any waiting note with the phone's own reading (its
+ *    recording is written out on the phone first, if that's on), and
  *    lets the on-device model (if on) name notes it hadn't got to yet.
  * 3. Backfills embeddings for notes that don't have one yet, and for
  *    their passages, except notes written before Gemini was turned on,
@@ -192,13 +194,15 @@ export function PendingProcessor() {
       const pending = entries.filter((e) => e.pending);
       if (!aiEnabled()) {
         // Nothing will come from Gemini: finish them as the phone reads them.
-        // A recording with no words yet waits (the phone can't write one out):
-        // turning Gemini back on writes it out.
-        const waiting = pending.filter((e) => e.pendingAudioUri && !e.pendingRawText);
+        // A recording waits: for the phone to write it out if that's on
+        // (lib/phone-voice), else for Gemini to be turned back on.
+        const phone = phoneVoiceOn();
+        const waiting = pending.filter((e) => e.pendingAudioUri && (phone || !e.pendingRawText));
         for (const entry of pending) if (!waiting.includes(entry)) finishOnDevice(entry, current);
         for (const item of items.filter((i) => i.pending && !waiting.some((e) => e.threadId === i.id))) {
           current.updateItem(item.id, { pending: false });
         }
+        if (phone && waiting.length > 0) void sendWaiting(waiting, current);
         // Notes the on-device model hadn't named yet when the app last closed.
         if (!syncBuild) void polishWaiting(current);
         return;

@@ -5,12 +5,16 @@ import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-spe
 
 import { aiEnabled } from '@/lib/ai-mode';
 import { heardLanguage, languageOf } from '@/lib/language';
+import { phoneVoiceOn, phoneVoiceReady, writeOutOnPhone } from '@/lib/phone-voice';
 import { getPreferences, setPreferences, type SpeechLang } from '@/lib/preferences';
 import { deleteAudio, keepRecording } from '@/lib/voice-audio';
 import { noteVoice, seconds, wordCount } from '@/lib/voice-log';
 import { gist, trace } from '@/lib/trace';
 
-// Gemini on: record, transcribe afterwards (Whisper fallback; lib/capture), then delete the audio. Offline: live recognition, nothing recorded.
+// Phone voice on (lib/phone-voice): record, write it out on the phone when Done is tapped, delete the audio.
+// If that fails, the recording is kept and tried again on the phone (lib/capture); it's never sent out.
+// Otherwise, Gemini on: record, transcribe afterwards (Whisper fallback; lib/capture), then delete the audio.
+// Offline: live recognition, nothing recorded.
 
 export type ListenStart = 'ok' | 'permission-denied' | 'unavailable';
 
@@ -43,6 +47,8 @@ const DETECT_CONFIDENCE = 0.8;
 const MIN_RECORDING_MS = 600;
 
 const RECORDER_OPTIONS = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true };
+// What the phone's recognizer hears (16 kHz mono): nothing to convert, and a third of the size.
+const PHONE_RECORDING = { sampleRate: 16000, numberOfChannels: 1, bitRate: 64000 };
 const LEVEL_MS = 80;
 
 const LANGUAGES: SpeechLang[] = ['bn-BD', 'en-US'];
@@ -64,8 +70,12 @@ export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string
   const recorder = useAudioRecorder(RECORDER_OPTIONS);
   const [listening, setListening] = useState(false);
   const [text, setText] = useState('');
-  /** This note is being recorded for Gemini (not written out live). */
+  /** This note is being recorded (not written out live). */
   const [recording, setRecording] = useState(false);
+  /** The recording is being written out on the phone (after Done). */
+  const [transcribing, setTranscribing] = useState(false);
+  /** This recording is written out on the phone when it stops. */
+  const onPhone = useRef(false);
 
   const engine = useRef<'record' | 'recognize'>('recognize');
   const recordingSince = useRef(0);
@@ -149,17 +159,17 @@ export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string
     return kept;
   }, [recorder]);
 
-  const startRecording = useCallback(async (): Promise<ListenStart> => {
+  const startRecording = useCallback(async (phone: boolean): Promise<ListenStart> => {
     if (!audioReady.current) {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) return 'permission-denied';
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       audioReady.current = true;
     }
-    await recorder.prepareToRecordAsync();
+    await recorder.prepareToRecordAsync(phone ? PHONE_RECORDING : RECORDER_OPTIONS);
     recorder.record();
     recordingSince.current = Date.now();
-    trace('voice', 'mic on: recording for Gemini', 'ok');
+    trace('voice', phone ? 'mic on: recording, to write out on the phone' : 'mic on: recording for Gemini', 'ok');
     stopLevels();
     levelTimer.current = setInterval(() => {
       try {
@@ -333,9 +343,12 @@ export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string
     silentRestarts.current = 0;
     errorsSeen.current = new Map();
     try {
-      if (!deviceOnly && aiEnabled()) {
+      // Before the speech pack has arrived, a Smart note is recorded and waits for it; offline, the recognizer listens.
+      const phone = !deviceOnly && (phoneVoiceReady() || (phoneVoiceOn() && aiEnabled()));
+      if (phone || (!deviceOnly && aiEnabled())) {
         engine.current = 'record';
-        const result = await startRecording();
+        onPhone.current = phone;
+        const result = await startRecording(phone);
         if (result !== 'ok') return result;
         wanted.current = true;
         setRecording(true);
@@ -376,6 +389,33 @@ export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string
     }
   }, [begin, deviceOnly, id, startRecording]);
 
+  /** Writes a finished recording out on the phone. If it can't, the recording is handed on to wait for another try there. */
+  const writeOut = async (uri: string): Promise<Heard> => {
+    if (!phoneVoiceReady()) return { words: '', audio: [uri] };
+    setTranscribing(true);
+    const begun = Date.now();
+    try {
+      const written = await writeOutOnPhone(uri);
+      deleteAudio([uri]);
+      const lang = written.language === 'en' ? 'en-US' : 'bn-BD';
+      const learned = languageOf(written.text) ?? lang;
+      if (learned !== getPreferences().speechLang) setPreferences({ speechLang: learned });
+      trace('voice', `written out on the phone (${written.language}, ${Math.round(written.confidence * 100)}%): ${gist(written.text)}`, written.text ? 'ok' : 'warn');
+      void noteVoice(
+        `written out on the phone (${written.language}${written.language === 'en' ? `, ${Math.round(written.confidence * 100)}% sure` : ''}), ` +
+          `${seconds(written.seconds * 1000)} of sound in ${seconds(Date.now() - begun)}: ${wordCount(written.text)} words`,
+      );
+      return { words: written.text, audio: [] };
+    } catch (e) {
+      const why = String((e as Error)?.message ?? e).slice(0, 120);
+      trace('voice', `couldn't write it out on the phone: ${why}; kept to try again`, 'error');
+      void noteVoice(`couldn't write it out on the phone: ${why}; kept to retry on the phone`);
+      return { words: '', audio: [uri] };
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
   /** Stops and resolves with what was said: the words, or the recording. */
   const stop = useCallback(async (): Promise<Heard> => {
     const wasListening = wanted.current;
@@ -385,7 +425,9 @@ export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string
       setRecording(false);
       if (!wasListening) return { words: '', audio: [] };
       const uri = await endRecording(true);
-      return { words: '', audio: uri ? [uri] : [] };
+      if (!uri) return { words: '', audio: [] };
+      if (!onPhone.current) return { words: '', audio: [uri] };
+      return writeOut(uri);
     }
     // Stopped hearing earlier (stalled), or never ours: what was heard is all there is.
     if (!mine() || stalled) {
@@ -448,5 +490,5 @@ export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string
   cancelRef.current = cancel;
   useEffect(() => () => cancelRef.current(), []);
 
-  return { listening, recording, text, stalled, start, stop, cancel };
+  return { listening, recording, transcribing, text, stalled, start, stop, cancel };
 }

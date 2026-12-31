@@ -105,10 +105,11 @@ export default function DumpScreen() {
 
   async function finishListening() {
     const { words, audio } = await speech.stop();
-    // Recorded for Gemini: nothing to read over yet, so it's saved now and
-    // written out on the thread.
+    // Recorded for Gemini, or the phone couldn't write it out yet: nothing to
+    // read over, so it's saved now (with any words already here) and written
+    // out on the thread.
     if (audio.length > 0) {
-      await saveVoice('', audio);
+      await saveVoice(draft.trim(), audio);
       return;
     }
     // "Record more" appends to what's already there.
@@ -245,7 +246,9 @@ export default function DumpScreen() {
                   className="font-display text-center"
                   style={{ color: speech.text ? colors.fg : colors.fgTertiary, fontSize: 22, lineHeight: 32 }}
                 >
-                  {speech.text || (speech.recording ? 'Listening… Mnemo writes it out when you tap Done.' : 'Listening…')}
+                  {speech.transcribing
+                    ? 'Writing it out on the phone…'
+                    : speech.text || (speech.recording ? 'Listening… Mnemo writes it out when you tap Done.' : 'Listening…')}
                 </Text>
                 {speech.stalled ? (
                   // The phone's recognizer gave up: anything said now isn't heard.
@@ -289,7 +292,7 @@ export default function DumpScreen() {
               <Button onPress={close} variant="quiet" size="md" className="flex-1" icon="x">
                 Cancel
               </Button>
-              <Button onPress={finishListening} variant="primary" size="md" className="flex-1" icon="check">
+              <Button onPress={finishListening} variant="primary" size="md" className="flex-1" icon="check" disabled={speech.transcribing}>
                 Done
               </Button>
             </View>

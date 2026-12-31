@@ -23,6 +23,14 @@ standing in a shop. Mnemo optimises for two moments:
   (Bangla, English, or both mixed in one sentence); if Gemini can't, Groq's Whisper
   steps in as backup. Offline, your phone's own speech recognition takes over and
   nothing is recorded.
+- 🗣️ **Voice written out on the phone (Android, optional)** — turn on *Write voice out
+  on the phone* and voice notes are written out by [tinyasr](https://github.com/dkaraush/tinyasr)
+  (Telegram's speech recognizer, Apache-2.0), in both modes: no Gemini, no Google speech
+  service, the sound never leaves the phone. A one-time 75 MB download (Bangla and
+  English, size- and checksum-checked). Mixed Bangla–English notes are written by the
+  Bangla model, English words included, often in Bangla letters; a note wholly in English
+  goes to the English model. If the phone can't write one out, the recording is kept and
+  tried again on the phone; it is never sent to Gemini or Groq instead.
 - 🧵 **Threads, not notes** — captures are organised into threads with an AI-written
   title, summary, *where you left off*, and *next step*. Auto-filing suggests where
   things belong; you stay in control.
@@ -97,6 +105,9 @@ Mnemo is local-first. There is no account, no server, no analytics, no ads.
   transcribed.
 - **The on-device model**, if you turn it on, is downloaded once from Hugging Face;
   notes are never sent to be named.
+- **Voice written out on the phone**, if you turn it on: the speech pack is downloaded
+  once from GitHub, then recordings are never sent anywhere (with Smart mode on, Gemini
+  gets the words, as for a typed note).
 - **What never leaves:** everything else. There is no telemetry — nothing to opt
   out of, because nothing is collected.
 
@@ -112,6 +123,8 @@ Built with Expo (SDK 57) and React Native, in strict TypeScript:
 - **Search:** BM25 keyword index + Gemini embeddings (768-dim, stored locally)
 - **Voice:** `expo-audio` recording; Gemini / Groq Whisper / on-device recognition
 - **On-device model:** `llama.rn` (llama.cpp), JSON-schema-constrained output; see `lib/local-ai.ts`
+- **On-device speech:** tinyasr (Rust, built by `scripts/build-tinyasr.sh`, needs `rustup`), linked
+  through `modules/mnemo-voice` (JNI + Kotlin, MediaCodec decoding); see `lib/phone-voice.ts`
 - **Native:** Android widget, quick actions, share intents, reliability helpers
 
 ## Project structure

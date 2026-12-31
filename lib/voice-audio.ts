@@ -78,6 +78,17 @@ export async function loadAudio(uris: string[]): Promise<Audio[]> {
   return out;
 }
 
+/** The recordings that are still on the phone. */
+export function presentAudio(uris: string[]): string[] {
+  return uris.filter((uri) => {
+    try {
+      return new File(uri).exists;
+    } catch {
+      return false;
+    }
+  });
+}
+
 export function deleteAudio(uris: string[] | string | undefined): void {
   for (const uri of typeof uris === 'string' ? splitAudio(uris) : uris ?? []) {
     try {
