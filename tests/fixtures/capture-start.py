@@ -19,17 +19,25 @@ def popup(ctx, hash='', address=video, title='A talk worth keeping'):
     return page
 
 
+def selected(page, name):
+    for _ in range(150):
+        if page.evaluate('document.activeElement.id') == name:
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError('Focus is not on ' + name)
+
+
 def start(ctx):
     """Two windows start together. Both must end in the same notebook."""
     page, other = popup(ctx), popup(ctx)
     for view in (page, other):
         # Only one of two windows can be active. Each still has its own focus.
-        view.wait_for_function("document.activeElement.id === 'local'", timeout=15000)
+        selected(view, 'local')
         expect(view.locator('#password')).to_be_hidden()
     for view in (page, other):
         view.evaluate("document.querySelector('#local').click()")
     for view in (page, other):
-        view.wait_for_function("document.activeElement.id === 'note'", timeout=15000)
+        selected(view, 'note')
         expect(view.locator('#note')).to_be_visible()
     other.close()
     page.close()
