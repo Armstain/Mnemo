@@ -8,7 +8,7 @@ import { browserBundle } from './fixtures/browser-roundtrip';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DriveSession } from '@/packages/sync-core/drive-provider';
-import { Replica } from '@/packages/sync-core/replica';
+import { confirmed, Replica } from '@/packages/sync-core/replica';
 import { MemoryJournal } from '@/packages/sync-core/fake-provider';
 import { openBatch } from '@/packages/sync-core/batch';
 import { parseEnvelope, recoverVault } from '@/packages/sync-core/vault';
@@ -469,10 +469,11 @@ it('rejects stale setup and waits for durable Undo before syncing a deletion', a
 async function peer(code: string) {
   const header = parseEnvelope(server.files[0].body);
   const vault = recoverVault(header, server.options.account, code);
-  const replica = await Replica.open(vault, 'peer', new MemoryJournal());
+  const journal = new MemoryJournal();
+  const replica = await Replica.open(vault, 'peer', journal);
   const provider = server.session.provider(server.options.account, header, []);
   await replica.sync(provider);
-  return { replica, provider };
+  return { replica, provider, journal, vault, header };
 }
 
 it('previews incoming edits, rejects a stale review and preserves phone-only metadata without echo', async () => {
@@ -932,6 +933,36 @@ if (process.env.CAPTURE_FILE) {
   }, 150000);
 }
 
+if (process.env.CAPTURE_LAB === '1') {
+  it('pairs the built capture UI and copies a whole browser notebook to the phone once', async () => {
+    const code = await setup();
+    await syncNow(server.session);
+    const [first, second] = JSON.parse(execFileSync('python3', ['tests/fixtures/capture-copy.py'], {
+      encoding: 'utf8', timeout: 140000, input: JSON.stringify({ phone: await phoneFile(), code, shots: process.env.SHOTS }),
+    }));
+    const incoming = await previewFile(first);
+    expect(incoming).toMatchObject({ added: 80, removed: 0, changed: 0 });
+    await incoming.apply!();
+    // Edited and deleted on the phone in between. Neither is undone.
+    const items = await notebook.getAllItems();
+    const [renamed, dropped] = [items.find(i => i.title === 'Browser thread 3')!, items.find(i => i.title === 'Browser thread 4')!];
+    await notebook.updatePartialItem(renamed.id, { title: 'Renamed on the phone', updatedAt: Date.now() });
+    await notebook.stageDelete(dropped.id);
+    await notebook.expireDeletes(Date.now() + 10000);
+    const later = await previewFile(second);
+    expect(later).toMatchObject({ added: 3, removed: 0, changed: 0 });
+    await later.apply!();
+    await syncNow(server.session);
+    const titles = (await notebook.getAllItems()).map(i => i.title);
+    expect(titles).toHaveLength(41);
+    expect(titles).toEqual(expect.arrayContaining(['Renamed on the phone', 'Later thread', 'Browser thread 39']));
+    expect(titles).not.toContain('Browser thread 4');
+    const { replica } = await peer(code);
+    expect(replica.view().conflicts).toEqual([]);
+    expect(replica.view().records.filter(r => r.entity === 'thread')).toHaveLength(41);
+  }, 150000);
+}
+
 if (process.env.CAPTURE_FILE) {
   it('pairs the built capture UI to resolve a conflict and shares only the selected change', async () => {
     const code = await setup();
@@ -1332,7 +1363,7 @@ it('rolls back a partially appended packet and keeps the local save for one retr
   expect((await peer(code)).replica.view().records.filter(r => r.data.id === 'offline-large')).toHaveLength(1);
 }, 20000);
 
-it('compacts a full confirmed log plus an unstaged phone edit under a new key', async () => {
+it('folds a full confirmed log to take one more edit, then still moves to a new key', async () => {
   const code = await setup();
   await syncNow(server.session);
   for (let i = 0; i < 4; i++) {
@@ -1341,7 +1372,10 @@ it('compacts a full confirmed log plus an unstaged phone edit under a new key', 
   await syncNow(server.session);
   expect((await pilotStatus())!.historyPercent).toBeGreaterThanOrEqual(75);
   await notebook.updatePartialItem('thread', { title: 'ব'.repeat(157000) + 'last', updatedAt: 10 });
-  expect((await pilotStatus())!.dirty).toBe(true);
+  expect(await pilotStatus()).toMatchObject({ dirty: false, pending: 1 });
+  expect((await pilotStatus())!.historyPercent).toBeLessThan(60);
+  expect((await peer(code)).replica.view().records).toHaveLength(2);
+  await syncNow(server.session);
   await pausePilot(true);
   auth.mockResolvedValue({ success: true });
   const move = await prepareRotation(await silent());
@@ -1350,5 +1384,87 @@ it('compacts a full confirmed log plus an unstaged phone edit under a new key', 
   expect((await pilotStatus())!.historyPercent).toBeLessThan(30);
   expect((await checkHistory()).batches).toBe(1);
   expect((await notebook.getAllItems())[0].title.endsWith('last')).toBe(true);
-  expect(JSON.stringify((await peer(code)).replica.view()).includes('last')).toBe(false);
+  await notebook.updatePartialItem('thread', { title: 'After the move', updatedAt: 11 });
+  await syncNow(server.session);
+  expect(JSON.stringify((await peer(code)).replica.view()).includes('After the move')).toBe(false);
+}, 40000);
+
+const titled = (replica: Replica, title: string) => {
+  const t = replica.view().records.find(r => r.entity === 'thread' && r.data.id === 'thread')!;
+  if (t.entity === 'thread') t.data.title = title;
+  return replica.save([{ kind: 'put', record: t }]);
+};
+const packets = () => server.files.filter(f => f.name.startsWith('mnemo-b1-'));
+const bases = () => server.files.filter(f => f.name.startsWith('mnemo-base-v1-'));
+
+it('keeps syncing far past 512 changes on both ends, and a new device needs few downloads', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const { replica, journal, vault, header } = await peer(code);
+  const provider = async () => server.session.provider(server.options.account, header, confirmed((await journal.read())!), 'changes');
+  for (let round = 0; round < 4; round++) {
+    for (let i = 0; i < 200; i++) await titled(replica, 'Round ' + round + ' edit ' + i);
+    await replica.sync(await provider());
+    const incoming = await syncNow(server.session);
+    await incoming.apply!();
+    await notebook.commitCapture(note('phone-' + round));
+    await syncNow(server.session);
+    await replica.sync(await provider());
+  }
+  expect(packets().length).toBeGreaterThan(800);
+  expect((await notebook.getAllItems())[0].title).toBe('Round 3 edit 199');
+  expect(await pilotStatus()).toMatchObject({ dirty: false, pending: 0, review: 0 });
+  // Neither carries more than the notes and the latest changes.
+  expect(Number(db.prepare('SELECT count(*) AS n FROM sync_packet_parts').get()!.n)).toBeLessThan(300);
+  expect((await journal.read())!.packets.length).toBeLessThan(300);
+  // The shared copies are few, sealed, and none of the originals is gone.
+  expect(bases().length).toBeGreaterThan(0);
+  expect(bases().length).toBeLessThan(6);
+  expect(JSON.stringify(server.files)).not.toMatch(/Round|phone-/);
+
+  server.options.reads = 0;
+  const fresh = await Replica.open(vault, 'fresh', new MemoryJournal());
+  await fresh.sync(server.session.provider(server.options.account, header, [], 'changes'));
+  expect(server.options.reads).toBeLessThan(400);
+  expect(fresh.view().records).toEqual(replica.view().records);
+  // A restart, a day later: every original must still be there.
+  const checkpoint = (await journal.read())!;
+  const again = await Replica.open(vault, 'peer', journal);
+  await again.sync(server.session.provider(server.options.account, header, confirmed(checkpoint), true));
+  const [gone] = server.files.splice(server.files.indexOf(packets()[5]), 1);
+  await expect(again.sync(server.session.provider(server.options.account, header, confirmed(checkpoint), true))).rejects.toThrow('missing');
+  server.files.push(gone);
+
+  // A phone that reconnects starts from the same place, and so does a file.
+  const file = readTransfer(await phoneFile(), 'phone', code);
+  const offline = await Replica.open(vault, 'offline', new MemoryJournal());
+  await offline.importTransfer(file.packets, 'phone', file.base);
+  expect(offline.view().records).toEqual(replica.view().records);
+  await disconnectPilot();
+  const setupAgain = await (await inspectDrive(server.session)).prepare(code);
+  await setupAgain.confirm();
+  await syncNow(server.session);
+  expect(await notebook.getAllEntries()).toHaveLength(5);
+  expect((await peer(code)).replica.view().conflicts).toEqual([]);
+}, 60000);
+
+it('sends what is waiting first when a long time offline has used all the room', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  for (let i = 0; i < 4; i++) {
+    await notebook.updatePartialItem('thread', { title: 'ব'.repeat(150000) + i, updatedAt: i + 2 });
+  }
+  // The last one is only in the phone's own database.
+  await notebook.updatePartialItem('thread', { title: 'ব'.repeat(150000) + 'last', updatedAt: 9 });
+  expect(await pilotStatus()).toMatchObject({ dirty: true });
+  const { replica } = await peer(code);
+  await replica.save([{ kind: 'put', record: { version: 1, entity: 'thread', data: { id: 'theirs', title: 'Theirs',
+    category: 'study', status: 'active', tags: [], createdAt: 1, updatedAt: 1 } } }]);
+  await replica.sync(server.session.provider(server.options.account, (await server.session.header())!, []));
+  const incoming = await syncNow(server.session);
+  expect(incoming).toMatchObject({ added: 1, removed: 0, changed: 0 });
+  await incoming.apply!();
+  expect(await pilotStatus()).toMatchObject({ dirty: false, pending: 0 });
+  const seen = (await peer(code)).replica.view().records.flatMap(r => r.entity === 'thread' ? [r.data.title.slice(-6)] : []);
+  expect(seen.sort()).toEqual(['Theirs', 'ববlast']);
 }, 40000);

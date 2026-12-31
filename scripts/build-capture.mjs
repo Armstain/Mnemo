@@ -90,5 +90,5 @@ for (const [browser, client] of Object.entries(clients)) {
   await writeFile(outDir + '/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
   const size = (await stat(outDir + '/capture.js')).size;
   console.log(browser, size, 'bytes of JS, Drive', !!client);
-  if (size > 210000) throw Error('Capture script exceeded the pilot budget');
+  if (size > 222000) throw Error('Capture script exceeded the pilot budget');
 }

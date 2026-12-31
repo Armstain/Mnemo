@@ -63,16 +63,17 @@
 <p id="quickHelp"></p>
 </div>
 <details id="bring" hidden>
-<summary>Copy a thread from this browser</summary>
-<p>Choose one thread from your separate browser-only notebook. The original stays there.</p>
+<summary>Copy notes from this browser</summary>
+<p>Your browser-only notebook is separate from the one on your phone. Copying leaves the originals where they are.</p>
 <form id="fromDevice" autocomplete="off">
 <label id="localPassRow">Browser-only notebook passphrase<input type="password" id="localPass" autocomplete="off" maxlength="256" required></label>
-<button>Choose thread</button>
+<button>Continue</button>
 </form>
 <div id="previewCopy" hidden>
-<label>Thread to copy<select id="source"></select></label>
 <p id="target"></p>
-<button id="copy">Copy to phone sync</button>
+<button id="copyAll" class="primary" aria-describedby="target"></button>
+<label>Or just one thread<select id="source"></select></label>
+<button id="copy" aria-describedby="target">Copy this thread</button>
 </div>
 </details>
 <details id="files" hidden><summary>Sync with a file instead</summary>
@@ -142,7 +143,7 @@
 </section>
 <section id="desk" hidden>
 <div class="row" id="lead" hidden><h1 id="deskTitle"></h1><button id="showLibrary" hidden>Library</button></div>
-<div id="notice" hidden><p id="noticeText"></p><button id="noticeGo">Open sync</button></div>
+<div id="notice" hidden><p id="noticeText"></p><button id="noticeNot" class="text" hidden>Not now</button><button id="noticeGo">Open sync</button></div>
 <section id="reviews" hidden><h2>Changes to review</h2><div id="choices"></div></section>
 <div id="panes">
 <form id="capture" autocomplete="off" hidden>

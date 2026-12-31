@@ -1,4 +1,5 @@
-import { fitsHistory, MAX_HISTORY_PACKETS } from './limits';
+import { nothing } from './baseline';
+import { FOLD_PACKETS, MAX_DRIVE_FILES } from './limits';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, equalBytes, hexToBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { MAX_PACKET, type Packet } from './batch';
@@ -11,6 +12,10 @@ const headerName = 'mnemo-pilot-v1';
 // The original file stays in place for existing clients. Additional vaults
 // are immutable and use their own random public vault IDs, never a code.
 const vaultPrefix = 'mnemo-vault-v1-';
+// Named for how many changes one stands for, so the fullest is found without
+// downloading any. Drive can count the changes themselves already.
+const basePrefix = 'mnemo-base-v1-';
+const baseName = /^(\d{6})-([a-f0-9]{32})$/;
 const encode = encodeURIComponent;
 const safeId = /^[A-Za-z0-9_-]{1,256}$/;
 type File = { id: string; size: string; name: string; sha256Checksum?: string };
@@ -106,9 +111,10 @@ export class DriveSession {
   private async list(name: string, prefix = false) {
     const files: File[] = [];
     let page = '';
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 100; i++) {
       const q = "trashed = false and name " + (prefix ? 'contains' : '=') + " '" + name + "'";
-      const url = api + '/files?spaces=appDataFolder&fields=nextPageToken,incompleteSearch,files(id,name,size,sha256Checksum)&q=' + encode(q);
+      // Oldest first, so that no change arrives long before one it builds on.
+      const url = api + '/files?spaces=appDataFolder&pageSize=1000&orderBy=createdTime&fields=nextPageToken,incompleteSearch,files(id,name,size,sha256Checksum)&q=' + encode(q);
       const data = await this.json(url + page, prefix
         ? 'Drive returned an unreadable sync history list. Retry later. (D03)'
         : 'Drive returned an unreadable file list. Retry later. (D04)');
@@ -131,14 +137,14 @@ export class DriveSession {
         }
         files.push(file);
       }
-      if (files.length > 2 * MAX_HISTORY_PACKETS) break;
+      if (files.length > MAX_DRIVE_FILES) break;
       if (data.nextPageToken == null || data.nextPageToken === '') return files;
       if (typeof data.nextPageToken !== 'string' || data.nextPageToken.length > 4000) {
         throw new PilotError('Incomplete list from Drive. Try again. (D09)');
       }
       page = '&pageToken=' + encode(data.nextPageToken);
     }
-    throw new PilotError('Pilot file limit reached. Keep a local backup.');
+    throw new PilotError('This Drive notebook has reached its file limit. Your notes on this device are safe.');
   }
 
   private async media(file: File, max: number) {
@@ -299,6 +305,8 @@ export class DriveSession {
       if (!Array.isArray(data.changes)) throw Error('Incomplete change feed');
       for (const change of data.changes) {
         const f = change.file;
+        // Of use only to a device that lists everything anyway.
+        if (!change.removed && typeof f?.name === 'string' && f.name.startsWith(basePrefix)) continue;
         if (change.removed || !f || f.trashed || typeof f.name !== 'string' || !f.name.startsWith(prefix)) {
           // Removals need not include the old file name. A rename out of
           // our namespace is equally ambiguous. Never translate it to a delete.
@@ -308,7 +316,7 @@ export class DriveSession {
         if (!safeId.test(f.id) || typeof f.id !== 'string' || f.id !== change.fileId ||
             !Number.isSafeInteger(Number(f.size)) || Number(f.size) < 1) throw Error('Invalid Drive change');
         files.set(f.id, f);
-        if (files.size > 2 * MAX_HISTORY_PACKETS) throw Error('Too many changes');
+        if (files.size > MAX_DRIVE_FILES) throw Error('Too many changes');
       }
       if (data.nextPageToken) {
         const next = token(data.nextPageToken);
@@ -358,30 +366,71 @@ export class DriveSession {
       return { id, bytes };
     };
     const changed = () => new PilotError('Drive history is missing or different. Sync stopped to protect your notes.');
+    const baselines = async () => (await this.list(basePrefix + header.id + '-', true)).flatMap(file => {
+      const [, size, id] = file.name.slice(basePrefix.length + header.id.length + 1).match(baseName) ?? [];
+      return id ? [{ file, id, size: Number(size) }] : [];
+    }).sort((a, b) => b.size - a.size);
+    // Files still to download. Handed over in small pages, so that a device
+    // can fold what it has before it takes in more.
+    let waiting: { groups: [string, File[]][]; cursor: string } | undefined;
     return {
       caughtUpOnRead: incremental === 'changes',
-      read: async (scope, cursor) => {
+      read: async (scope, cursor, folded = nothing) => {
         await check(scope);
-        const page = incremental === 'changes'
-          ? await this.delta(prefix, cursor, () => this.verify(account, header))
-          : { files: await this.list(prefix, true), cursor: 'full-v1', scan: true };
-        const { files } = page;
-        if (files.reduce((n,f) => n + Number(f.size), 0) > 16 * 1024 * 1024) throw Error('Pilot history full');
-        const received = new Map<string, Packet>();
-        for (const file of files) {
-          const id = file.name.slice(prefix.length);
-          const old = received.get(id) ?? known.get(id);
-          const p = old && unchanged(file, old) ? old : await download(file);
-          if (old && !equalBytes(old.bytes, p.bytes)) throw changed();
-          received.set(p.id, p);
+        const packets: Packet[] = [];
+        if (!waiting) {
+          const page = incremental === 'changes'
+            ? await this.delta(prefix, cursor, () => this.verify(account, header))
+            : { files: await this.list(prefix, true), cursor: 'full-v1', scan: true };
+          const groups = new Map<string, File[]>();
+          for (const file of page.files) {
+            const id = file.name.slice(prefix.length);
+            if (!/^[a-f0-9]{32}$/.test(id)) throw Error('Malformed packet name');
+            groups.set(id, [...groups.get(id) ?? [], file]);
+          }
+          if (page.scan) for (const id of known.keys()) if (!groups.has(id)) throw changed();
+          let past = 0;
+          for (const [id, files] of groups) {
+            const prior = known.get(id);
+            if (folded.has(id)) past++;
+            else if (prior) {
+              for (const file of files) {
+                if (!unchanged(file, prior) && !equalBytes((await download(file)).bytes, prior.bytes)) throw changed();
+              }
+              if (!incremental) packets.push(prior);
+            } else continue;
+            groups.delete(id);
+          }
+          if (page.scan && past < folded.size) throw changed();
+          waiting = { groups: [...groups], cursor: page.cursor };
+          // Far behind, one baseline replaces most of the downloads.
+          const [best] = page.scan && groups.size > 32 ? await baselines() : [];
+          if (best && best.size > folded.size) {
+            const text = await this.media(best.file, MAX_PACKET * 2);
+            if (/^([a-f0-9]{2})+$/.test(text)) {
+              return { packets, base: { id: best.id, bytes: hexToBytes(text) }, cursor: 'more:' + Date.now(), more: true };
+            }
+          }
         }
-        if (page.scan) {
-          for (const id of known.keys()) if (!received.has(id)) throw changed();
+        const groups = waiting.groups.filter(([id]) => !folded.has(id));
+        for (const [id, [first, ...copies]] of groups.splice(0, 64)) {
+          const packet = await download(first);
+          for (const file of copies) {
+            if (!unchanged(file, packet) && !equalBytes((await download(file)).bytes, packet.bytes)) throw changed();
+          }
+          known.set(id, packet);
+          packets.push(packet);
         }
-        const packets = [...received.values()].filter(p => !incremental || !known.has(p.id));
-        for (const p of received.values()) known.set(p.id, p);
-        if (!fitsHistory([...known.values()])) throw new PilotError('Sync history is full. Export a backup.');
-        return { packets, cursor: page.cursor, more: false };
+        const { cursor: end } = waiting;
+        waiting = groups.length ? { groups, cursor: end } : undefined;
+        // An unfinished list is started over by the next session.
+        return { packets, cursor: waiting ? 'more:' + Date.now() + ':' + groups.length : end, more: !!waiting };
+      },
+      share: async (scope, base, size) => {
+        await check(scope);
+        const [best] = await baselines();
+        if (size > 999999 || best && best.size + FOLD_PACKETS / 2 > size) return;
+        await this.create(basePrefix + header.id + '-' + String(size).padStart(6, '0') + '-' + base.id, bytesToHex(base.bytes));
       },
       put: async (scope, packet) => {
         await check(scope);
@@ -389,7 +438,6 @@ export class DriveSession {
         const name = prefix + packet.id;
         let files = await this.list(name);
         if (!files.length) {
-          if (!fitsHistory([...known.values(), packet])) throw new PilotError('Sync history is full. Export a backup.');
           await this.create(name, bytesToHex(packet.bytes));
           files = await this.list(name);
         }

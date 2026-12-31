@@ -72,12 +72,13 @@ export async function phoneSlot(db: PhoneDatabase, name: string): Promise<Indexe
       return { head: { ...head, bytes: head.bytes.subarray(indexed.length), layout: 'indexed' },
         bodies: groups.map(group => group.length === 1 ? group[0] : concatBytes(...group)) };
     },
-    async append(expected, next, { start, bodies }) {
+    async append(expected, next, { start, bodies, fresh }) {
       // A failed journal write must roll back even if the enclosing notebook
       // command catches it to retain the local note and mark it for rescan.
       await db.execAsync('SAVEPOINT mnemo_packet_write');
       try {
         await slot.swap(expected, { ...next, bytes: concatBytes(indexed, next.bytes) });
+        if (fresh) await db.runAsync('DELETE FROM sync_packet_parts WHERE name=?', name);
         for (const [index, body] of bodies.entries()) {
           for (let i = 0; i < body.length; i += chunkSize) {
             await db.runAsync('INSERT INTO sync_packet_parts VALUES (?,?,?,?)',

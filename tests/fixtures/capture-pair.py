@@ -275,7 +275,6 @@ def quick_saves():
         owner.click("#bring summary")
         if own:
             expect(owner.locator("#localPass")).to_be_hidden()
-            owner.click("#fromDevice button")
         else:
             owner.fill("#localPass", profile_pass)
             owner.press("#localPass", "Enter")

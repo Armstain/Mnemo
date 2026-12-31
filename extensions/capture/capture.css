@@ -72,9 +72,9 @@ details p{font-size:13px}
 #more{margin-inline-end:-11px}
 #more .icon{stroke-width:3}
 header>#transfer{width:auto;min-height:38px;padding:6px 16px;border-radius:20px;background:var(--tint);color:var(--deep);font-size:14px}
-#notice{display:flex;align-items:center;gap:10px;margin:10px 0;padding:8px 8px 8px 16px;border-radius:18px;background:var(--tint)}
-#notice p{flex:1;margin:0;color:var(--deep);font-size:13px;font-weight:600}
-#noticeGo{width:auto;flex:none;min-height:36px;padding:6px 14px;font-size:13px;border-radius:18px}
+#notice{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0;padding:8px 8px 8px 16px;border-radius:18px;background:var(--tint)}
+#notice p{flex:1 1 120px;margin:0;color:var(--deep);font-size:13px;font-weight:600}
+#noticeGo,#noticeNot{width:auto;flex:none;min-height:36px;padding:6px 14px;font-size:13px;border-radius:18px}
 
 /* Everything occasional sits behind the three dots */
 #menu{flex:1 0 100%;border:1px solid var(--line);border-radius:20px;background:var(--card);padding:4px 16px 12px;margin:4px 0 8px;box-shadow:var(--lift)}

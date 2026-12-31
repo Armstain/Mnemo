@@ -71,7 +71,9 @@ with webdriver.Firefox(service=service, options=options) as driver:
     def type_text(value):
         keyboard('type', '--delay', '25', value)
 
-    verify('start a notebook')
+    # The text around the button. Its own label is light on dark, which the
+    # recognizer cannot read. Pressing it is what proves it works.
+    verify('sync with my phone', 'start with a passphrase', everything=True)
     # Start is focused as soon as the page is ready.
     key('Return')
     verify('want to remember')

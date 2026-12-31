@@ -13,7 +13,7 @@ This branch stays in Sync Lab and Capture Lab. Keep real notes in regular Mnemo.
 
 Use **Capture** to save text, a selection or a page link. Choose a category for a new thread. **Library** searches across notes and links. Combine category and storage filters. Open a thread to read it. Use **Save category** or **Add a note here** for explicit changes. Ctrl or Command + Enter saves from the note field.
 
-The device-only notebook uses its own encrypted profile. To copy one thread, open the paired tab, choose **Copy a device-only thread**, unlock the device notebook, check the account and thread and confirm. The original remains separate. Repeat copies with the same IDs are refused. A copy is queued for sync. The Phone sync notebook is available offline. **Device + Drive** means the latest syncable text has a receipt. A phone file can carry receipts from Android. These labels cannot detect later changes to Drive until the next exchange.
+The device-only notebook uses its own encrypted profile. After pairing, the full page offers **Copy to my phone** for threads that are only in the browser. The menu has the same under **Copy notes from this browser**, for everything or one thread, and asks for the browser passphrase if there is one. The original remains separate. Copying again adds only threads and notes that were never copied. Later edits and deletions in the phone notebook are kept. A copy is queued for sync. The Phone sync notebook is available offline. **Device + Drive** means the latest syncable text has a receipt. A phone file can carry receipts from Android. These labels cannot detect later changes to Drive until the next exchange.
 
 ## Capture Lab 0.8.1 · Repeated saves
 
@@ -60,7 +60,7 @@ The owner accepts only this extension's capture page on a named runtime port. An
 
 After syncing and resolving pending changes, **Check sync history** runs entirely on the phone. It builds an authenticated snapshot of live records, deletion markers, writer counters and a digest of the covered packet IDs and bytes. It uses a fresh temporary vault, key, recovery code and writer. A separate reader imports the compact encrypted batch. The check compares reopened records against the source and the phone's sync projection, then checks the original journal revision and notebook again. It shows counts and encrypted packet sizes only. The compact size excludes the temporary snapshot, original history and storage overhead.
 
-This is a rehearsal. It creates no permanent backup, frees no space, publishes no new vault, and revokes no device. Prior history stays available. A changed source, incomplete history, unsent records or open review stops the check. A snapshot must never replace an active v1 log in place. Its compact copy lacks the original field history needed for late concurrent edits.
+This is a rehearsal. It creates no permanent backup, frees no space, publishes no new vault, and revokes no device. Prior history stays available. A changed source, incomplete history, unsent records or open review stops the check. A snapshot must never replace an active v1 log in place. Its compact copy lacks the field history needed for late concurrent edits. A [baseline](sync-phase6b.md#folding-older-changes) keeps it.
 
 ## New vault and device retirement
 

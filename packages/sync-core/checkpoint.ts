@@ -17,6 +17,7 @@ const schema = z.strictObject({
   device: z.string().check(z.minLength(1)).check(z.maxLength(96)), cursor: z.nullable(z.string().check(z.maxLength(4096))),
   revision: z.int().check(z.positive()),
   pending: z.array(id).check(z.maxLength(4096)), relay: z.optional(z.array(id).check(z.maxLength(MAX_HISTORY_PACKETS))),
+  base: z.optional(id), unshared: z.optional(z.literal(true)),
   packets: z.array(z.strictObject({ id, bytes: z.string().check(z.regex(/^[a-f0-9]+$/)) })).check(z.maxLength(4096)),
 });
 

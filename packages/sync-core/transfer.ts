@@ -20,6 +20,7 @@ const payload = z.strictObject({
   packets: z.array(z.strictObject({
     id: z.string().check(z.regex(/^[a-f0-9]{32}$/)), data: z.string().check(z.minLength(80)).check(z.regex(/^[a-f0-9]+$/)),
   })).check(z.maxLength(MAX_HISTORY_PACKETS)),
+  base: z.optional(z.string().check(z.regex(/^[a-f0-9]{32}$/))),
 });
 type Payload = z.infer<typeof payload>;
 const error = () => new PilotError('Check the exchange file, its direction and the original recovery code.');
@@ -27,9 +28,9 @@ function sign(vault: Vault, body: Payload) {
   const key = hkdf(sha256, vault.key, undefined, utf8ToBytes('mnemo/exchange/v1'), 32);
   return hmac(sha256, key, utf8ToBytes(JSON.stringify(body)));
 }
-export function exportTransfer(from: Payload['from'], connection: Connection, vault: Vault, packets: Packet[]) {
+export function exportTransfer(from: Payload['from'], connection: Connection, vault: Vault, packets: Packet[], base?: string) {
   const body = payload.parse({ version: 1, from, account: connection.account, header: JSON.stringify(connection.header),
-    packets: packets.map(p => ({ id: p.id, data: bytesToHex(p.bytes) })) });
+    packets: packets.map(p => ({ id: p.id, data: bytesToHex(p.bytes) })), ...(base ? { base } : {}) });
   const result = JSON.stringify({ body, mac: bytesToHex(sign(vault, body)) });
   if (result.length > transferLimit) throw new PilotError('Exchange file exceeds the lab limit.');
   return result;
@@ -46,6 +47,6 @@ export function readTransfer(raw: string, from: Payload['from'], access: string 
     if (typeof access !== 'string' && (access.connection.account !== body.account ||
         access.connection.header.wrapped !== header.wrapped)) throw error();
     if (vault.id !== header.id || vault.epoch !== header.epoch || !equalBytes(sign(vault, body), hexToBytes(mac))) throw error();
-    return { vault, connection, packets: body.packets.map(p => ({ id: p.id, bytes: hexToBytes(p.data) })) };
+    return { vault, connection, base: body.base, packets: body.packets.map(p => ({ id: p.id, bytes: hexToBytes(p.data) })) };
   } catch { throw error(); }
 }

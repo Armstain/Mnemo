@@ -9,7 +9,8 @@ import { encryptedJournal } from '../../packages/sync-core/checkpoint';
 import { DriveSession, PilotError } from '../../packages/sync-core/drive-provider';
 import { indexedDBSlot } from '../../packages/sync-core/indexeddb-slot';
 import { captureJournal, portableCheckpoint } from './journal';
-import { Replica, type Checkpoint, type Edit } from '../../packages/sync-core/replica';
+import { confirmed, Replica, type Checkpoint, type Edit } from '../../packages/sync-core/replica';
+import { recordKey } from '../../packages/sync-core/fields';
 import { choose } from '../../packages/sync-core/review';
 import { exportTransfer, readTransfer, type Connection } from '../../packages/sync-core/transfer';
 import type { NotebookRecord } from '../../packages/sync-core/notebook';
@@ -69,7 +70,8 @@ async function seal(mode: Mode, passphrase: string | CryptoKey | Uint8Array, pro
   return { key, bytes: concatBytes(marker, salt, iv, new Uint8Array(encrypted)) };
 }
 
-async function prepare(mode: Mode, passphrase: string | CryptoKey | Uint8Array, vault: Vault, connection?: Connection, initial?: Packet[]) {
+type Initial = { packets: Packet[]; base?: string };
+async function prepare(mode: Mode, passphrase: string | CryptoKey | Uint8Array, vault: Vault, connection?: Connection, initial?: Initial) {
   const device = randomId();
   const profile: Profile = { device, id: vault.id, key: bytesToHex(vault.key), connection };
   const { key, bytes } = await seal(mode, passphrase, profile);
@@ -89,8 +91,8 @@ async function prepare(mode: Mode, passphrase: string | CryptoKey | Uint8Array, 
 }
 
 export function pairFile(raw: string, code: string, passphrase: string) {
-  const { connection, vault, packets } = readTransfer(raw, 'phone', code);
-  return prepare('paired', passphrase, vault, connection, packets);
+  const { connection, vault, packets, base } = readTransfer(raw, 'phone', code);
+  return prepare('paired', passphrase, vault, connection, { packets, base });
 }
 
 export function createLocal(passphrase: string | CryptoKey) {
@@ -226,7 +228,7 @@ export async function previewBackup(bytes: Uint8Array, passphrase: string) {
         // New writer and fresh passphrase wrapping. The final pointer uses
         // compare-and-swap so another window cannot be overwritten.
         if (await configured('local')) throw new PilotError('Another window created a notebook. Nothing was replaced.');
-        return prepare('local', passphrase, vault, undefined, checkpoint.packets);
+        return prepare('local', passphrase, vault, undefined, checkpoint);
       },
     };
   } catch { throw new PilotError('Check the browser passphrase and backup file. Nothing was restored.'); }
@@ -344,14 +346,14 @@ export function recentCopy(replica: Replica, edits: Edit[], now: number) {
   return matches.values().next().value;
 }
 
-async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof indexedDBSlot>>, key: CryptoKey, initial?: Packet[]) {
+async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof indexedDBSlot>>, key: CryptoKey, initial?: Initial) {
   const { connection, device } = profile;
   const vault = { id: profile.id, epoch: connection?.header.epoch ?? 1, key: hexToBytes(profile.key) };
   const journal = captureJournal(slot, vault, device);
   let current = await journal.read();
   if (!current) throw new PilotError('Missing encrypted data. Keep this profile and check your backup.');
   const full = () => new PilotError('This notebook is full. ' +
-    (connection ? 'Your notes are safe, but new changes cannot be saved.' : 'Delete notes you no longer need, then try again.'));
+    (connection && replica.pending ? 'Sync now to make room.' : 'Delete notes you no longer need, then try again.'));
   const open = () => Replica.open(vault, device, {
     async read() { return current; },
     async replace(expected, next) {
@@ -382,7 +384,7 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
       throw new PilotError('Another window saved. Lock and reopen this tab before syncing.');
     }
   };
-  if (initial) await replica.importTransfer(initial, 'phone');
+  if (initial) await replica.importTransfer(initial.packets, 'phone', initial.base);
   return {
     // WebCrypto keeps this key non-extractable. The encrypted profile is
     // still the sole on-disk source of the vault key.
@@ -392,8 +394,8 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
     async importPhone(raw: string) {
       if (!connection) throw Error('Unpaired');
       await fresh();
-      const { packets } = readTransfer(raw, 'phone', { connection, vault });
-      await replica.importTransfer(packets, 'phone');
+      const { packets, base } = readTransfer(raw, 'phone', { connection, vault });
+      await replica.importTransfer(packets, 'phone', base);
       await fresh();
     },
     async browserFile() {
@@ -426,14 +428,32 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
     view: () => replica.view(),
     locations: (records: NotebookRecord[]) => locations(replica, records, !!connection),
     destination: connection?.account.slice(-4),
-    async copy(records: NotebookRecord[]) {
-      if (!connection || !records.length) throw Error();
-      await fresh();
+    // What another notebook has that this one never did, each thread followed
+    // by its notes. Whatever was copied before and then edited or deleted here
+    // stays the way it is here.
+    missing(records: NotebookRecord[]) {
       const view = replica.view();
-      if (view.records.length + records.length > MAX_RECORDS) throw new PilotError('Notebook full. Back up your notes.');
-      const seen = new Set([...view.deleted, ...view.records.map(r => r.entity + '/' + r.data.id)]);
-      if (records.some(r => seen.has(r.entity + '/' + r.data.id))) throw new PilotError('Already copied or removed here. Nothing changed.');
-      await replica.save(records.map(record => ({ kind: 'put', record })));
+      const gone = new Set(view.deleted);
+      const seen = new Set([...gone, ...view.records.map(recordKey)]);
+      const fresh = records.filter(r => !seen.has(recordKey(r)));
+      return records.flatMap(thread => thread.entity !== 'thread' || gone.has(recordKey(thread)) ? [] :
+        fresh.filter(r => r === thread || r.entity === 'entry' && r.data.threadId === thread.data.id)
+          .sort((a, b) => Number(b === thread) - Number(a === thread)));
+    },
+    async copy(records: NotebookRecord[]) {
+      if (!connection) throw Error();
+      await fresh();
+      const missing = this.missing(records);
+      if (!missing.length) throw new PilotError('Already copied or removed here. Nothing changed.');
+      const room = MAX_RECORDS - replica.recordCount;
+      if (missing.length > room) {
+        throw new PilotError('Phone sync has room for ' + room + ' more threads and notes. This is ' + missing.length + '. Nothing was copied.');
+      }
+      // Small steps, so that a large notebook is not one unwieldy upload. If
+      // one fails, copying again picks up where this stopped.
+      for (let i = 0; i < missing.length; i += 32) {
+        await replica.save(missing.slice(i, i + 32).map(record => ({ kind: 'put', record })));
+      }
     },
     // Every change below is one encrypted, all-or-nothing step. Returns
     // whether anything was different.
@@ -462,9 +482,7 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
     async sync(session: DriveSession) {
       if (!connection || !current) throw Error('Unpaired');
       await fresh();
-      const pending = new Set(current.pending);
-      const confirmed = current.packets.filter(p => !pending.has(p.id));
-      await replica.sync(session.provider(connection.account, connection.header, confirmed, 'changes'));
+      await replica.sync(session.provider(connection.account, connection.header, confirmed(current), 'changes'));
       await fresh();
       if (replica.view().waiting.length) throw new PilotError('Waiting for earlier updates. Sync the other device first.');
     },

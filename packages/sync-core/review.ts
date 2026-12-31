@@ -29,7 +29,6 @@ export function reviews(view: View): Review[] {
       })) });
   }
   for (const { op, copy } of view.recovered) {
-    if (view.records.some(r => r.data.id === 'copy-' + op) || view.deleted.includes(copy.entity + '/copy-' + op)) continue;
     list.push({ title: 'Recovered change', reason: 'Edited on another device during deletion',
       choices: [{ id: 'copy-' + op, label: 'Restore as a new copy', detail: title(copy) }] });
   }

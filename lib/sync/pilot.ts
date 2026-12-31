@@ -13,7 +13,7 @@ import { pilotTransaction } from '@/lib/db';
 import { randomId, type Packet, type Vault } from '@/packages/sync-core/batch';
 import { packetJournal } from '@/packages/sync-core/packet-journal';
 import { phoneSlot, sqliteSlot } from '@/packages/sync-core/sqlite-slot';
-import { Replica, type Checkpoint, type Journal } from '@/packages/sync-core/replica';
+import { confirmed, foldedIn, Replica, type Checkpoint, type Journal } from '@/packages/sync-core/replica';
 import { difference, recordKey } from '@/packages/sync-core/fields';
 import { encodeRecord } from '@/packages/sync-core/notebook';
 import { DriveSession, PilotError, type Account } from '@/packages/sync-core/drive-provider';
@@ -310,9 +310,10 @@ function memory(initial?: Checkpoint) {
   return store;
 }
 
+class Full extends PilotError {}
 const stale = () => new PilotError('The notebook changed. Open a fresh preview before continuing.');
 function checkHistorySize(packets: Packet[]) {
-  if (!fitsHistory(packets)) throw new PilotError('Sync history is full. Keep your local notes and export a backup.');
+  if (!fitsHistory(packets)) throw new Full('There is no room for more synced changes. Your notes on this phone are safe. Sync now, or remove large notes you no longer need.');
 }
 
 // With `known`, only a note sync has already seen has to finish first.
@@ -391,15 +392,14 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
   const records = project(rows);
   const device = randomId(random);
   const scope = { id: vault.id, epoch: vault.epoch };
-  let packets: Packet[] = [];
-  if (!fresh) packets = (await session.provider(account.id, header, []).read(scope, null)).packets;
-  const initial = (packets: Packet[]): Checkpoint => ({
-    version: 1, device, revision: 0, scope, packets, pending: [], cursor: null,
-  });
-  const remote = await Replica.open(vault, device, memory(initial(packets)), random);
+  const initial: Checkpoint = { version: 1, device, revision: 0, scope, packets: [], pending: [], cursor: null };
+  const received = memory(initial);
+  const remote = await Replica.open(vault, device, received, random);
+  if (!fresh) await remote.receive(session.provider(account.id, header, []));
+  const { packets, base, unshared } = (await received.read())!;
   const remoteView = remote.view();
   if (remoteView.waiting.length) throw new PilotError('Incomplete remote history. Retry later.');
-  const store = memory(initial([]));
+  const store = memory(initial);
   const replica = await Replica.open(vault, device, store, random);
   const existing = new Map(remoteView.records.map(r => [recordKey(r), r]));
   // Seed independent local edits before merging history. Never give the phone
@@ -410,7 +410,8 @@ async function prepareSetup(session: DriveSession, account: Account, header: Env
   const selected = records.filter(r => seeded.has(r) || (r.entity === 'thread' && parents.has(r.data.id)));
   await seedNotebook(replica, selected);
   const staged = (await store.read())!;
-  const merged = { ...staged, packets: [...staged.packets, ...packets], revision: 1 };
+  const merged = { ...staged, packets: [...staged.packets, ...packets], revision: 1,
+    ...(base ? { base } : {}), ...(unshared ? { unshared } : {}) };
   checkHistorySize(merged.packets);
   const combined = await Replica.open(vault, device, memory(merged), random);
   const { rows: next, ...summary } = preview(rows, combined);
@@ -467,7 +468,7 @@ export function phoneFile() {
     if (!checkpoint || checkpoint.pending.length) throw new PilotError('Upload waiting changes first.');
     const replica = await Replica.open(vault, p.device, store, random);
     if (changesFor(replica.view().records, rows).length) throw stale();
-    return exportTransfer('phone', { account: p.account, header: parseEnvelope(p.header) }, vault, checkpoint.packets);
+    return exportTransfer('phone', { account: p.account, header: parseEnvelope(p.header) }, vault, checkpoint.packets, checkpoint.base);
   });
 }
 
@@ -485,9 +486,11 @@ export function resolvePilot(id: string) {
   });
 }
 
+type Exchanged = Omit<ReturnType<typeof preview>, 'rows'> & { apply?: () => Promise<void> };
 export const previewFile = (raw: string) => exchange(raw);
-async function exchange(session: DriveSession | string, background?: { device: string; version: number }) {
-  const { p, rows, vault, checkpoint } = await pilotTransaction(async (db, read) => {
+async function exchange(session: DriveSession | string, background?: { device: string; version: number },
+  retried = false): Promise<Exchanged> {
+  const { p, rows, vault, checkpoint, full } = await pilotTransaction(async (db, read) => {
     const p = await profile(db);
     if (!p || p.paused) throw new PilotError('Resume sync before connecting.');
     if (background && (background.device !== p.device || background.version !== generation ||
@@ -499,19 +502,38 @@ async function exchange(session: DriveSession | string, background?: { device: s
     const replica = await Replica.open(vault, p.device, store, random);
     checkRows(rows, replica.keys);
     const edits = changesFor(replica.view().records, rows);
-    if (edits.length) await replica.save(edits);
+    try { if (edits.length) await replica.save(edits); }
+    catch (error) {
+      // What is already waiting can leave no room for the rest. Send it first.
+      if (!(error instanceof Full) || retried || !replica.pending || typeof session === 'string') throw error;
+      return { p, rows, vault, checkpoint: (await store.read())!, full: true };
+    }
     await db.execAsync('UPDATE pilot_profile SET dirty=0 WHERE slot=1');
     return { p: { ...p, dirty: 0 }, rows, vault, checkpoint: (await store.read())! };
   });
   const store = memory(checkpoint);
   const replica = await Replica.open(vault, p.device, store, random);
   const header = parseEnvelope(p.header);
+  if (full && typeof session !== 'string') {
+    try { await replica.send(session.provider(p.account, header, confirmed(checkpoint), 'changes')); }
+    finally {
+      // Keep the receipts of a partial upload as well. The notes stay as they
+      // are, still marked for the rescan that follows.
+      const sent = (await store.read())!;
+      if (sent !== checkpoint) await pilotTransaction(async db => {
+        const current = await profile(db);
+        const saved = await journal(db, p.device, vault);
+        if (current?.device !== p.device || (await saved.read())?.revision !== checkpoint.revision) throw stale();
+        await saved.replace(checkpoint.revision, { ...sent, revision: checkpoint.revision + 1 });
+      });
+    }
+    return exchange(session, background, true);
+  }
   if (typeof session === 'string') {
     const { packets } = readTransfer(session, 'browser', { connection: { account: p.account, header }, vault });
     await replica.importTransfer(packets, 'browser');
   } else {
-    const confirmed = checkpoint.packets.filter(packet => !checkpoint.pending.includes(packet.id));
-    await replica.sync(session.provider(p.account, header, confirmed, 'changes'));
+    await replica.sync(session.provider(p.account, header, confirmed(checkpoint), 'changes'));
   }
   const result = (await store.read())!;
   const { rows: next, ...summary } = preview(rows, replica);
@@ -613,8 +635,9 @@ export async function prepareRotation(session: DriveSession) {
   });
   const original = parseEnvelope(p.header);
   async function verifySource() {
-    const remote = session.provider(p.account, original, checkpoint.packets, true);
-    if ((await remote.read(checkpoint.scope, null)).packets.length) {
+    const remote = session.provider(p.account, original, confirmed(checkpoint), true);
+    const page = await remote.read(checkpoint.scope, null, foldedIn(old, checkpoint));
+    if (page.packets.length || page.more) {
       throw new PilotError('Other devices changed this vault. Resume, sync and review before moving.');
     }
   }
@@ -658,7 +681,7 @@ export async function prepareRotation(session: DriveSession) {
         for (const packet of packets) await destination.put(scope, packet);
         // Reread bytes independently, without using the upload cache.
         const result = await session.provider(p.account, next.header, []).read(scope, null);
-        if (result.packets.length !== packets.length || result.packets.some((packet, i) =>
+        if (result.more || result.packets.length !== packets.length || result.packets.some((packet, i) =>
             packet.id !== packets[i].id || !equalBytes(packet.bytes, packets[i].bytes))) throw stale();
         const saved: Checkpoint = { version: 1, device, scope, revision: 1, packets: result.packets, pending: [], cursor: null };
         const reader = await Replica.open(recoverVault(next.header, p.account, next.code), device, memory(saved), random);

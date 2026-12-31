@@ -16,6 +16,7 @@ export function packetJournal(slot: IndexedSlot, vault: Vault, device: string,
   let persisted: Packet[] = [];
   let digests: Packet[] = [];
   let revision = 0;
+  let base: string | undefined;
   async function write(expected: number, next: Checkpoint, keep: number) {
     const added = next.packets.slice(keep);
     const index = digests.slice(0, keep).concat(added.map(p => ({ id: p.id, bytes: sha256(p.bytes) })));
@@ -28,6 +29,7 @@ export function packetJournal(slot: IndexedSlot, vault: Vault, device: string,
     await journal.replace(expected, { ...next, device: indexDevice, packets: index });
     revision = next.revision;
     persisted = next.packets;
+    base = next.base;
     digests = index;
   }
   return {
@@ -51,11 +53,14 @@ export function packetJournal(slot: IndexedSlot, vault: Vault, device: string,
       }) : data.packets;
       if (!fitsHistory(packets)) throw Error('Oversized packet history');
       revision = data.revision;
+      base = data.base;
       persisted = indexed ? packets : [];
       digests = indexed ? data.packets : [];
       return { ...data, packets, device };
     },
     async replace(expected, next) {
+      // A new baseline stands for the packets it leaves out.
+      if (next.base && next.base !== base && next.packets.some(p => p.id === next.base)) return this.rewrite(expected, next);
       if (expected !== revision || next.device !== device || !fitsHistory(next.packets) ||
           next.packets.length < persisted.length || persisted.some((packet, i) => {
             const other = next.packets[i];
@@ -68,8 +73,9 @@ export function packetJournal(slot: IndexedSlot, vault: Vault, device: string,
       // transaction. Future commits write only new bodies and the small index.
       await write(expected, next, persisted.length);
     },
-    // Swaps the whole history for a shorter one, all or nothing. Only for a
-    // notebook with no other device: peers still need the operations dropped here.
+    // Swaps the whole history for a shorter one, all or nothing. Without a
+    // baseline this is only for a notebook with no other device: peers still
+    // need the operations dropped here.
     async rewrite(expected, next) {
       if (expected !== revision || next.device !== device || !next.packets.length || !fitsHistory(next.packets)) {
         throw Error('Invalid journal rewrite');

@@ -33,7 +33,7 @@ export function start() {
   let ended = false;
   let stopQuick, guest, grant, pairingGrant;
   let drafts, clipped, land, leaving;
-  let page, opener, syncState, editing, linking, onlyLinks, naming;
+  let page, opener, onlyHere, syncState, editing, linking, onlyLinks, naming;
   let starting = false;
   let expires = 0;
   let touched = 0;
@@ -81,7 +81,10 @@ export function start() {
     text('summary', label);
     el('summary').className = tone;
     show('summary', book.paired && (tab || !notice));
-    show('notice', !tab && !!notice);
+    // After pairing, the notes that were here before are in the other notebook.
+    if (tab && onlyHere) { notice = onlyHere + (onlyHere.startsWith('1 ') ? ' is' : ' are') + ' only in this browser.'; go = 'Copy to my phone'; }
+    show('notice', !!notice && (!tab || !!onlyHere));
+    show('noticeNot', tab && !!onlyHere);
     text('noticeText', notice);
     text('noticeGo', go);
     show('noticeGo', !!go);
@@ -825,6 +828,7 @@ export function start() {
     });
   }
   const pageChoice = 'mnemo-add-page';
+  const keepHere = 'mnemo-keep-here';
   let pageReady = false;
   // Show the name a note will get while it is written. Typing one wins.
   function nameUI() {
@@ -915,6 +919,11 @@ export function start() {
       show('bring', ok);
       show('localPassRow', !open);
       el('localPass').required = !open;
+      if (!open || localStorage.getItem(keepHere)) return;
+      const records = await browserOnly();
+      if (ended || !book) return;
+      onlyHere = amount(book.missing(records));
+      statusUI();
     }).catch(() => {});
     accessUI();
     if (access) void api.storage.session.get(['state', 'repeatSave']).then(({ state, repeatSave }) => {
@@ -1351,44 +1360,65 @@ export function start() {
       if (keep && book) await enableTrust();
     }, 'Opening…');
   };
+  async function browserOnly(pass) {
+    const local = await unlock('local', pass ?? (await ownKey()).key);
+    try { return local.view().records; } finally { local.close(); }
+  }
+  function amount(records) {
+    const threads = records.filter(r => r.entity === 'thread').length;
+    return threads ? many(threads, 'thread') : records.length ? many(records.length, 'note') : '';
+  }
+  async function copyHere(records, all) {
+    const count = amount(book.missing(records));
+    try { await book.copy(records); }
+    catch (error) { workspace(true); throw error; }
+    if (ended) return;
+    if (all) onlyHere = '';
+    hidePreview();
+    el('bring').open = false;
+    for (const key of ['filterCategory', 'filterPlace', 'search']) el(key).value = '';
+    workspace(true);
+    message(all ? 'Copied ' + count + '. Waiting for sync.' : 'Copied here. Waiting for sync.');
+    queued();
+    if (stopQuick && grant) await exchange(grant);
+  }
   function hidePreview() {
     el('localPass').value = '';
     text('source', '');
     text('target', '');
-    el('copy').onclick = null;
+    el('copy').onclick = el('copyAll').onclick = null;
     show('previewCopy', false);
     show('fromDevice', true);
   }
-  el('bring').ontoggle = () => { if (!el('bring').open) hidePreview(); };
+  el('bring').ontoggle = () => {
+    if (!el('bring').open) hidePreview();
+    // Nothing to type, so nothing to press either.
+    else if (el('localPassRow').hidden && el('previewCopy').hidden) el('fromDevice').requestSubmit();
+  };
   el('fromDevice').onsubmit = event => {
     event.preventDefault();
     const pass = el('localPass').value;
     hidePreview();
     void run(async () => {
-      const local = await unlock('local', el('localPassRow').hidden ? (await ownKey()).key : pass);
-      const { records } = local.view();
-      local.close();
+      const records = await browserOnly(el('localPassRow').hidden ? undefined : pass);
       if (ended || !el('bring').open) return;
       const threads = destinations(records);
-      if (!threads.length) throw new PilotError('No device-only threads.');
+      if (!threads.length) throw new PilotError('Your browser-only notebook is empty.');
       for (const t of threads) {
         const count = records.filter(r => r.entity === 'entry' && r.data.threadId === t.id).length;
-        el('source').add(new Option(t.title + ' · ' + capital(t.category) + ' · ' + count + ' notes', t.id));
+        el('source').add(new Option(t.title + ' · ' + capital(t.category) + ' · ' + many(count, 'note'), t.id));
       }
-      text('target', 'Account ending in ' + book.destination + '. This copy goes to Drive on the next sync. Later edits stay separate.');
+      const left = amount(book.missing(records));
+      text('target', left ? 'Copies go to your phone on the next sync, through the account ending in ' + book.destination + '. Later edits stay separate.' :
+        'Everything here has been copied already.');
+      text('copyAll', 'Copy everything (' + left + ')');
+      show('copyAll', !!left);
+      el('copyAll').onclick = () => run(() => copyHere(records, true));
       show('fromDevice', false);
       show('previewCopy', true);
-      el('copy').onclick = () => run(async () => {
+      el('copy').onclick = () => run(() => {
         const id = el('source').value;
-        await book.copy(records.filter(r => (r.entity === 'thread' ? r.data.id : r.data.threadId) === id));
-        if (ended) return;
-        hidePreview();
-        el('bring').open = false;
-        for (const key of ['filterCategory', 'filterPlace', 'search']) el(key).value = '';
-        workspace(true);
-        message('Copied here. Waiting for sync.');
-        queued();
-        if (stopQuick && grant) await exchange(grant);
+        return copyHere(records.filter(r => (r.entity === 'thread' ? r.data.id : r.data.threadId) === id));
       });
     });
   };
@@ -1406,7 +1436,16 @@ export function start() {
       el('capture').requestSubmit();
     }
   };
-  el('noticeGo').onclick = () => run(() => openSync());
+  el('noticeGo').onclick = () => run(async () => {
+    if (tab && onlyHere) await copyHere(await browserOnly(), true);
+    else await openSync();
+  });
+  el('noticeNot').onclick = () => {
+    try { localStorage.setItem(keepHere, '1'); } catch { /* Asked again next time. */ }
+    onlyHere = '';
+    statusUI();
+    message('Copy them later from the menu.');
+  };
   el('transfer').onclick = () => run(async () => {
     if (!tab) { await openSync(); return; }
     const session = grant ?? pairingGrant ?? await connect();

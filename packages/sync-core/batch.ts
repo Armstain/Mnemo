@@ -58,12 +58,12 @@ function validate(value: unknown) {
   return batch;
 }
 
-function cipher(vault: Vault, id: string, nonce: Uint8Array) {
+export function cipher(vault: Vault, id: string, nonce: Uint8Array, kind: 'batch' | 'baseline' = 'batch') {
   if (!vault.id || vault.id.length > 256 || vault.key.length !== 32 ||
       !Number.isSafeInteger(vault.epoch) || vault.epoch < 1 || !opaque.safeParse(id).success) {
     throw Error('Invalid sync vault or packet ID');
   }
-  const context = utf8ToBytes(JSON.stringify(['mnemo/sync/batch', 1, vault.id, vault.epoch, id]));
+  const context = utf8ToBytes(JSON.stringify(['mnemo/sync/' + kind, 1, vault.id, vault.epoch, id]));
   const key = hkdf(sha256, vault.key, undefined, context, 32);
   return xchacha20poly1305(key, nonce, context);
 }

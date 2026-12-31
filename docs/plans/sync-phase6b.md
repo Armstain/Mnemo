@@ -32,9 +32,21 @@ Run `npm run sync:capture` with the production inputs to build Chromium and the 
 
 Update both ends before using a larger notebook. Version 0.8.3 reads existing authenticated journals. On the first successful phone write it migrates the old checkpoint into a small sealed index and immutable encrypted packets in rows of at most 128 KiB. A SQLite savepoint covers the index and every added part. Missing, reordered or damaged parts stop sync. Earlier Android builds cannot read the migrated journal. Back up before upgrading and keep recovery codes outside Drive.
 
-A notebook can hold up to 2,048 records and 512 encrypted batches within a 2 MiB encrypted history budget. Each thread and entry counts as a record. The bound keeps replay memory finite and supports a single atomic setup batch. Portable exports have room for hex encoding and metadata. Small exports still work with earlier browser readers. Large exports need an updated reader.
+A notebook can hold up to 2,048 records. Each thread and entry counts as a record. The number of changes it goes through is limited only by the files Drive has to list, 20,000 of them. A device holds at most 1,024 encrypted batches within a 2 MiB budget at a time, and folds older ones long before that. Portable exports have room for hex encoding and metadata. Small exports still work with earlier browser readers. Large exports, and any made after folding, need an updated reader.
 
-At 75% of either history limit Android shows a warning. Sync the other devices and back them up, verify the current history, save the old code, pause this phone and choose **Device activity and new vault**. Compaction creates an independent vault. After verifying the old history and checking for other writes, Mnemo downloads and reopens the new copy before switching. A full log with no pending batches can include a newer phone edit that could not be staged. It goes only to the new vault. Old copies are retained. Re-pair trusted browsers in fresh profiles and check late edits separately. Pending batches or unresolved conflicts still block rotation. Never erase the local copy to fix a full journal.
+### Folding older changes
+
+`packages/sync-core/baseline.ts` seals the sum of older changes into one packet, a baseline. It holds the current notes, which change last wrote each field, open conflicts, copies still to be offered back, deletion markers, every writer's counter, and eight bytes of each packet ID it stands for.
+
+- A device folds once 256 changes are confirmed on Drive, sooner if they take up half the byte budget. Changes that have not been uploaded, or that depend on a missing one, are never folded.
+- Before using a baseline the device reopens it and compares notes, conflicts, reviews and counters with what it had. Any difference keeps the longer history. The journal swaps in one transaction on both platforms.
+- An edit made offline, before another device folded, still merges field by field. The baseline says which writes that edit had not seen.
+- A device leaves its baseline on Drive as `mnemo-base-v1-<vault>-<count>-<id>`, about once per 256 changes. One that is more than 32 changes behind loads the fullest instead of each change. Drive learns the count, which it can already see from the number of files. A baseline that cannot be read is ignored.
+- The originals stay on Drive and remain the reference. Mnemo deletes nothing there. A daily full listing still stops sync if any is missing, folded or not. The content of folded files is not checked again.
+- Two devices may fold differently. `tests/sync-baseline.test.ts` compares both with the full history over random edits, deletions, conflicts and absences. One difference is known and harmless: after a note moved between threads that were then deleted, a device may offer it back once more than needed, or leave out a version that someone had seen and deleted.
+- Earlier builds ignore baselines. They keep working from the originals until their own 512-batch limit, so update every device. An updated journal cannot be opened by an earlier build.
+
+If a long time offline fills the budget, sync uploads what is waiting before it reads anything, then folds. At 75% Android says to sync, or to shorten very long notes when nothing is waiting. **Device activity and new vault** is no longer needed to make room. It still creates an independent vault with a new key, for retiring a device. Pending batches or unresolved conflicts block it. Never erase the local copy to fix a full journal.
 
 ## Mixed notes
 

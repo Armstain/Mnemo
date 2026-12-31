@@ -1,5 +1,6 @@
 import { equalBytes } from '@noble/ciphers/utils.js';
 import type { Packet } from './batch';
+import type { Folded } from './baseline';
 import { ExpiredCursor, type Checkpoint, type Journal, type Provider, type Scope } from './replica';
 
 function copy(p: Packet): Packet {
@@ -32,6 +33,7 @@ export class FakeProvider implements Provider {
   offline = false;
   loseReceipt = false;
   attempts: Packet[] = [];
+  bases: { packet: Packet; size: number }[] = [];
 
   private scope: Scope;
   constructor({ id, epoch }: Scope, private pageSize = 8) {
@@ -61,8 +63,17 @@ export class FakeProvider implements Provider {
     return copy(packet);
   }
 
-  async read(scope: Scope, cursor: string | null) {
+  async share(scope: Scope, packet: Packet, size: number) {
     this.check(scope);
+    this.bases.push({ packet: copy(packet), size });
+  }
+
+  async read(scope: Scope, cursor: string | null, folded?: Folded) {
+    this.check(scope);
+    const best = this.bases.at(-1);
+    if (cursor === null && best && best.size > (folded?.size ?? 0)) {
+      return { packets: [], base: copy(best.packet), cursor: this.generation + '/0', more: true };
+    }
     const [generation, start] = cursor === null ? [this.generation, 0] : cursor.split('/').map(Number);
     if (generation !== this.generation || !Number.isSafeInteger(start) || start < 0 || start > this.log.length) {
       throw new ExpiredCursor();

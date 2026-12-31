@@ -282,7 +282,7 @@ export function DrivePilotCard() {
         <Button variant="tonal" disabled={busy || state.locked} onPress={() => run(() => setAutomatic(!state.automatic))}>
           {state.automatic ? 'Turn off auto-sync' : 'Turn on auto-sync'}
         </Button>
-        {state.historyPercent >= 75 && <Detail>Sync history is {state.historyPercent}% full. Back up your notes, finish pending uploads, then pause sync and choose Device activity and new vault to compact history.</Detail>}
+        {state.historyPercent >= 75 && <Detail>{state.pending ? 'Many changes are waiting on this phone. Sync now to make room for more.' : 'Your synced notes use ' + state.historyPercent + '% of what sync can hold. Shorten or remove very long notes to make room.'}</Detail>}
         {usage && <Detail>Last sync attempt · {usage.requests} Drive requests · {usage.uploads} upload attempts</Detail>}
         {!state.paused && !state.locked && <Button variant="tonal" disabled={blocked} onPress={() => run(linkBrowser)}>Pair browser</Button>}
         {!state.paused && <Button disabled={blocked || state.locked} onPress={() => run(transfer)}>Sync now</Button>}
