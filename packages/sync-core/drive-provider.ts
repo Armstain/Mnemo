@@ -154,6 +154,22 @@ export class DriveSession {
     await this.request('/upload' + api + '/files?uploadType=multipart&fields=id', body);
   }
 
+  private linkName(id: string) {
+    if (!/^[a-f0-9]{32}$/.test(id)) throw new PilotError('Invalid browser request.');
+    return 'mnemo-link-v1-' + id;
+  }
+
+  async browserReply(id: string) {
+    const files = await this.list(this.linkName(id));
+    if (files.length > 1) throw new PilotError('Multiple approvals. Show a new QR and try again.');
+    return files.length ? this.media(files[0], 1024) : null;
+  }
+
+  async approveBrowser(id: string, header: Envelope, sealed: string) {
+    if (!/^[a-f0-9]{512}$/.test(sealed)) throw new PilotError('Cannot encrypt browser approval.');
+    await this.create(this.linkName(id), JSON.stringify({ header, sealed }));
+  }
+
   private async readHeader(name: string, files: File[]) {
     let result: Envelope | undefined;
     for (const file of files) {

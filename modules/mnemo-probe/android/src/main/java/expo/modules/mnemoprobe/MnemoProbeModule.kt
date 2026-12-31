@@ -1,5 +1,14 @@
 package expo.modules.mnemoprobe
 
+import android.util.Base64
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.spec.MGF1ParameterSpec
+import java.security.spec.RSAPublicKeySpec
+import javax.crypto.Cipher
+import javax.crypto.spec.OAEPParameterSpec
+import javax.crypto.spec.PSource
 import android.accounts.Account
 import android.app.Activity
 import android.app.KeyguardManager
@@ -60,7 +69,7 @@ class MnemoProbeModule : Module() {
       try {
         val lock = activity.getSystemService(KeyguardManager::class.java)
         @Suppress("DEPRECATION")
-        val intent = lock?.createConfirmDeviceCredentialIntent("View Mnemo recovery code", null)
+        val intent = lock?.createConfirmDeviceCredentialIntent("Confirm Mnemo access", null)
         if (lock?.isDeviceSecure != true || intent == null) {
           promise.resolve(false)
           return@AsyncFunction
@@ -72,6 +81,35 @@ class MnemoProbeModule : Module() {
         promise.resolve(false)
       }
     }.runOnQueue(Queues.MAIN)
+
+    // Google Play services owns the camera UI. Mnemo never receives frames.
+    AsyncFunction("scanBrowser") { promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null || activity.packageName != PROBE_PACKAGE) {
+        promise.reject("E_PROBE", "Open Sync Lab.", null)
+        return@AsyncFunction
+      }
+      GmsBarcodeScanning.getClient(activity).startScan()
+        .addOnSuccessListener { result -> promise.resolve(result.rawValue ?: "") }
+        .addOnCanceledListener { promise.resolve(null) }
+        .addOnFailureListener { promise.reject("E_SCAN", "Scanner unavailable.", null) }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("sealBrowser") { modulus: String, payload: String ->
+      require(appContext.reactContext?.packageName == PROBE_PACKAGE)
+      require(modulus.length == 342 && payload.matches(Regex("[a-f0-9]{128}")))
+      val n = BigInteger(1, Base64.decode(modulus, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP))
+      require(n.bitLength() == 2048 && n.testBit(0))
+      val key = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(n, BigInteger.valueOf(65537L)))
+      val cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+      cipher.init(Cipher.ENCRYPT_MODE, key, OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT))
+      val bytes = ByteArray(64) { i -> payload.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+      try {
+        cipher.doFinal(bytes).joinToString("") { "%02x".format(it) }
+      } finally {
+        bytes.fill(0)
+      }
+    }
 
     // A headless WorkManager task must never open an account picker.
     AsyncFunction("authorizeQuietly") { email: String, promise: Promise ->

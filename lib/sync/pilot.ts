@@ -5,6 +5,7 @@ import { authenticateAsync } from 'expo-local-authentication';
 import { Platform } from 'react-native';
 import { requireNativeModule } from 'expo';
 import { bytesToHex, equalBytes, hexToBytes } from '@noble/ciphers/utils.js';
+import { readLink } from '@/packages/sync-core/browser-link';
 import { syncEvent } from './events';
 import { locations, type Location } from '@/packages/sync-core/location';
 import { pilotTransaction } from '@/lib/db';
@@ -199,23 +200,76 @@ export async function checkHistory() {
 
 // Only the explicit reveal action reads this entry. No device prompt or
 // recovery code is needed by background saves, status checks or sync.
-export async function viewRecoveryCode() {
-  const before = await pilotTransaction(db => profile(db));
-  if (!before) throw new PilotError('Connect this phone before viewing its recovery code.');
+async function confirmOwner(link: boolean) {
   if (Platform.OS === 'android' && Number(Platform.Version) < 30) {
     const prompt = requireNativeModule<{ confirmScreenLock(): Promise<boolean> }>('MnemoProbe');
-    if (!await prompt.confirmScreenLock()) throw new PilotError('Confirm your phone screen lock to view the recovery code.');
+    if (!await prompt.confirmScreenLock()) throw new PilotError(link ? 'Confirm your phone screen lock to pair.' : 'Confirm your phone screen lock to view the recovery code.');
   } else {
     const auth = await authenticateAsync({
-      promptMessage: 'View Mnemo recovery code',
+      promptMessage: link ? 'Approve browser access to Mnemo' : 'View Mnemo recovery code',
       biometricsSecurityLevel: 'strong',
       disableDeviceFallback: false,
     }).catch(() => null);
     if (!auth?.success) {
-      if (auth?.error === 'not_enrolled') throw new PilotError('Set up a phone screen lock to view the recovery code.');
-      throw new PilotError('Authentication did not finish. The code stays hidden.');
+      if (auth?.error === 'not_enrolled') throw new PilotError(link ? 'Set up a phone screen lock to pair.' : 'Set up a phone screen lock to view the recovery code.');
+      throw new PilotError(link ? 'Pairing cancelled.' : 'Authentication did not finish. The code stays hidden.');
     }
   }
+}
+
+type BrowserBridge = {
+  scanBrowser(): Promise<string | null>;
+  authorizeQuietly(email: string): Promise<string | null>;
+  sealBrowser(modulus: string, payload: string): Promise<string>;
+};
+
+export async function scanBrowser(connect: () => Promise<DriveSession>) {
+  const before = await pilotTransaction(db => profile(db));
+  if (!before || before.paused) throw new PilotError('Connect and resume sync first.');
+  const bridge = requireNativeModule<BrowserBridge>('MnemoProbe');
+  const raw = await bridge.scanBrowser().catch(() => {
+    throw new PilotError('Scanner unavailable. Check Google Play services or choose recovery code in the extension.');
+  });
+  if (raw === null) return;
+  const link = readLink(raw, before.account);
+  let used = false;
+  async function current() {
+    const p = await pilotTransaction(db => profile(db));
+    if (!p || p.paused || p.device !== before!.device || p.header !== before!.header || p.account !== before!.account) throw stale();
+    link.check();
+    return p;
+  }
+  return {
+    number: link.number,
+    async approve() {
+      if (used) throw new PilotError('Scan a fresh QR.');
+      used = true;
+      link.check();
+      await confirmOwner(true);
+      const p = await current();
+      const email = await SecureStore.getItemAsync(hint(p.device));
+      const token = await bridge.authorizeQuietly(email ?? '').catch(() => null);
+      const session = token ? new DriveSession(token) : await connect();
+      try {
+        const header = parseEnvelope(p.header);
+        await session.verify(p.account, header);
+        if (await session.browserReply(link.id)) throw new PilotError('Already approved. Show a new QR to retry.');
+        const vault = await unlock(await current());
+        try {
+          const sealed = await bridge.sealBrowser(link.modulus, link.proof(header) + bytesToHex(vault.key))
+            .catch(() => { throw new PilotError('Cannot secure the connection. Scan a new QR.'); });
+          await current();
+          await session.approveBrowser(link.id, header, sealed);
+        } finally { vault.key.fill(0); }
+      } finally { session.close(); }
+    },
+  };
+}
+
+export async function viewRecoveryCode() {
+  const before = await pilotTransaction(db => profile(db));
+  if (!before) throw new PilotError('Connect this phone before viewing its recovery code.');
+  await confirmOwner(false);
   return pilotTransaction(async db => {
     const current = await profile(db);
     if (!current || current.device !== before.device || current.header !== before.header ||

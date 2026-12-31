@@ -14,7 +14,7 @@ import { useMnemoStore } from '@/hooks/use-mnemo-store';
 import { useThemeColors } from '@/hooks/use-theme';
 import { DriveSession, PilotError } from '@/packages/sync-core/drive-provider';
 import { onSyncEvent } from '@/lib/sync/events';
-import { prepareRotation, setAutomatic, checkHistory, disconnectPilot, inspectDrive, pausePilot, pilotStatus, phoneFile, previewFile, resolvePilot, syncNow, viewRecoveryCode } from '@/lib/sync/pilot';
+import { scanBrowser, prepareRotation, setAutomatic, checkHistory, disconnectPilot, inspectDrive, pausePilot, pilotStatus, phoneFile, previewFile, resolvePilot, syncNow, viewRecoveryCode } from '@/lib/sync/pilot';
 
 type Setup = Awaited<ReturnType<typeof inspectDrive>>;
 type Preview = Awaited<ReturnType<Setup['prepare']>>;
@@ -150,6 +150,17 @@ export function DrivePilotCard() {
     else setMessage('Drive exchange verified. Your phone is up to date.');
   }
 
+  async function linkBrowser() {
+    const request = await scanBrowser(connect);
+    if (!request) return;
+    Alert.alert('Pair browser · ' + request.number,
+      'Only approve if this number matches the Mnemo tab on your own computer. This browser will be able to read and edit your synced notes.',
+      [{ text: 'Cancel', style: 'cancel' }, { text: 'Approve', onPress: () => run(async () => {
+        await request.approve();
+        setMessage('Approval sent. Check the Mnemo tab for confirmation.');
+      }) }]);
+  }
+
   function reveal() {
     void run(async () => {
       const code = await viewRecoveryCode();
@@ -269,6 +280,7 @@ export function DrivePilotCard() {
           {state.automatic ? 'Turn off auto-sync' : 'Turn on auto-sync'}
         </Button>
         {usage && <Detail>Last sync attempt · {usage.requests} Drive requests · {usage.uploads} upload attempts</Detail>}
+        {!state.paused && !state.locked && <Button variant="tonal" disabled={blocked} onPress={() => run(linkBrowser)}>Pair browser</Button>}
         {!state.paused && <Button disabled={blocked || state.locked} onPress={() => run(transfer)}>Sync now</Button>}
         {!state.locked && !!state.last && !state.pending && !state.dirty && !state.review &&
           <Button variant="quiet" disabled={blocked} onPress={() => run(async () => {
