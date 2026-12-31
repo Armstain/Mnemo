@@ -18,7 +18,13 @@ def install():
         args=['--disable-extensions-except=' + str(root), '--load-extension=' + str(root)])
     worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker')
     assert worker.url == url.replace('index.html', 'capture.js')
-    return ctx, worker
+    # A browser may announce its worker before initializing the extension
+    # bindings. Wait for the installed listener before seeding fake Drive.
+    for _ in range(150):
+        if worker.evaluate("typeof globalThis.pressMenu === 'function' && !!globalThis.chrome?.storage?.session"):
+            return ctx, worker
+        ctx.pages[0].wait_for_timeout(100)
+    raise AssertionError('Background menu listener did not initialize')
 
 def open_view():
     p = ctx.new_page()
@@ -112,5 +118,23 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     review.click('#enter')
     expect(review.locator('#url')).to_have_value('https://example.org/read')
     assert len(files()) == count + 3
+    review.close()
+    page.click('#local')
+    page.fill('#password', password)
+    page.fill('#repeat', password)
+    page.click('#enter')
+    page.click('#trustLabel')
+    page.click('#enableTrust')
+    expect(page.locator('#lock')).to_have_text('Lock & forget')
+    page.close()
+    assert not worker.evaluate('chrome.alarms.getAll()')
+    menu('selection')
+    wait_state('local')
+    page = open_view()
+    expect(page.locator('#threads .meta')).to_contain_text('Device only')
+    expect(page.locator('#threads button')).to_have_count(1)
+    assert len(files()) == count + 3
+    page.click('#lock')
+    expect(page.locator('#enter')).to_have_text('Unlock')
     print(json.dumps(files()))
     ctx.close()
