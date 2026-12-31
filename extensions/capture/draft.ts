@@ -1,7 +1,8 @@
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/ciphers/utils.js';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 
-export type Draft = { parent: string; category: string; title: string; note: string; url: string };
+export type Draft = { parent: string; category: string; title: string; note: string; url: string;
+  edit?: { thread: string; entry: string; texts: Record<string, { from: string; to: string }> } };
 
 // A closed popup must not lose a note, and a locked notebook must not reveal
 // one. Drafts live beside the notebook, sealed under its non-extractable key.

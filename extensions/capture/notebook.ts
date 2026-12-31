@@ -13,6 +13,9 @@ import { Replica, type Checkpoint, type Edit } from '../../packages/sync-core/re
 import { choose } from '../../packages/sync-core/review';
 import { exportTransfer, readTransfer, type Connection } from '../../packages/sync-core/transfer';
 import type { NotebookRecord } from '../../packages/sync-core/notebook';
+import { compacted, crowded } from './compact';
+import * as edits from './edits';
+import { smart } from './smart';
 
 type Mode = 'local' | 'paired';
 type Profile = { device: string; id: string; key: string; connection?: Connection };
@@ -245,19 +248,31 @@ function valid(category: Category) {
 export function capture(input: { category?: Category; parent: string; title: string; note: string; url: string }, now: number) {
   const id = input.parent || randomId();
   const url = cleanLink(input.url);
-  const text = input.note.trim();
-  const title = input.title.trim() || (url ? new URL(url).hostname : text.slice(0, 68));
-  if (!text && !url) throw new PilotError('Write a note or add a link first.');
-  if (title.length > 160 || text.length > 8192) throw new PilotError('Shorten your title or selection.');
+  const said = input.note.trim();
+  if (!said && !url) throw new PilotError('Write a note or add a link first.');
+  if (said.length > 8192) throw new PilotError('Shorten your title or selection.');
+  const read = smart(said, now);
+  const links = [...new Set([url, ...read.links.flatMap(link => {
+    try { return [cleanLink(link)]; } catch { return []; }
+  })])].filter(Boolean).slice(0, 20);
+  // A pasted address on its own is a link, not a note about one.
+  const text = /^\S+$/.test(said) && read.links.length ? '' : read.text;
+  const title = input.title.trim() || read.title || (links[0] ? new URL(links[0]).hostname : said.slice(0, 68));
+  if (title.length > 160) throw new PilotError('Shorten your title or selection.');
   const edits: Edit[] = [];
   if (!input.parent) edits.push({ kind: 'put', record: { version: 1, entity: 'thread', data: {
-    id, title, category: valid(input.category ?? 'general'), tags: [], status: 'active', createdAt: now, updatedAt: now,
+    id, title, category: valid(input.category && input.category !== 'general' ? input.category : read.category ?? 'general'),
+    tags: read.tags, status: 'active', createdAt: now, updatedAt: now, ...(read.nextStep ? { nextStep: read.nextStep } : {}),
   } } });
   const blocks: Extract<NotebookRecord, { entity: 'entry' }>['data']['blocks'] = [];
   if (text) blocks.push({ id: randomId(), kind: 'text', markdown: text });
-  if (url) blocks.push({ id: randomId(), kind: 'link', url });
+  // Keep the page's own title with its link. A thread has a name already.
+  const label = input.title.trim();
+  if (read.items.length) blocks.push({ id: randomId(), kind: 'checklist', items: read.items.map(item => ({ id: randomId(), ...item })) });
+  for (const link of links) blocks.push({ id: randomId(), kind: 'link', url: link,
+    ...(link === url && label && label !== new URL(url).hostname ? { title: label } : {}) });
   edits.push({ kind: 'put', record: { version: 1, entity: 'entry', data: {
-    id: randomId(), threadId: id, createdAt: now, updatedAt: now, source: 'share', blocks,
+    id: randomId(), threadId: id, createdAt: now, updatedAt: now, source: url ? 'share' : 'text', blocks,
   } } });
   return { id, edits };
 }
@@ -268,7 +283,7 @@ export function recentCopy(replica: Replica, edits: Edit[], now: number) {
   const [parent, child] = edits;
   if (parent?.kind !== 'put' || parent.record.entity !== 'thread' ||
       child?.kind !== 'put' || child.record.entity !== 'entry') return;
-  const { title, category } = parent.record.data;
+  const { title, category, tags, nextStep } = parent.record.data;
   const { blocks } = child.record.data;
   const records = replica.recordsWithTitle(title);
   const candidates = new Map<string, number>();
@@ -277,7 +292,7 @@ export function recentCopy(replica: Replica, edits: Edit[], now: number) {
     const t = record.data;
     if (t.category === category && t.status === 'active' &&
         t.createdAt === t.updatedAt && now >= t.createdAt && now - t.createdAt <= 5 * 60_000 &&
-        !t.tags.length && !t.nextStep && !t.whereLeftOff && !t.kind && !t.starred && !t.pinned) {
+        t.tags.join() === tags.join() && t.nextStep === nextStep && !t.whereLeftOff && !t.kind && !t.starred && !t.pinned) {
       candidates.set(t.id, t.createdAt);
     }
   }
@@ -287,11 +302,13 @@ export function recentCopy(replica: Replica, edits: Edit[], now: number) {
     if (record.entity !== 'entry') continue;
     const e = record.data;
     if (!candidates.has(e.threadId)) continue;
-    if (matches.has(e.threadId) || e.source !== 'share' || e.createdAt !== candidates.get(e.threadId) ||
+    if (matches.has(e.threadId) || e.source !== child.record.data.source || e.createdAt !== candidates.get(e.threadId) ||
         e.updatedAt !== e.createdAt || e.nextStep || e.leftOff || e.blocks.length !== blocks.length ||
         !e.blocks.every((b, i) => {
           const other = blocks[i];
           return b.kind === 'text' && other.kind === 'text' && b.markdown === other.markdown ||
+            b.kind === 'checklist' && other.kind === 'checklist' && b.items.length === other.items.length &&
+              b.items.every((row, n) => row.text === other.items[n].text && row.checked === other.items[n].checked) ||
             b.kind === 'link' && other.kind === 'link' && b.url === other.url && b.title === other.title;
         })) {
       candidates.delete(e.threadId);
@@ -307,17 +324,31 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
   const journal = captureJournal(slot, vault, device);
   let current = await journal.read();
   if (!current) throw new PilotError('Missing encrypted data. Keep this profile and check your backup.');
-  const replica = await Replica.open(vault, device, {
+  const full = () => new PilotError('This notebook is full. ' +
+    (connection ? 'Your notes are safe, but new changes cannot be saved.' : 'Delete notes you no longer need, then try again.'));
+  const open = () => Replica.open(vault, device, {
     async read() { return current; },
     async replace(expected, next) {
       if (!fitsHistory(next.packets)) {
-        throw new PilotError('Lab history is full. Keep this profile and its notes.');
+        throw full();
       }
       try { await journal.replace(expected, next); }
       catch { throw new PilotError('Couldn’t commit. Keep your text, check free space and reopen if another window saved.'); }
       current = next;
     },
   });
+  let replica = await open();
+  // One encrypted, all-or-nothing step. Near its limit, a browser-only
+  // notebook is rewritten as its current notes in that same step.
+  async function commit(changes: Edit[], expected?: ReturnType<Replica['view']>['vector']) {
+    if (connection || !crowded(current!)) return replica.save(changes, Date.now(), expected);
+    const next = await compacted(vault, current!, replica, changes);
+    if (!fitsHistory(next.packets)) throw full();
+    try { await journal.rewrite(current!.revision, next); }
+    catch { throw new PilotError('Couldn’t commit. Keep your text, check free space and reopen if another window saved.'); }
+    current = next;
+    replica = await open();
+  }
   const fresh = async () => {
     // Another popup can save while a sync tab stays unlocked. Avoid
     // a false success on a no-op pull, which performs no CAS write.
@@ -367,14 +398,15 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
       if (records.some(r => seen.has(r.entity + '/' + r.data.id))) throw new PilotError('Already copied or removed here. Nothing changed.');
       await replica.save(records.map(record => ({ kind: 'put', record })));
     },
-    async categorize(id: string, category: Category) {
+    // Every change below is one encrypted, all-or-nothing step. Returns
+    // whether anything was different.
+    async change(make: (from: typeof edits, view: ReturnType<Replica['view']>, now: number) => Edit[]) {
       await fresh();
-      const thread = replica.view().records.find(record => record.entity === 'thread' && record.data.id === id);
-      if (thread?.entity !== 'thread') throw new PilotError('Open this thread again.');
-      if (thread.data.category === category) return;
-      thread.data.category = valid(category);
-      thread.data.updatedAt = Date.now();
-      await replica.save([{ kind: 'put', record: thread }]);
+      const view = replica.view();
+      const next = make(edits, view, Date.now());
+      if (!next.length) return false;
+      await commit(next, view.vector);
+      return true;
     },
     async save(input: Parameters<typeof capture>[0] & { copyOf?: string }) {
       const now = Date.now();
@@ -387,7 +419,7 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
         }
       }
       if (replica.recordCount + edits.length > MAX_RECORDS) throw new PilotError('Notebook full. Back up your notes.');
-      await replica.save(edits);
+      await commit(edits);
       return { selected: id };
     },
     async sync(session: DriveSession) {

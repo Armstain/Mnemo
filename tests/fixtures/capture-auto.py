@@ -50,6 +50,7 @@ def files():
 
 def forget(page):
     expect(page.locator('#lock')).to_be_hidden()
+    page.click('#more')
     page.click('#remembered summary')
     page.click('#forget')
     expect(page.locator('#forgetText')).to_contain_text('browser passphrase')
@@ -71,8 +72,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     page.fill('#password', password)
     page.fill('#repeat', password)
     page.click('#enter')
-    expect(page.locator('#threads button')).to_have_count(1)
+    expect(page.locator('#threads .name')).to_have_count(1)
     assert not worker.evaluate("chrome.alarms.getAll()")
+    page.click('#more')
     page.click('#trustLabel')
     page.click('#enableTrust')
     expect(page.locator('#status')).to_contain_text('Syncing automatically')
@@ -149,6 +151,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     page.fill('#password', password)
     page.fill('#repeat', password)
     page.click('#enter')
+    page.click('#more')
     page.click('#trustLabel')
     page.click('#enableTrust')
     expect(page.locator('#remembered')).to_be_visible()
@@ -157,8 +160,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     menu('selection')
     wait_state('local')
     page = open_view()
-    expect(page.locator('#summary')).to_have_text('Only in this browser')
-    expect(page.locator('#threads button')).to_have_count(1)
+    expect(page.locator('#summary')).to_be_hidden()
+    expect(page.locator('#threads .name')).to_have_count(1)
     assert len(files()) == count + 3
     forget(page)
     print(json.dumps(files()))

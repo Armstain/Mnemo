@@ -21,7 +21,7 @@ const extension = api.browser ?? api.chrome;
 export const driveReady = !!(__CAPTURE_CLIENT__ && extension?.identity?.launchWebAuthFlow);
 export const canRead = !!extension?.tabs && !!extension?.scripting;
 
-export function openSync(section: 'sync' | 'restore' = 'sync') {
+export function openSync(section: 'sync' | 'restore' | 'app' = 'sync') {
   if (!extension) throw Error();
   return extension.tabs.create({ url: extension.runtime.getURL('index.html') + '#' + section });
 }

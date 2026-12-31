@@ -80,11 +80,12 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
         }""")
         for number in range(100):
             # Older builds kept the thread selected. Compare the same appends.
-            if number and page.locator("#again").count():
-                page.click("#again")
+            for selector in ("#threads .add", "#again"):
+                if number and page.locator(selector).count():
+                    page.click(selector)
+                    break
             page.fill("#note", "বই পড়ি · test note " + str(number))
-            page.press("#note", "Tab")
-            page.press("#url", "Enter")
+            page.click("#save")
             expect(page.locator("#note")).to_have_value("")
         times = page.evaluate('window.sampleDurations()')
         stages = page.evaluate('window.captureStages()')
@@ -92,7 +93,7 @@ with TemporaryDirectory() as folder, sync_playwright() as runner:
         print(json.dumps({"writtenBytes": sum(s["written"] for s in stages),
                           "lastTenMedian": {k: round(median(s[k] for s in stages[-10:]), 2)
                                             for k in ['prepare', 'commit', 'render', 'written']}}), flush=True)
-        expect(page.locator("#threads button")).to_have_count(1)
+        expect(page.locator("#threads button:not(.add)")).to_have_count(1)
         expect(page.locator("#status")).to_have_text("Saved in this browser.")
         full = heap()
         busy = metrics()["TaskDuration"]

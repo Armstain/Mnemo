@@ -54,7 +54,7 @@ def drafts(ctx, page):
     expect(page.locator('#note')).to_be_focused()
     page.select_option('#category', 'study')
     page.fill('#title', 'Half a title')
-    page.keyboard.press('Shift+Tab')
+    page.keyboard.press('Tab')
     page.keyboard.type(note)
     # Close at once. Even the last keystroke must already be committed.
     page.close()
@@ -98,18 +98,19 @@ def threads(page):
     expect(page.locator('#titleRow')).to_be_visible()
     page.keyboard.type('Nothing to do with the first note')
     page.click('#save')
-    expect(page.locator('#threads button')).to_have_count(2)
-    expect(page.locator('#again')).to_contain_text('Nothing to do with')
-    page.click('#again')
+    expect(page.locator('#threads .name')).to_have_count(2)
+    expect(page.locator('#threads .name').first).to_contain_text('Nothing to do with')
+    page.locator('#threads .add').first.click()
     expect(page.locator('#note')).to_be_focused()
     page.keyboard.type('A real follow-up')
     page.click('#save')
     expect(page.locator('#status')).to_have_text('Saved in this browser.')
     expect(page.locator('#note')).to_have_value('')
-    expect(page.locator('#threads button')).to_have_count(2)
+    expect(page.locator('#threads .name')).to_have_count(2)
 
 
 def remembered(ctx, page):
+    page.click('#more')
     page.click('#trustLabel')
     page.click('#enableTrust')
     expect(page.locator('#lock')).to_be_hidden()
@@ -119,6 +120,7 @@ def remembered(ctx, page):
     page.goto(origin)
     expect(page.locator('#note')).to_have_value(note)
     expect(page.locator('#note')).to_be_focused()
+    page.click('#more')
     page.click('#remembered summary')
     page.click('#forget')
     expect(page.locator('#forgetText')).to_contain_text('browser passphrase')
@@ -129,6 +131,7 @@ def remembered(ctx, page):
     expect(page.locator('#note')).to_have_value(note)
     # Switching notebooks forgets this browser as well, so it asks too.
     page.click('#browse')
+    page.click('#more')
     page.click('#switch')
     expect(page.locator('#forgetNo')).to_be_focused()
     page.click('#forgetYes')

@@ -31,7 +31,8 @@ def route(handler):
     if url.scheme == 'chrome-extension':
         handler.continue_()
         return
-    if url.hostname == "localhost" and url.path in ("/index.html", "/capture.css", "/capture.js", "/qr.js", "/icon-48.png", "/logo-dark.png"):
+    if url.hostname == "localhost" and url.path in ("/index.html", "/capture.css", "/capture.js", "/qr.js", "/icon-48.png", "/logo-dark.png",
+                                                             "/literata.woff2", "/literata-italic.woff2", "/instrument.woff2", "/instrument-bold.woff2"):
         handler.fulfill(path=root / url.path[1:])
         return
     if url.hostname == "localhost" and url.path == "/favicon.ico":
@@ -144,6 +145,7 @@ def uploaded(tab, count):
 def quick_saves():
     global failure
     granted = page.evaluate("window.grants")
+    page.click("#more")
     expect(page.locator("#quickToggle")).to_be_visible()
     popup = ctx.new_page()
     popup.goto(origin)
@@ -184,7 +186,7 @@ def quick_saves():
     expect(page.locator("#status")).to_contain_text("Drive access is unavailable")
     expect(page.locator("#summary")).to_have_text("1 change waiting")
     expect(page.locator("#threads .meta")).to_contain_text("Waiting to sync")
-    expect(page.locator("#threads button")).to_have_text("Private course")
+    expect(page.locator("#threads .name")).to_have_text("Private course")
     assert len(attempts) == 1 and page.evaluate("window.grants") == grants
     failure = None
     page.click("#transfer")
@@ -208,6 +210,7 @@ def quick_saves():
         owner.goto(origin + "#sync")
         owner.fill("#password", profile_pass)
         owner.click("#enter")
+        owner.click("#more")
         owner.click("#quickToggle")
         expect(owner.locator("#quickToggle")).to_have_attribute("aria-pressed", "true")
         popup = ctx.new_page()
@@ -254,28 +257,29 @@ def quick_saves():
     device.fill("#title", "Lab device thread")
     device.fill("#note", "Keep this original")
     device.click("#save")
-    expect(device.locator("#summary")).to_have_text("Only in this browser")
+    expect(device.locator("#summary")).to_be_hidden()
     owner = ctx.new_page()
     owner.goto(origin + "#sync")
     owner.fill("#password", profile_pass)
     owner.click("#enter")
-    expect(owner.locator("#threads button")).to_have_count(1)
+    expect(owner.locator("#threads .name")).to_have_count(1)
     for attempt in range(2):
+        owner.click("#more")
         owner.click("#bring summary")
         owner.fill("#localPass", profile_pass)
         owner.press("#localPass", "Enter")
         expect(owner.locator("#source option")).to_contain_text("Health")
-        expect(owner.locator("#threads button")).to_have_count(1 + attempt)
+        expect(owner.locator("#threads .name")).to_have_count(1 + attempt)
         owner.click("#copy")
-        expect(owner.locator("#threads button")).to_have_count(2)
+        expect(owner.locator("#threads .name")).to_have_count(2)
         if attempt:
             expect(owner.locator("#status")).to_contain_text("Already copied")
-    expect(device.locator("#summary")).to_have_text("Only in this browser")
+    expect(device.locator("#summary")).to_be_hidden()
     expect(owner.locator("#summary")).to_have_text("1 change waiting")
     owner.select_option("#filterPlace", "waiting")
-    expect(owner.locator("#threads button")).to_have_text(["Lab device thread"])
+    expect(owner.locator("#threads .name")).to_have_text(["Lab device thread"])
     owner.select_option("#filterPlace", "drive")
-    expect(owner.locator("#threads button")).to_have_text(["Private course"])
+    expect(owner.locator("#threads .name")).to_have_text(["Private course"])
     assert len(requests) == count
     owner.close()
     device.close()
@@ -313,7 +317,7 @@ def recover_offline_append():
     expect(tab.locator("#summary")).to_have_text("1 change waiting")
     tab.click("#transfer")
     expect(tab.locator("#status")).to_contain_text("Synced just now")
-    expect(tab.locator("#threads button")).to_have_count(0)
+    expect(tab.locator("#threads .name")).to_have_count(0)
     expect(tab.locator("#choices article")).to_have_count(1)
     expect(tab.locator("#choices")).to_contain_text("Recovered change")
     expect(tab.locator("#choices")).to_contain_text(note)
@@ -340,8 +344,8 @@ def recover_offline_append():
         uploaded(tab, sent + 1)
         expect(tab.locator("#summary")).to_have_text("Synced")
         expect(tab.locator("#reviews")).to_be_hidden()
-        expect(tab.locator("#threads button")).to_have_text(["Recovered note"])
-        tab.click("#threads button")
+        expect(tab.locator("#threads .name")).to_have_text(["Recovered note"])
+        tab.click("#threads .name")
         expect(tab.locator("#reader")).to_contain_text(note)
     assert len(attempts) == 2
     assert all(note not in body for _, body in attempts)
@@ -374,7 +378,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
     page.click("#enter")
     page.click("#transfer")
     expect(page.locator("#status")).to_contain_text("Synced just now")
-    expect(page.locator("#threads button")).to_have_count(1)
+    expect(page.locator("#threads .name")).to_have_count(1)
     if quick:
         quick_saves()
         ctx.close()

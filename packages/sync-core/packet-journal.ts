@@ -11,11 +11,25 @@ import type { Checkpoint, Journal } from './replica';
 // A distinct device context prevents an older reader mistaking the index
 // for a complete notebook. Export still writes the portable v1 checkpoint.
 export function packetJournal(slot: IndexedSlot, vault: Vault, device: string,
-  prefix: 'capture' | 'phone', random?: Random): Journal {
+  prefix: 'capture' | 'phone', random?: Random): Journal & { rewrite: Journal['replace'] } {
   const indexDevice = prefix + '/index/v2/' + device;
   let persisted: Packet[] = [];
   let digests: Packet[] = [];
   let revision = 0;
+  async function write(expected: number, next: Checkpoint, keep: number) {
+    const added = next.packets.slice(keep);
+    const index = digests.slice(0, keep).concat(added.map(p => ({ id: p.id, bytes: sha256(p.bytes) })));
+    const journal = encryptedJournal({
+      async load() { throw Error('Write-only index'); },
+      swap: (prior, head) => slot.append(prior, head, {
+        start: keep, bodies: added.map(p => p.bytes), ...(keep || !persisted.length ? {} : { fresh: true }),
+      }),
+    }, vault, indexDevice, random);
+    await journal.replace(expected, { ...next, device: indexDevice, packets: index });
+    revision = next.revision;
+    persisted = next.packets;
+    digests = index;
+  }
   return {
     async read() {
       const { head, bodies } = await slot.snapshot();
@@ -52,18 +66,15 @@ export function packetJournal(slot: IndexedSlot, vault: Vault, device: string,
       }
       // The first edit of a v1 notebook migrates its entire history in this
       // transaction. Future commits write only new bodies and the small index.
-      const added = next.packets.slice(persisted.length);
-      const index = digests.concat(added.map(p => ({ id: p.id, bytes: sha256(p.bytes) })));
-      const journal = encryptedJournal({
-        async load() { throw Error('Write-only index'); },
-        swap: (prior, head) => slot.append(prior, head, {
-          start: persisted.length, bodies: added.map(p => p.bytes),
-        }),
-      }, vault, indexDevice, random);
-      await journal.replace(expected, { ...next, device: indexDevice, packets: index });
-      revision = next.revision;
-      persisted = next.packets;
-      digests = index;
+      await write(expected, next, persisted.length);
+    },
+    // Swaps the whole history for a shorter one, all or nothing. Only for a
+    // notebook with no other device: peers still need the operations dropped here.
+    async rewrite(expected, next) {
+      if (expected !== revision || next.device !== device || !next.packets.length || !fitsHistory(next.packets)) {
+        throw Error('Invalid journal rewrite');
+      }
+      await write(expected, next, 0);
     },
   };
 }

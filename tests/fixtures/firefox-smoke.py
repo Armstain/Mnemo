@@ -57,11 +57,11 @@ with webdriver.Firefox(service=service, options=options) as driver:
                                 input=buffer.getvalue(), capture_output=True, check=True, timeout=15)
         return ' '.join(result.stdout.decode().lower().split())
 
-    def verify(*labels):
+    def verify(*labels, everything=False):
         for _ in range(3):
             time.sleep(1)
             visible = screen()
-            if any(label in visible for label in labels):
+            if (all if everything else any)(label in visible for label in labels):
                 return
         raise AssertionError((labels, visible[:900]))
 
@@ -78,12 +78,12 @@ with webdriver.Firefox(service=service, options=options) as driver:
     type_text('TemporaryLabWords42')
     key('Return')
     verify('new thread', 'category')
-    # The note is focused. Title, link, thread, category and Save follow it.
+    # The note is focused. Thread, category and Save follow it.
     type_text('Study article')
-    key('Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Return')
-    # Text recognition can miss the message, which is light on dark. The offer
-    # to continue the thread also appears only once the note is saved.
-    verify('saved in this browser', 'add another note to')
+    key('Tab', 'Tab', 'Tab', 'Return')
+    # The empty note's own question returns, and the thread is listed, only
+    # once the note is saved.
+    verify('want to remember', 'study article', everything=True)
     key('ctrl+r')
     verify('unlock your notebook', 'browser passphrase')
     type_text('TemporaryLabWords42')

@@ -2,7 +2,7 @@ import { MAX_HISTORY_PACKETS } from './limits';
 import type { StorageSlot, Stored } from './checkpoint';
 
 type Head = Stored & { layout?: 'indexed' };
-type Append = { start: number; bodies: Uint8Array[] };
+type Append = { start: number; bodies: Uint8Array[]; fresh?: boolean };
 type Edit = { expected: number; next: Head; append?: Append };
 
 export interface IndexedSlot extends StorageSlot {
@@ -34,7 +34,9 @@ export async function indexedDBSlot(name: string): Promise<IndexedSlot> {
         try {
           if ((request.result?.revision ?? 0) !== edit.expected) throw Error('Stale journal writer');
           if (edit.append) {
-            const { start, bodies } = edit.append;
+            const { start, bodies, fresh } = edit.append;
+            // A rewrite drops the old bodies in the transaction that adds the new ones.
+            if (fresh) store.delete(IDBKeyRange.bound([name, 0], [name, MAX_HISTORY_PACKETS]));
             for (let i = 0; i < bodies.length; i++) store.add(bodies[i], [name, start + i]);
           }
           store.put(edit.next, name);

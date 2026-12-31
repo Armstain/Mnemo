@@ -14,13 +14,66 @@
 <source media="(prefers-color-scheme: dark)" srcset="logo-dark.png">
 <img width="24" height="24" src="icon-48.png" alt="">
 </picture>
-<b>Mnemo</b><small>BETA</small>
+<b>Mnemo</b>
 <span id="summary" role="status" hidden></span>
 <button id="transfer" hidden>Sync now</button>
-<button class="text" id="lock" hidden>Lock</button></header>
+<button class="text" id="lock" hidden>Lock</button>
+<button id="more" class="round" aria-label="Menu" aria-expanded="false" aria-controls="menu" hidden><svg class="icon" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+<div id="menu" hidden>
+<button id="full" class="line" hidden>Open full page</button>
+<div id="options">
+<details id="trustPanel" hidden>
+<summary id="trustLabel"></summary>
+<p id="trustInfo"></p>
+<button type="button" id="enableTrust"></button>
+</details>
+<details id="remembered" hidden>
+<summary>This browser is remembered</summary>
+<p>Anyone using this profile can open this notebook and save to it.</p>
+<button type="button" id="forget" class="always">Lock &amp; forget this browser</button>
+<div id="forgetAsk" role="group" aria-labelledby="forgetText" hidden>
+<p id="forgetText"></p>
+<button type="button" id="forgetNo" class="always">Keep it remembered</button>
+<button type="button" id="forgetYes" class="always">Forget this browser</button>
+</div>
+</details>
+<details id="backup" hidden>
+<summary>Back up this notebook</summary>
+<p>Keep a copy of your local notebook. Restore it in an empty browser profile with this browser passphrase.</p>
+<button id="exportBackup">Download encrypted backup</button>
+</details>
+<button class="text" id="switch" hidden></button>
+</div>
+<div id="tools" hidden>
+<div id="quickPanel" hidden>
+<button id="quickToggle" aria-pressed="false" aria-describedby="quickHelp">Turn on Quick capture</button>
+<p id="quickHelp"></p>
+</div>
+<details id="bring" hidden>
+<summary>Copy a thread from this browser</summary>
+<p>Unlock your separate browser-only notebook to choose one thread. The original stays there.</p>
+<form id="fromDevice" autocomplete="off">
+<label>Browser-only notebook passphrase<input type="password" id="localPass" autocomplete="off" maxlength="256" required></label>
+<button>Choose thread</button>
+</form>
+<div id="previewCopy" hidden>
+<label>Thread to copy<select id="source"></select></label>
+<p id="target"></p>
+<button id="copy">Copy to phone sync</button>
+</div>
+</details>
+<details id="files" hidden><summary>Sync with a file instead</summary>
+<p>Add a phone file to get the latest notes and confirm what your phone received.</p>
+<label>Phone file<input type="file" id="receive" accept=".json,application/json"></label>
+<button id="send" hidden>Download browser file</button>
+<p id="return" hidden>Import this file on Android, sync to Drive, then bring a fresh phone file back here.</p>
+</details>
+</div>
+</div>
+</header>
 <section id="welcome" hidden>
-<h1>Bring your notes here</h1>
-<p>Scan a QR with Mnemo on Android to sync notes, links and categories. No browser passphrase needed.</p>
+<h1>Notes and links, kept close</h1>
+<p>Save a thought or the page you’re on, and find it again later. Everything stays encrypted in this browser. If you use Mnemo on Android, you can sync with it.</p>
 </section>
 <nav aria-label="Notebook" hidden id="modes">
 <button id="local" aria-pressed="true">This browser</button>
@@ -74,103 +127,62 @@
 </div>
 </section>
 <section id="desk" hidden>
-<nav id="views" aria-label="Workspace" hidden>
-<button id="write" aria-pressed="true">Capture</button>
-<button id="browse" aria-pressed="false">Library</button>
-</nav>
 <div class="row" id="lead" hidden><h1 id="deskTitle"></h1><button id="showLibrary" hidden>Library</button></div>
 <div id="notice" hidden><p id="noticeText"></p><button id="noticeGo">Open sync</button></div>
 <section id="reviews" hidden><h2>Changes to review</h2><div id="choices"></div></section>
 <div id="panes">
-<div id="main">
 <form id="capture" autocomplete="off" hidden>
-<div id="paper">
-<label class="bare"><textarea aria-label="Note or quote" id="note" dir="auto" maxlength="8192" rows="4" placeholder="What do you want to remember?"></textarea></label>
-<label id="titleRow" class="bare"><input aria-label="Title" id="title" dir="auto" maxlength="160" placeholder="Title (optional)"></label>
-<div id="linkRow"><label class="bare"><input type="url" aria-label="Link" id="url" placeholder="Paste a link (optional)" maxlength="4096" spellcheck="false"></label>
-<button type="button" id="dropPage" class="text" aria-label="Remove link" hidden>Remove</button></div>
+<div id="linkCard" class="card" hidden>
+<span id="thumb" class="thumb" aria-hidden="true"></span>
+<div id="linkText"><input type="url" aria-label="Link" id="url" placeholder="Paste a link" maxlength="4096" spellcheck="false"></div>
+<button type="button" id="dropPage" class="round" aria-label="Remove link"><svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
-<div id="grab" hidden>
-<button type="button" id="quote">Use selected text</button><button type="button" id="link">Add this page</button>
+<div id="sheet" class="card">
+<div id="titleRow"><input aria-label="Title" id="title" dir="auto" maxlength="160" placeholder="Title"></div>
+<textarea aria-label="Note" id="note" dir="auto" maxlength="8192" rows="4" placeholder="What do you want to remember?"></textarea>
+<div class="row bar">
+<select id="thread" class="pill" aria-label="Save to"></select>
+<span id="categoryRow"><select id="category" class="pill" aria-label="Category"></select></span>
+<button class="go" id="save">Save</button>
 </div>
-<div class="fields">
-<label>Save to<select id="thread"></select></label>
-<label id="categoryRow">Category<select id="category"></select></label>
 </div>
-<button class="primary" id="save">Save</button>
+<div class="row chips">
+<button type="button" id="link" class="chip" hidden>Add this page</button>
+<button type="button" id="addLink" class="chip">Add a link</button>
+<button type="button" id="quote" class="chip" hidden>Add selection</button>
+</div>
 <button id="saveCopy" type="submit" hidden>Save another copy</button>
 <button type="button" id="again" class="text" hidden></button>
 </form>
 <section id="recent" hidden>
 <div id="filters" hidden>
 <input type="search" id="search" autocomplete="off" spellcheck="false" aria-label="Search notes and links" placeholder="Search notes and links">
-<div class="fields">
-<select id="filterCategory" aria-label="Filter by category"></select>
-<select id="filterPlace" aria-label="Filter by sync status"></select>
+<div class="row chips">
+<button type="button" id="allNotes" class="chip" aria-pressed="true">All</button>
+<button type="button" id="onlyLinks" class="chip" aria-pressed="false">Links</button>
+<select id="filterCategory" class="pill" aria-label="Filter by category"></select>
+<select id="filterPlace" class="pill" aria-label="Filter by sync status"></select>
 </div>
 </div>
-<h2 id="listTitle">Recent</h2>
+<div class="row between"><h2 id="listTitle" class="eyebrow">Recent</h2><button id="browse" class="text">Library</button></div>
 <div id="threads"></div>
 <p id="empty" hidden></p>
+<button id="write" class="composer"><span>Save a note or link…</span><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </section>
-</div>
-<div id="side">
 <article id="reader" aria-labelledby="readerTitle" hidden>
-<div class="row"><button id="back">Back</button><button id="append">Add a note</button></div>
+<div class="row between"><button id="back" class="round" aria-label="Back"><svg class="icon" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button id="edit" class="text">Edit</button></div>
+<div id="readerHead" class="row"></div>
 <h2 id="readerTitle" dir="auto" tabindex="-1"></h2>
-<label id="moveRow">Category<select id="move"></select></label>
-<div id="readerBody"></div>
-</article>
-<p id="hint" hidden>Choose a thread to read it here.</p>
-<div id="tools" hidden>
-<div id="quickPanel" hidden>
-<button id="quickToggle" aria-pressed="false" aria-describedby="quickHelp">Turn on Quick capture</button>
-<p id="quickHelp"></p>
-</div>
-<details id="bring" hidden>
-<summary>Copy a thread from this browser</summary>
-<p>Unlock your separate browser-only notebook to choose one thread. The original stays there.</p>
-<form id="fromDevice" autocomplete="off">
-<label>Browser-only notebook passphrase<input type="password" id="localPass" autocomplete="off" maxlength="256" required></label>
-<button>Choose thread</button>
+<form id="threadForm" class="card" autocomplete="off" hidden>
+<label>Title<input id="threadTitle" dir="auto" required></label>
+<label>Next step<input id="threadStep" dir="auto" placeholder="Optional"></label>
+<label>Category<select id="move"></select></label>
+<div class="row"><button class="primary">Save changes</button><button type="button" id="cancelThread">Cancel</button></div>
+<button type="button" id="deleteThread" class="text danger">Delete thread</button>
 </form>
-<div id="previewCopy" hidden>
-<label>Thread to copy<select id="source"></select></label>
-<p id="target"></p>
-<button id="copy">Copy to phone sync</button>
-</div>
-</details>
-<details id="files" hidden><summary>Sync with a file instead</summary>
-<p>Add a phone file to get the latest notes and confirm what your phone received.</p>
-<label>Phone file<input type="file" id="receive" accept=".json,application/json"></label>
-<button id="send" hidden>Download browser file</button>
-<p id="return" hidden>Import this file on Android, sync to Drive, then bring a fresh phone file back here.</p>
-</details>
-</div>
-<div id="options">
-<details id="trustPanel" hidden>
-<summary id="trustLabel"></summary>
-<p id="trustInfo"></p>
-<button type="button" id="enableTrust"></button>
-</details>
-<details id="remembered" hidden>
-<summary>This browser is remembered</summary>
-<p>Anyone using this profile can open this notebook and save to it.</p>
-<button type="button" id="forget" class="always">Lock &amp; forget this browser</button>
-<div id="forgetAsk" role="group" aria-labelledby="forgetText" hidden>
-<p id="forgetText"></p>
-<button type="button" id="forgetNo" class="always">Keep it remembered</button>
-<button type="button" id="forgetYes" class="always">Forget this browser</button>
-</div>
-</details>
-<details id="backup" hidden>
-<summary>Back up this notebook</summary>
-<p>Keep a copy of your local notebook. Restore it in an empty browser profile with this browser passphrase.</p>
-<button id="exportBackup">Download encrypted backup</button>
-</details>
-<button class="text" id="switch" hidden></button>
-</div>
-</div>
+<div id="readerBody"></div>
+<button id="append" class="composer"><span>Add to this thread…</span><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+</article>
 </div>
 </section>
 <p id="status" tabindex="-1" role="status" aria-atomic="true" aria-live="polite">Opening notebook…</p>

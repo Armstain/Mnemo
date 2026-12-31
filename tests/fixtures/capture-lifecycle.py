@@ -41,7 +41,7 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
         page.fill('#note', 'Offline note')
         page.click('#save')
         expect(page.locator('#status')).to_have_text('Saved in this browser.')
-        page.click('#threads button')
+        page.click('#threads .name')
         expect(page.locator('#reader')).to_contain_text('Offline note')
         page.clock.fast_forward(121000)
         expect(page.locator('#enter')).to_have_text('Unlock')
@@ -51,32 +51,34 @@ with sync_playwright() as runner, TemporaryDirectory() as profile, TemporaryDire
         page = ctx.new_page()
         page.goto(origin)
         unlock(page)
-        page.click('#threads button')
+        page.click('#threads .name')
         expect(page.locator('#reader')).to_contain_text('Offline note')
         expect(page.locator('#thread')).to_have_value('')
         page.click('#append')
         for number in range(100):
             if number == 15:
                 with page.expect_download() as download:
+                    page.click('#more')
                     page.click('#backup summary')
                     page.click('#exportBackup')
                 small = download.value.path().read_bytes()
                 page.click('#backup summary')
+                page.click('#more')
             marker = 'Saved passage ' + str(number) + ' · '
             note = marker + 'ব' * 8100
             page.fill('#note', note)
-            page.press('#note', 'Tab')
-            page.press('#url', 'Enter')
+            page.press('#note', 'Control+Enter')
             expect(page.locator('#status')).to_have_text(
-                re.compile('Saved in this browser|Lab history is full'))
+                re.compile('Saved in this browser|This notebook is full'))
             if 'full' in page.locator('#status').inner_text():
                 assert page.input_value('#note') == note
                 break
-            page.click('#again')
+            page.locator('#threads .add').first.click()
         else:
             raise AssertionError('Expected the encrypted history limit to stop the write')
         assert number > 60
         with page.expect_download() as download:
+            page.click('#more')
             page.click('#backup summary')
             page.click('#exportBackup')
         backup = download.value.path().read_bytes()

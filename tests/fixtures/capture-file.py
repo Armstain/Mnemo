@@ -19,19 +19,21 @@ def full_tab(page, target):
     """The list stays on the left while a note is open on the right."""
     size = page.viewport_size
     page.set_viewport_size({'width': 1200, 'height': 800})
-    row = page.locator('#threads button')
+    row = page.locator('#threads .name')
     row.click()
     expect(page.locator('#readerTitle')).to_have_text('Private course')
     expect(row).to_be_visible()
     expect(row).to_have_attribute('aria-current', 'true')
-    left, right = page.locator('#main').bounding_box(), page.locator('#reader').bounding_box()
+    left, right = page.locator('#recent').bounding_box(), page.locator('#reader').bounding_box()
     assert left['x'] + left['width'] <= right['x'] and abs(left['y'] - right['y']) < 40, (left, right)
     # Whether notes are synced, and the way to sync them, never go away.
-    for view in ('#write', '#browse'):
-        page.click(view)
+    for view in ('#reader', '#capture'):
+        expect(page.locator(view)).to_be_visible()
         expect(page.locator('#summary')).to_be_visible()
         if target not in ('firefox', 'safari'):  # These builds sync by file.
             expect(page.locator('#transfer')).to_be_visible()
+        if view == '#reader':
+            page.click('#write')
     for width in (1200, 700, 320):
         page.set_viewport_size({'width': width, 'height': 700})
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
@@ -56,13 +58,14 @@ def exercise(page, url, target):
         page.once('dialog', lambda dialog: dialog.accept())
         page.locator('#choices div').filter(has_text=payload['resolve']).locator('xpath=following-sibling::button[1]').click()
         expect(page.locator('#reviews')).to_be_hidden()
-        expect(page.locator('#threads button')).to_have_text(payload['resolve'])
+        expect(page.locator('#threads .name')).to_have_text(payload['resolve'])
         expect(page.locator('#summary')).to_have_text('1 change waiting')
         with page.expect_download() as response:
+            page.click('#more')
             page.click('#send')
         replies[target] = response.value.path().read_text()
         return
-    expect(page.locator('#threads button')).to_have_text('Private course')
+    expect(page.locator('#threads .name')).to_have_text('Private course')
     full_tab(page, target)
     page.goto(url + '?capture')
     page.fill('#password', password)
@@ -79,6 +82,7 @@ def exercise(page, url, target):
     expect(page.locator('#status')).to_contain_text('Phone file added')
     expect(page.locator('#summary')).to_have_text('1 change waiting')
     with page.expect_download() as response:
+        page.click('#more')
         page.click('#send')
     result = response.value.path().read_text()
     assert 'বই পড়ি' not in result and password not in result and payload['code'] not in result
@@ -107,7 +111,8 @@ with sync_playwright() as runner:
 
                 def serve(route):
                     url = urlsplit(route.request.url)
-                    if url.hostname == 'localhost' and url.path in ('/index.html', '/capture.css', '/capture.js', '/icon-48.png', '/logo-dark.png'):
+                    if url.hostname == 'localhost' and url.path in ('/index.html', '/capture.css', '/capture.js', '/icon-48.png', '/logo-dark.png',
+                                                                       '/literata.woff2', '/literata-italic.woff2', '/instrument.woff2', '/instrument-bold.woff2'):
                         route.fulfill(path=root / target / url.path[1:])
                     elif url.path == '/favicon.ico':
                         route.fulfill(status=204)

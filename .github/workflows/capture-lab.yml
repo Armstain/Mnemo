@@ -23,7 +23,7 @@ jobs:
           for browser in chromium firefox; do
             (cd "dist/capture/$browser" && zip -qr "../../mnemo-$browser.zip" .)
             du -b "dist/mnemo-$browser.zip"
-            test "$(stat -c%s "dist/mnemo-$browser.zip")" -lt 73728
+            test "$(stat -c%s "dist/mnemo-$browser.zip")" -lt 163840
           done
       - name: Install disposable browser test runners
         run: |
@@ -41,6 +41,8 @@ jobs:
         run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-draft.py
       - name: Prefill the page, read formatted notes safely and check the full tab
         run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-look.py
+      - name: Use the notebook on its own, with editing, deleting, checklists and 600 changes
+        run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-edit.py
       - name: Verify toolbar popup size and phone pairing controls
         run: BRAVE="$(command -v brave-browser)" python3 tests/fixtures/capture-popup.py
       - name: Pair the built popup with the Android SQLite adapter using synthetic Drive responses

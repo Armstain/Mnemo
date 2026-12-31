@@ -32,10 +32,11 @@ The local notebook is independent of the paired notebook. It is never uploaded a
 ## Resource and privacy limits
 
 - No persistent background process, service worker, alarms, polling, content scripts, remote fonts, analytics or external JavaScript. A toolbar action opens a short-lived document. Page selection uses the active-tab and scripting permissions on demand.
-- The popup uses plain HTML, CSS and bundled JavaScript. CI caps each ZIP at 64 KiB and the uncompressed script at 150,000 bytes. These are package budgets, not measurements of browser memory or battery consumption.
+- The popup uses plain HTML, CSS and bundled JavaScript. CI caps each ZIP at 160 KiB and the uncompressed script at 210,000 bytes. About 50 KB of each ZIP is Latin subsets of the app's own typefaces, made by `scripts/subset-capture-fonts.sh`, and about 20 KB is the phone's offline note reader. These are package budgets, not measurements of browser memory or battery consumption.
 - Local saves use IndexedDB, authenticated encrypted checkpoints and conditional writes. A random salt and PBKDF2-SHA256 with 600,000 iterations derive a non-extractable AES-GCM key to protect the browser profile. Only an unlocked page holds usable notebook keys. The pairing code and bearer tokens are never written to disk by the extension.
 - Network transfers are explicit. The browser requests only hidden Drive app data and checks account, vault header and previously confirmed IDs. It skips file bodies whose Drive SHA-256 metadata matches authenticated local ciphertext. Absent metadata requires readback. A mismatch or missing file stops the exchange. Metadata scans and header checks still consume requests.
-- The pilot caps capture text at 8,192 characters, the notebook at 120 records and the encrypted packet log at 128 batches or 700,000 packet bytes. It keeps history and replays it on unlock. Use small disposable notebooks. Conflict resolution, key rotation, device revocation, compaction and recovery of unpaired data remain pending.
+- Capture text is capped at 8,192 characters, a notebook at 2,048 threads and notes together, and the encrypted packet log at 512 batches or 2 MiB (`packages/sync-core/limits.ts`). History is replayed on unlock.
+- A browser-only notebook near those limits rewrites itself as its current notes, in one verified transaction (`extensions/capture/compact.ts`), so edits do not use it up. A paired notebook cannot do this yet: every device still needs the older batches, so it stops accepting changes after 512 batches across all devices.
 
 ## Build and verify
 

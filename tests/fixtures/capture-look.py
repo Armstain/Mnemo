@@ -27,7 +27,7 @@ def unlock(page, fresh=False):
 
 def popup(ctx, address=article + '?utm=secret#part', title='Article title'):
     page = ctx.new_page()
-    page.set_viewport_size({'width': 366, 'height': 600})
+    page.set_viewport_size({'width': 380, 'height': 600})
     page.add_init_script('if (chrome.tabs) chrome.tabs.query = async () => [%s]' %
                          ('{id: 2, title: "%s", url: "%s"}' % (title, address)))
     page.goto(origin)
@@ -76,11 +76,13 @@ def prefill(ctx):
     unlock(page)
     expect(page.locator('#note')).to_be_focused()
     expect(page.locator('#url')).to_have_value('')
-    expect(page.locator('#grab')).to_be_hidden()
+    expect(page.locator('#link')).to_be_hidden()
+    expect(page.locator('#quote')).to_be_hidden()
+    expect(page.locator('#addLink')).to_be_visible()
     expect(page.locator('#status')).to_be_empty()
     page.fill('#note', 'Another thread')
     page.click('#save')
-    expect(page.locator('#threads button')).to_have_count(2)
+    expect(page.locator('#threads .name')).to_have_count(2)
     return page
 
 
@@ -89,7 +91,7 @@ def appending(ctx):
     unlock(page)
     expect(page.locator('#url')).to_have_value(article)
     page.click('#browse')
-    page.locator('#threads button', has_text='Another thread').click()
+    page.locator('#threads .name', has_text='Another thread').click()
     page.click('#append')
     # A note added to a thread is about the thread, not the page behind it.
     expect(page.locator('#url')).to_have_value('')
@@ -104,11 +106,12 @@ def appending(ctx):
 
 def reading(page):
     page.click('#browse')
-    row = page.locator('#threads button', has_text='Article title')
+    row = page.locator('#threads .name', has_text='Article title')
     row.press('Enter')
     # The popup shows one thing at a time.
     expect(page.locator('#readerTitle')).to_be_focused()
-    expect(page.locator('#main')).to_be_hidden()
+    expect(page.locator('#recent')).to_be_hidden()
+    expect(page.locator('#capture')).to_be_hidden()
     body = page.locator('#readerBody')
     expect(body.locator('h3')).to_have_text('Plan')
     expect(body.locator('strong')).to_have_text('Key claim:')

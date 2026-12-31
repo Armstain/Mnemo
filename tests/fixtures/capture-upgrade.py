@@ -65,8 +65,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             page.click('#local')
             page.fill('#password', password)
             page.press('#password', 'Enter')
+            page.click('#more')
             expect(page.locator('#backup')).to_be_visible()
-            page.click('#threads button')
+            page.click('#threads .name')
             expect(page.locator('#reader')).to_contain_text(local_note)
             # Abort after the first body has been added but before committing
             # the index. IndexedDB must roll back the entire v1 migration.
@@ -91,7 +92,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             page.click('#local')
             page.fill('#password', password)
             page.press('#password', 'Enter')
-            page.click('#threads button')
+            page.click('#threads .name')
             expect(page.locator('#reader')).to_contain_text(local_note)
             expect(page.locator('#reader')).not_to_contain_text('Retry after interrupted migration')
             # The failed save is still a draft, addressed to the same thread.
@@ -105,7 +106,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             page.click('#local')
             page.fill('#password', password)
             page.press('#password', 'Enter')
-            page.click('#threads button')
+            page.click('#threads .name')
             expect(page.locator('#reader')).to_contain_text(local_note)
             expect(page.locator('#reader')).to_contain_text('Retry after interrupted migration')
             page.goto(origin + '?paired')
@@ -119,12 +120,14 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
             page.fill('#password', password)
             page.press('#password', 'Enter')
             expect(page.locator('#summary')).to_have_text('2 changes waiting')
+            page.click('#more')
             expect(page.locator('#backup')).to_be_hidden()
-            page.click('#threads button')
+            page.click('#threads .name')
             expect(page.locator('#reader')).to_contain_text(paired_note)
             expect(page.locator('body')).not_to_contain_text(local_note)
             page.click('#back')
             with page.expect_download() as download:
+                page.click('#more')
                 page.click('#send')
             reply = download.value.path().read_text()
             assert all(w.url.endswith("/capture.js") for w in ctx.service_workers) and not traffic
