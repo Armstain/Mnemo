@@ -203,7 +203,9 @@ export default function DumpScreen() {
                   className="font-display text-center"
                   style={{ color: speech.text ? colors.fg : colors.fgTertiary, fontSize: 22, lineHeight: 32 }}
                 >
-                  {speech.text || (speech.recording ? 'Listening… Mnemo writes it out when you tap Done.' : 'Listening…')}
+                  {speech.transcribing
+                    ? 'Writing it out on the phone…'
+                    : speech.text || (speech.recording ? 'Listening… Mnemo writes it out when you tap Done.' : 'Listening…')}
                 </Text>
                 {speech.stalled ? (
                   // The phone's recognizer gave up: anything said now isn't heard.
@@ -247,7 +249,7 @@ export default function DumpScreen() {
               <Button onPress={close} variant="quiet" size="md" className="flex-1" icon="x">
                 Cancel
               </Button>
-              <Button onPress={finishListening} variant="primary" size="md" className="flex-1" icon="check">
+              <Button onPress={finishListening} variant="primary" size="md" className="flex-1" icon="check" disabled={speech.transcribing}>
                 Done
               </Button>
             </View>

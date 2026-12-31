@@ -60,6 +60,7 @@ vi.mock('@/lib/embeddings', () => ({ embedText: cloud }));
 vi.mock('@/lib/images', () => ({}));
 vi.mock('@/lib/link-preview', () => ({ fetchLinkPreview: cloud }));
 vi.mock('@/lib/groq', () => ({}));
+vi.mock('@/lib/phone-voice', () => ({ phoneVoiceReady: () => false, writeOutOnPhone: cloud }));
 vi.mock('@/lib/place-store', () => ({ loadPlaces: async () => [] }));
 vi.mock('@/lib/haptics', () => ({ haptic: { warning: vi.fn(), press: vi.fn(), success: vi.fn() } }));
 vi.mock('@/lib/voice-log', () => ({ noteVoice: vi.fn(), seconds: String }));

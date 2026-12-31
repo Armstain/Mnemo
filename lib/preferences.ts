@@ -40,6 +40,11 @@ export interface Preferences {
    */
   localModel?: boolean;
   localModelSize?: 'small' | 'better';
+  /**
+   * Voice notes written out on the phone by tinyasr (lib/phone-voice.ts), in place of Gemini and the
+   * phone's Google recognizer. Off until turned on: it needs a one-time download of the speech pack.
+   */
+  phoneVoice?: boolean;
   /** Place reminders (Settings → Location). Off until turned on: nothing is watched or asked for. */
   places?: boolean;
   /** Vibration feedback on taps and results (Settings → Appearance). On unless turned off. */

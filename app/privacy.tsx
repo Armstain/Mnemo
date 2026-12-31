@@ -23,12 +23,16 @@ const PRIVACY_FACTS = [
   {
     title: 'With Smart mode on',
     body:
-      'Sent to Google with your key: the text of each new note, the recording of a voice note, and any photo on it; the title and description of a page you saved a link to, as your phone read them, so the note can be understood; the titles and a line from your recently active threads, so it can file the note; your question and the notes that best match it, when you ask; note text for meaning search, if you turn it on (notes written before you turned Smart mode on only if you say so), and the notes of a thread when you ask to organise them. On a free key, Google may use what you send to improve its products, and people may review it. Offline, none of this happens.',
+      'Sent to Google with your key: the text of each new note, the recording of a voice note (unless it is written out on the phone), and any photo on it; the title and description of a page you saved a link to, as your phone read them, so the note can be understood; the titles and a line from your recently active threads, so it can file the note; your question and the notes that best match it, when you ask; note text for meaning search, if you turn it on (notes written before you turned Smart mode on only if you say so), and the notes of a thread when you ask to organise them. On a free key, Google may use what you send to improve its products, and people may review it. Offline, none of this happens.',
   },
   {
     title: 'Voice',
     body:
-      "With Smart mode on, a voice note is recorded and sent to Google to be written out (to Groq instead, if you added a Groq key and Google can't), then the recording is deleted from the phone. Offline, nothing is recorded: your phone's speech service turns what you say into text as you talk (on many phones that is Google's, which may process it online). Mnemo never keeps the audio.",
+      "With Smart mode on, a voice note is recorded and sent to Google to be written out (to Groq instead, if you added a Groq key and Google can't), then the recording is deleted from the phone. Offline, nothing is recorded: your phone's speech service turns what you say into text as you talk (on many phones that is Google's, which may process it online). With voice written out on the phone turned on, in either mode, the note is recorded and written out on the phone instead, and only the words are kept. Mnemo never keeps the audio.",
+  },
+  {
+    title: 'Voice written out on the phone',
+    body: "Off unless you turn it on (How Mnemo thinks → Write voice out on the phone). Then the speech pack is downloaded once, from GitHub, which sees the download like any website. After that voice notes are written out on the phone: the recording is never sent anywhere, not to Gemini and not to Google's speech service, and it's deleted once written out. With Smart mode on, Gemini gets the words, as for a typed note.",
   },
   {
     title: 'On-device model',

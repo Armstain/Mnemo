@@ -1,0 +1,3 @@
+# Built by scripts/build-tinyasr.sh
+src/main/cpp/tinyasr/lib/
+.cxx/
