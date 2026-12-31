@@ -6,6 +6,10 @@ All notable changes to Mnemo, newest first. Versions match `app.json`. Everythin
 
 ### Added
 - **Place reminders hear more than Android's geofences.** A position another app already asked for (Maps, weather) is checked against your places, and a Wi-Fi network Mnemo has seen you connect to at a place counts as arriving there, the moment it connects. Neither asks for a position of its own, so neither costs battery. Mnemo also sets its places again by itself when location comes back on, instead of waiting for you to open it.
+- **Voice notes written out on the phone (optional, Android).** Settings → How Mnemo thinks, inside Smart or Offline → Write voice out on the phone. A 75 MB speech pack (Bangla and English) writes them out; the sound never goes to Gemini, which only gets the words. If the phone can't write one out, the recording is kept and tried again there.
+
+### Removed
+- **Groq.** The backup that wrote out voice notes when Gemini couldn't is gone, and a saved Groq key is deleted from the phone. A recording Gemini can't write out is kept and tried again.
 
 ### Fixed
 - **A place reminder no longer rings after you've left.** Android sometimes holds an arrival back and hands it over together with the leaving; Mnemo now goes by when each was seen, ignores one older than what it already knows, and drops a late arrival when the phone's latest position already puts you outside the circle.

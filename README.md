@@ -20,8 +20,8 @@ standing in a shop. Mnemo optimises for two moments:
 ## Features
 
 - 🎙️ **Voice-first capture** — hold, speak, done. Online, Gemini transcribes
-  (Bangla, English, or both mixed in one sentence); if Gemini can't, Groq's Whisper
-  steps in as backup. Offline, your phone's own speech recognition takes over and
+  (Bangla, English, or both mixed in one sentence); if Gemini can't right
+  now, the recording is kept and tried again. Offline, your phone's own speech recognition takes over and
   nothing is recorded.
 - 🗣️ **Voice written out on the phone (Android, optional)** — turn on *Write voice out
   on the phone* and voice notes are written out by [tinyasr](https://github.com/dkaraush/tinyasr)
@@ -30,7 +30,7 @@ standing in a shop. Mnemo optimises for two moments:
   English, size- and checksum-checked). Mixed Bangla–English notes are written by the
   Bangla model, English words included, often in Bangla letters; a note wholly in English
   goes to the English model. If the phone can't write one out, the recording is kept and
-  tried again on the phone; it is never sent to Gemini or Groq instead.
+  tried again on the phone; it is never sent to Gemini instead.
 - 🧵 **Threads, not notes** — captures are organised into threads with an AI-written
   title, summary, *where you left off*, and *next step*. Auto-filing suggests where
   things belong; you stay in control.
@@ -95,9 +95,8 @@ standing in a shop. Mnemo optimises for two moments:
 Mnemo is local-first. There is no account, no server, no analytics, no ads.
 
 - **Your data lives on your phone.** Notes, threads, photos, voice recordings.
-- **Bring your own key.** AI features use *your* Gemini API key (a Groq key is
-  optional, as transcription backup). Keys are stored in your phone's secure
-  storage. No key is ever bundled with the app.
+- **Bring your own key.** AI features use *your* Gemini API key, stored in
+  your phone's secure storage. No key is ever bundled with the app.
 - **What leaves your phone, and only with your key:** note text, voice recordings
   and photos sent to Google for transcription and structuring; thread titles for
   filing; the title and description of a link you save, so notes about it make sense;
@@ -121,7 +120,7 @@ Built with Expo (SDK 57) and React Native, in strict TypeScript:
 - **Storage:** SQLite (`expo-sqlite`) with versioned migrations; preferences in
   AsyncStorage; secrets in `expo-secure-store`
 - **Search:** BM25 keyword index + Gemini embeddings (768-dim, stored locally)
-- **Voice:** `expo-audio` recording; Gemini / Groq Whisper / on-device recognition
+- **Voice:** `expo-audio` recording; Gemini / on-device recognition
 - **On-device model:** `llama.rn` (llama.cpp), JSON-schema-constrained output; see `lib/local-ai.ts`
 - **On-device speech:** tinyasr (Rust, built by `scripts/build-tinyasr.sh`, needs `rustup`), linked
   through `modules/mnemo-voice` (JNI + Kotlin, MediaCodec decoding); see `lib/phone-voice.ts`

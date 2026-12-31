@@ -13,7 +13,7 @@ import { gist, trace } from '@/lib/trace';
 
 // Phone voice on (lib/phone-voice): record, write it out on the phone when Done is tapped, delete the audio.
 // If that fails, the recording is kept and tried again on the phone (lib/capture); it's never sent out.
-// Otherwise, Gemini on: record, transcribe afterwards (Whisper fallback; lib/capture), then delete the audio.
+// Otherwise, Gemini on: record, transcribe afterwards (lib/capture), then delete the audio.
 // Offline: live recognition, nothing recorded.
 
 export type ListenStart = 'ok' | 'permission-denied' | 'unavailable';

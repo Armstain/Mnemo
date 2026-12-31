@@ -39,7 +39,6 @@ import { DEFAULT_LEADS } from '@/lib/leads';
 import { deleteAudio, joinAudio, loadAudio, presentAudio, splitAudio } from '@/lib/voice-audio';
 import { phoneVoiceOn, phoneVoiceReady, writeOutOnPhone } from '@/lib/phone-voice';
 import { PhoneVoiceError } from '@/lib/phone-voice-error';
-import { hasGroq, transcribeAudio } from '@/lib/groq';
 import {
   ATTACH_CONFIDENCE,
   decideFiling,
@@ -414,7 +413,7 @@ export function releaseThread(store: Pick<CaptureStore, 'snapshot' | 'getThread'
 /**
  * Phone voice is on and a recording waits (it failed when Done was tapped, or the speech pack wasn't here
  * yet): writes it out on the phone, and the note carries on as text. Throws PhoneVoiceError when it can't,
- * with the recording kept; it is never sent to Gemini or Whisper instead. Null when there's nothing more to do.
+ * with the recording kept; it is never sent to Gemini instead. Null when there's nothing more to do.
  */
 async function writeOutWaiting(entry: PendingEntry, store: CaptureStore): Promise<{ entry: Entry; said?: string } | null> {
   const live = store.snapshot().entries.find((e) => e.id === entry.id);
@@ -485,8 +484,6 @@ async function nameFromWords(store: CaptureStore, threadId: string, words: strin
   if (Object.keys(updates).length > 0) store.updateItem(threadId, updates);
   if (updates.dueDate) emitReminderSet({ threadId, at: updates.dueDate, before: reminderState(thread) });
 }
-/** Busy tries (about a minute and a half with back-off) before Whisper writes a voice note out instead. */
-const WHISPER_AFTER_BUSY_TRIES = 3;
 /** More photos would be slow and costly. */
 const MAX_PHOTOS_TO_AI = 3;
 
@@ -529,7 +526,7 @@ async function structure(entry: PendingEntry, store: CaptureStore, heardOnPhone?
   const pages = await pagesOf(live);
 
   // Text as sent: an edit made meanwhile is detected against it.
-  let shownText = (entry.pendingRawText ?? '').trim();
+  const shownText = (entry.pendingRawText ?? '').trim();
   let said = heardOnPhone;
   const recordings = splitAudio(entry.pendingAudioUri);
   const topic = noteTopic(entry.id);
@@ -549,47 +546,13 @@ async function structure(entry: PendingEntry, store: CaptureStore, heardOnPhone?
       void noteVoice(`written out by Gemini (${size}): ${wordCount(said ?? processed.notes ?? '')} words`);
     } catch (e) {
       if (e instanceof AiOffError) throw e;
-      // Whisper's guess becomes the note for good (the recording is deleted after it), and on a
-      // short Bangla clip it often guesses English or Hindi. Gemini busy for a moment is worth
-      // waiting for: the recording is kept and tried again with back-off, and Whisper steps in
-      // only once Gemini has been busy for a few tries, or can't do it at all (quota, key, refusal).
-      const tries = (attempts.get(entry.id)?.count ?? 0) + 1;
-      const transient = !isNoConnection(e) && ['busy', 'offline'].includes(classifyAiError(e));
-      const waitForGemini = !hasGroq() || (transient && tries < WHISPER_AFTER_BUSY_TRIES);
       // Once per reason: a note retried all day would otherwise fill the log with one line.
       const why = String((e as Error)?.message ?? e).slice(0, 100);
       if (lastVoiceFailure.get(entry.id) !== why) {
         lastVoiceFailure.set(entry.id, why);
-        void noteVoice(
-          `Gemini couldn't write it out (${size}): ${why}` +
-            `${waitForGemini ? (hasGroq() ? '; kept to try Gemini again before Whisper' : '; kept to retry') : '; trying Whisper'}`,
-        );
+        void noteVoice(`Gemini couldn't write it out (${size}): ${why}; kept to retry`);
       }
-      if (waitForGemini) throw e;
-      // Fall back to Groq Whisper if a key exists; otherwise retried later with the recording.
-      const whisper = hasGroq() ? begin(topic, 'Whisper (Groq) writing it out') : null;
-      const words = hasGroq()
-        ? await transcribeAudio(sound, { language: getPreferences().speechLang === 'bn-BD' ? 'bn' : undefined }).catch((groqError) => {
-            // Surfaces in the Settings problem report.
-            logError('groq', groqError);
-            whisper?.('error', String((groqError as Error)?.message ?? groqError).slice(0, 100));
-            return '';
-          })
-        : '';
-      if (words) whisper?.('ok', `${wordCount(words)} words ${gist(words)}`);
-      if (!words) throw e;
-      void noteVoice(`written out by Whisper: ${wordCount(words)} words`);
-      said = words;
-      const nowEntry = store.snapshot().entries.find((x) => x.id === entry.id);
-      if (!nowEntry) return deleteAudio(recordings);
-      if (!textOf(nowEntry)) {
-        store.updateEntry(entry.id, { blocks: [...buildBlocks({ text: words }), ...nowEntry.blocks], transcript: words });
-        shownText = words;
-      }
-      store.updateEntry(entry.id, { pendingRawText: words, pendingAudioUri: undefined });
-      deleteAudio(recordings);
-      await nameFromWords(store, nowEntry.threadId, words);
-      processed = await processVoiceDump(words, ctx, [], pages);
+      throw e;
     }
     deleteAudio(recordings);
   } else if (recordings.length > 0 && !entry.pendingRawText) {

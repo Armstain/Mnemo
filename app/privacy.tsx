@@ -28,7 +28,7 @@ const PRIVACY_FACTS = [
   {
     title: 'Voice',
     body:
-      "With Smart mode on, a voice note is recorded and sent to Google to be written out (to Groq instead, if you added a Groq key and Google can't), then the recording is deleted from the phone. Offline, nothing is recorded: your phone's speech service turns what you say into text as you talk (on many phones that is Google's, which may process it online). With voice written out on the phone turned on, in either mode, the note is recorded and written out on the phone instead, and only the words are kept. Mnemo never keeps the audio.",
+      "With Smart mode on, a voice note is recorded and sent to Google to be written out, then the recording is deleted from the phone. Offline, nothing is recorded: your phone's speech service turns what you say into text as you talk (on many phones that is Google's, which may process it online). With voice written out on the phone turned on, in either mode, the note is recorded and written out on the phone instead, and only the words are kept. Mnemo never keeps the audio.",
   },
   {
     title: 'Voice written out on the phone',

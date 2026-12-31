@@ -30,15 +30,16 @@ function createSecret(storageKey: string, label: string) {
 }
 
 const gemini = createSecret('mnemo_user_gemini_api_key', 'API key');
-const groq = createSecret('mnemo_user_groq_api_key', 'Groq API key');
+/** Groq was a backup for voice notes until it was removed; a key saved for it is deleted. */
+const OLD_GROQ_KEY = 'mnemo_user_groq_api_key';
 
 export async function loadStoredApiKeys(): Promise<void> {
   try {
     await gemini.load();
-    await groq.load();
   } catch (e) {
     console.error('Failed to load stored API keys:', e);
   }
+  await secureStorage.remove(OLD_GROQ_KEY).catch(() => undefined);
 }
 
 /** No built-in fallback key on purpose: a bundled key can be extracted from the app. */
@@ -59,24 +60,5 @@ export async function validateApiKey(keyToTest?: string): Promise<{ valid: boole
   } catch (err) {
     const problem = classifyAiError(err);
     return { valid: false, error: aiErrorText(err), problem };
-  }
-}
-
-// ─── Groq (backup voice transcription) ───
-
-export const getActiveGroqApiKey = groq.get;
-
-export const saveGroqApiKey = groq.save;
-
-export async function validateGroqApiKey(keyToTest?: string): Promise<{ valid: boolean; error?: string }> {
-  const key = keyToTest !== undefined ? keyToTest.trim() : getActiveGroqApiKey();
-  if (!key) return { valid: false, error: 'Paste your Groq key first.' };
-  try {
-    const res = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
-    if (res.ok) return { valid: true };
-    if (res.status === 401) return { valid: false, error: "Groq didn't accept this key. Check you copied all of it." };
-    return { valid: false, error: `Groq returned an error (${res.status}).` };
-  } catch {
-    return { valid: false, error: "Couldn't reach Groq. Check your connection." };
   }
 }

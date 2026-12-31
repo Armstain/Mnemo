@@ -19,7 +19,6 @@ vi.mock('@/lib/embeddings', () => ({ embedText: async () => new Float32Array(), 
 vi.mock('@/lib/images', () => ({ imageBase64: async () => '', imagesOf: () => [] }));
 vi.mock('@/lib/link-preview', () => ({ fetchLinkPreview: async () => null }));
 vi.mock('@/lib/voice-audio', () => ({ deleteAllAudio: () => {}, deleteAudio: () => {}, joinAudio: () => undefined, loadAudio: async () => [], splitAudio: () => [] }));
-vi.mock('@/lib/groq', () => ({ hasGroq: () => false, transcribeAudio: async () => '' }));
 vi.mock('@/lib/errors', () => ({ logError: () => {} }));
 vi.mock('@/lib/ai-mode', () => ({ aiEnabled: () => true, setAiProblem: () => {} }));
 vi.mock('@/lib/gemini', () => {

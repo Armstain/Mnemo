@@ -23,7 +23,7 @@ import { useThemeColors, useThemeName, useThemePreference, type ThemePreference 
 import { NudgeSettingsCard } from '@/components/settings/NudgeSettingsCard';
 import { AppointmentsCard } from '@/components/settings/AppointmentsCard';
 import { LocationCard } from '@/components/settings/LocationCard';
-import { ApiKeyConfigCard, GROQ } from '@/components/settings/ApiKeyConfigCard';
+import { ApiKeyConfigCard } from '@/components/settings/ApiKeyConfigCard';
 import { tapCounter } from '@/lib/debug';
 
 /** Seven quick taps on the version turn on Live debug (app/debug.tsx). */
@@ -92,7 +92,6 @@ export default function ModalScreen() {
           <SettingsSection title="How Mnemo thinks" step={0}>
             <AiModeCard>
               <ApiKeyConfigCard />
-              <ApiKeyConfigCard provider={GROQ} />
             </AiModeCard>
           </SettingsSection>
 

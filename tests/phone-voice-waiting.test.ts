@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Entry, MnemoItem } from '@/types/mnemo';
 
 // Phone voice on: a recording the phone couldn't write out is kept and tried again on the phone.
-// It must never reach Gemini or Whisper as sound, however often it fails.
+// It must never reach Gemini as sound, however often it fails.
 
 const t = vi.hoisted(() => ({
   ai: true,
@@ -41,7 +41,6 @@ vi.mock('@/lib/phone-voice', () => ({
     return { text: t.heard };
   },
 }));
-vi.mock('@/lib/groq', () => ({ hasGroq: () => true, transcribeAudio: async () => ((t.audioSent += 1), 'whisper') }));
 vi.mock('@/lib/errors', () => ({ logError: () => {} }));
 vi.mock('@/lib/ai-mode', () => ({ aiEnabled: () => t.ai, setAiProblem: () => {} }));
 vi.mock('@/lib/preferences', () => ({ getPreferences: () => ({ places: false, speechLang: 'en-US' }), setPreferences: () => {} }));

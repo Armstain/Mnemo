@@ -1,9 +1,9 @@
 import React, { useEffect } from 'react';
 import { Platform, View } from 'react-native';
-import { Surface } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
 import { ToggleSwitch } from '@/components/ui/ToggleRow';
+import { useThemeColors } from '@/hooks/use-theme';
 import { haptic } from '@/lib/haptics';
 import {
   PHONE_VOICE_DISK_BYTES,
@@ -36,9 +36,13 @@ function startDownload() {
   });
 }
 
-/** Settings → How Mnemo thinks: voice notes written out on the phone (tinyasr), in both modes. Android only. */
-export function PhoneVoiceCard() {
-  const { phoneVoice, aiMode } = usePreferences();
+/**
+ * Settings → How Mnemo thinks, inside the chosen mode: voice notes written out on the phone (tinyasr).
+ * One setting for both modes. Android only.
+ */
+export function PhoneVoiceOption({ smart }: { smart: boolean }) {
+  const colors = useThemeColors();
+  const { phoneVoice } = usePreferences();
   const state = usePhoneVoiceState();
   useEffect(() => {
     refreshPhoneVoice();
@@ -57,14 +61,14 @@ export function PhoneVoiceCard() {
   };
 
   return (
-    <Surface tone="soft" className="rounded-lg p-5 gap-3">
+    <View className="ml-[46px] mr-3.5 pt-3 pb-3.5 gap-3" style={{ borderTopWidth: 1, borderColor: colors.border }}>
       <View className="flex-row items-start" style={{ gap: 12 }}>
         <View className="flex-1">
           <Text className="font-sans-semi text-sm text-fg">Write voice out on the phone</Text>
           <Text className="font-sans text-sm text-fg-secondary leading-relaxed mt-1">
-            {aiMode === 'gemini'
-              ? 'Voice notes are written out on this phone, in Bangla, English or both, and only the words go to Gemini. The sound never leaves it.'
-              : "Voice notes are written out on this phone, in Bangla, English or both, instead of by the phone's Google recognizer."}
+            {smart
+              ? 'In Bangla, English or both. Only the words go to Gemini; the sound never leaves this phone.'
+              : "In Bangla, English or both, instead of by the phone's Google recognizer."}
           </Text>
         </View>
         <ToggleSwitch value={on} onValueChange={onToggle} label="Write voice out on the phone" />
@@ -103,7 +107,7 @@ export function PhoneVoiceCard() {
             onPress={() =>
               confirmAction({
                 title: 'Remove the speech pack?',
-                message: `Frees ${mb(PHONE_VOICE_DISK_BYTES)}. Voice notes, and any recording still waiting, go back to ${aiMode === 'gemini' ? 'Gemini' : "the phone's own recognizer"}.`,
+                message: `Frees ${mb(PHONE_VOICE_DISK_BYTES)}. Voice notes, and any recording still waiting, go back to ${smart ? 'Gemini' : "the phone's own recognizer"}.`,
                 confirmLabel: 'Remove',
                 onConfirm: async () => {
                   setPreferences({ phoneVoice: false });
@@ -116,6 +120,6 @@ export function PhoneVoiceCard() {
           </Button>
         </View>
       ) : null}
-    </Surface>
+    </View>
   );
 }

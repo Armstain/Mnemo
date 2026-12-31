@@ -12,51 +12,14 @@ import { Icon } from '@/components/ui/Icon';
 import { useThemeColors } from '@/hooks/use-theme';
 import {
   getActiveApiKey,
-  getActiveGroqApiKey,
   saveApiKey,
-  saveGroqApiKey,
   validateApiKey,
-  validateGroqApiKey,
   loadStoredApiKeys,
 } from '@/lib/api-key';
 
-interface KeyProvider {
-  name: string;
-  placeholder: string;
-  /** Under the title: what it's for. */
-  note?: string;
-  get: () => string;
-  save: (key: string) => Promise<void>;
-  validate: (key: string) => Promise<{ valid: boolean; error?: string }>;
-  working: string;
-  consoleUrl: string;
-  consoleName: string;
-}
+const CONSOLE_URL = 'https://aistudio.google.com/app/apikey';
 
-const GEMINI: KeyProvider = {
-  name: 'Google AI key',
-  placeholder: 'AIzaSy...',
-  get: getActiveApiKey,
-  save: saveApiKey,
-  validate: validateApiKey,
-  working: 'Connection successful! Your key is working.',
-  consoleUrl: 'https://aistudio.google.com/app/apikey',
-  consoleName: 'Google AI Studio',
-};
-
-export const GROQ: KeyProvider = {
-  name: 'Groq API key (optional)',
-  placeholder: 'gsk_...',
-  note: "A backup for voice notes: when Smart mode can't write one out (down, or today's free limit is used up), Groq's Whisper does. The recording goes to Groq only then.",
-  get: getActiveGroqApiKey,
-  save: saveGroqApiKey,
-  validate: validateGroqApiKey,
-  working: 'Groq is working. It writes out voice notes when Smart mode can’t.',
-  consoleUrl: 'https://console.groq.com/keys',
-  consoleName: 'console.groq.com',
-};
-
-export function ApiKeyConfigCard({ provider = GEMINI }: { provider?: KeyProvider }) {
+export function ApiKeyConfigCard() {
   const colors = useThemeColors();
   const [inputKey, setInputKey] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -68,17 +31,17 @@ export function ApiKeyConfigCard({ provider = GEMINI }: { provider?: KeyProvider
   useEffect(() => {
     (async () => {
       await loadStoredApiKeys();
-      setInputKey(provider.get());
-      setSource(provider.get() ? 'custom' : 'none');
+      setInputKey(getActiveApiKey());
+      setSource(getActiveApiKey() ? 'custom' : 'none');
     })();
-  }, [provider]);
+  }, []);
 
   const handleSave = async () => {
     setIsSaving(true);
     setTestResult(null);
     try {
-      await provider.save(inputKey);
-      const newSource = provider.get() ? 'custom' : 'none';
+      await saveApiKey(inputKey);
+      const newSource = getActiveApiKey() ? 'custom' : 'none';
       setSource(newSource);
       if (inputKey.trim()) {
         setTestResult({ success: true, message: 'Key saved securely!' });
@@ -95,10 +58,10 @@ export function ApiKeyConfigCard({ provider = GEMINI }: { provider?: KeyProvider
   const handleTest = async () => {
     setIsTesting(true);
     setTestResult(null);
-    const result = await provider.validate(inputKey);
+    const result = await validateApiKey(inputKey);
     setIsTesting(false);
     if (result.valid) {
-      setTestResult({ success: true, message: provider.working });
+      setTestResult({ success: true, message: 'Connection successful! Your key is working.' });
     } else {
       setTestResult({ success: false, message: result.error || 'Validation failed.' });
     }
@@ -106,14 +69,14 @@ export function ApiKeyConfigCard({ provider = GEMINI }: { provider?: KeyProvider
 
   const handleClear = async () => {
     setInputKey('');
-    await provider.save('');
+    await saveApiKey('');
     setSource('none');
-    setInputKey(provider.get());
+    setInputKey(getActiveApiKey());
     setTestResult({ success: true, message: 'Custom key reset.' });
   };
 
   const openGoogleAIStudio = () => {
-    WebBrowser.openBrowserAsync(provider.consoleUrl);
+    WebBrowser.openBrowserAsync(CONSOLE_URL);
   };
 
   return (
@@ -121,16 +84,13 @@ export function ApiKeyConfigCard({ provider = GEMINI }: { provider?: KeyProvider
       <View className="flex-row items-center justify-between">
         <View className="flex-row items-center">
           <Key size={16} color={colors.accent} strokeWidth={2} />
-          <Text className="font-sans-semi text-sm text-fg ml-2">{provider.name}</Text>
+          <Text className="font-sans-semi text-sm text-fg ml-2">Google AI key</Text>
         </View>
 
-        <Pill tone={source === 'none' ? (provider === GEMINI ? colors.error : colors.fgTertiary) : colors.accent} size="sm">
+        <Pill tone={source === 'none' ? colors.error : colors.accent} size="sm">
           {source === 'custom' ? 'Your key' : 'Not set'}
         </Pill>
       </View>
-      {provider.note ? (
-        <Text className="font-sans text-sm text-fg-secondary leading-relaxed -mt-1">{provider.note}</Text>
-      ) : null}
 
       <View className="gap-1.5">
         <View className="flex-row items-center bg-surface-warm rounded-md border border-border/60 px-3.5 py-2">
@@ -140,7 +100,7 @@ export function ApiKeyConfigCard({ provider = GEMINI }: { provider?: KeyProvider
               setInputKey(text);
               if (testResult) setTestResult(null);
             }}
-            placeholder={provider.placeholder}
+            placeholder="AIzaSy..."
             placeholderTextColor={colors.fgTertiary}
             secureTextEntry={!showKey}
             autoCapitalize="none"
@@ -214,7 +174,7 @@ export function ApiKeyConfigCard({ provider = GEMINI }: { provider?: KeyProvider
           Need a key? It's free.
         </Text>
         <View className="flex-row items-center">
-          <Text className="font-sans-medium text-sm text-accent mr-1">{provider.consoleName}</Text>
+          <Text className="font-sans-medium text-sm text-accent mr-1">Google AI Studio</Text>
           <Icon name="arrowUpRight" size={12} color={colors.accent} />
         </View>
       </Pressable>

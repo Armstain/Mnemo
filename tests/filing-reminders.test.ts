@@ -28,7 +28,6 @@ vi.mock('@/lib/voice-audio', () => ({
   loadAudio: async () => [{ data: 'x', mimeType: 'audio/m4a' }],
   splitAudio: (uri?: string) => (uri ? [uri] : []),
 }));
-vi.mock('@/lib/groq', () => ({ hasGroq: () => false, transcribeAudio: async () => '' }));
 vi.mock('@/lib/errors', () => ({ logError: () => {} }));
 vi.mock('@/lib/ai-mode', () => ({ aiEnabled: () => true, setAiProblem: () => {} }));
 vi.mock('@/lib/preferences', () => ({ getPreferences: () => ({ places: true, speechLang: 'en-US' }), setPreferences: () => {} }));
