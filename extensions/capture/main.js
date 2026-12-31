@@ -165,8 +165,7 @@ export function start() {
   }
   function lock() {
     clear();
-    // Let the last keystrokes reach their encrypted draft before the reload.
-    void (drafts?.settled() ?? Promise.resolve()).finally(() => location.reload());
+    location.reload();
   }
 
   // Forgetting can mean scanning with the phone again, so always ask first.

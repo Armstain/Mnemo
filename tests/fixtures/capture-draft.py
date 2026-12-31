@@ -13,18 +13,9 @@ note = 'Unfinished thought · বই পড়ি'
 
 def stored(page):
     """Everything saved for drafts, as text, to prove it is unreadable."""
-    return page.evaluate("""() => new Promise((resolve, reject) => {
-      const request = indexedDB.open('mnemo-drafts-v1');
-      request.onupgradeneeded = () => request.result.createObjectStore('drafts');
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const all = request.result.transaction('drafts').objectStore('drafts').getAll();
-        all.onsuccess = () => {
-          resolve(all.result.map(row => Object.keys(row).sort() + ':' + new TextDecoder().decode(row.data)));
-          request.result.close();
-        };
-      };
-    })""")
+    return page.evaluate("""() => Object.keys(localStorage).map(key => key + ' ' +
+      localStorage[key].split('.').map(hex => new TextDecoder().decode(
+        Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16)))).join(' '))""")
 
 
 def unlock(page):
