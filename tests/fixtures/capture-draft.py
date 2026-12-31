@@ -65,6 +65,7 @@ def drafts(ctx, page):
     page.fill('#title', 'Half a title')
     page.keyboard.press('Tab')
     page.keyboard.type(note)
+    # Close at once. Even the last keystroke must already be committed.
     page.close()
     page = ctx.new_page()
     page.goto(origin)
@@ -77,6 +78,16 @@ def drafts(ctx, page):
     expect(page.locator('#title')).to_have_value('Half a title')
     expect(page.locator('#category')).to_have_value('study')
     expect(page.locator('#status')).to_contain_text('unsaved note is back')
+    for number in range(8):
+        latest = note + ' ' + str(number) * 12
+        page.fill('#note', '')
+        page.keyboard.type(latest)
+        page.close()
+        page = ctx.new_page()
+        page.goto(origin)
+        unlock(page)
+        expect(page.locator('#note')).to_have_value(latest)
+    page.fill('#note', note)
     # Locking keeps the draft too, including its last keystroke.
     page.locator('#note').press('End')
     page.keyboard.type('!')

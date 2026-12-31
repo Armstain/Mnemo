@@ -151,6 +151,7 @@ export function start() {
     pairingGrant?.close();
     stopQuick = guest = grant = pairingGrant = undefined;
     book?.close();
+    drafts?.close();
     book = pair = recovery = undefined;
     show('restore', false);
     text('counts', '');
