@@ -1,7 +1,7 @@
 name: Sync production profile check
 on:
   push:
-    branches: [codex/mnemo-sync-phase6b, main]
+    branches: [codex/mnemo-sync-phase6b, adnan/compassionate-gates-1spnb8, main]
     paths:
       - .github/workflows/sync-profile.yml
       - modules/mnemo-probe/**

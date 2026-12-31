@@ -1,7 +1,7 @@
 name: Capture Lab
 on:
   push:
-    branches: [codex/mnemo-sync-phase4, codex/mnemo-sync-phase4-5, codex/mnemo-sync-phase5, codex/mnemo-sync-phase6, codex/mnemo-sync-phase6b]
+    branches: [codex/mnemo-sync-phase4, codex/mnemo-sync-phase4-5, codex/mnemo-sync-phase5, codex/mnemo-sync-phase6, codex/mnemo-sync-phase6b, adnan/compassionate-gates-1spnb8]
 permissions:
   contents: read
 jobs:

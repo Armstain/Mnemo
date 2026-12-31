@@ -13,7 +13,7 @@ module.exports = ({ config }) => {
     };
   }
   const pilot = process.env.MNEMO_DRIVE_PILOT === '1' ||
-    (['refs/heads/codex/mnemo-sync-phase3', 'refs/heads/codex/mnemo-sync-phase4-5', 'refs/heads/codex/mnemo-sync-phase5', 'refs/heads/codex/mnemo-sync-phase6', 'refs/heads/codex/mnemo-sync-phase6b'].includes(process.env.GITHUB_REF) && process.env.GITHUB_WORKFLOW === 'Build APK');
+    (['refs/heads/codex/mnemo-sync-phase3', 'refs/heads/codex/mnemo-sync-phase4-5', 'refs/heads/codex/mnemo-sync-phase5', 'refs/heads/codex/mnemo-sync-phase6', 'refs/heads/codex/mnemo-sync-phase6b', 'refs/heads/adnan/compassionate-gates-1spnb8'].includes(process.env.GITHUB_REF) && process.env.GITHUB_WORKFLOW === 'Build APK');
   if (pilot) {
     return {
       ...config,

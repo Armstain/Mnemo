@@ -1,7 +1,7 @@
 name: Sync Lab upgrade
 on:
   push:
-    branches: [codex/mnemo-sync-phase5, codex/mnemo-sync-phase6]
+    branches: [codex/mnemo-sync-phase5, codex/mnemo-sync-phase6, adnan/compassionate-gates-1spnb8]
     paths: [.github/workflows/upgrade-lab.yml, scripts/upgrade-lab.py]
 permissions:
   actions: read
@@ -20,7 +20,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF_NAME" == codex/mnemo-sync-phase6 ]]; then
+          if [[ "$GITHUB_REF_NAME" == adnan/compassionate-gates-1spnb8 ]]; then
+            # Phase 6B: the Android build of this commit over the last Phase 6 build.
+            for attempt in {1..20}; do
+              current=$(gh run list --workflow build-apk.yml --branch "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+              [[ -n "$current" ]] && break
+              sleep 15
+            done
+            baseline=$(gh run list --workflow build-apk.yml --branch codex/mnemo-sync-phase6 --event workflow_dispatch --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+            runs=("$current" "$baseline")
+          elif [[ "$GITHUB_REF_NAME" == codex/mnemo-sync-phase6 ]]; then
             current=$(gh run list --workflow build-apk.yml --branch "$GITHUB_REF_NAME" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
             baseline=$(gh run list --workflow build-apk.yml --branch codex/mnemo-sync-phase5 --event workflow_dispatch --status success --limit 1 --json databaseId --jq '.[0].databaseId')
             runs=("$current" "$baseline")
