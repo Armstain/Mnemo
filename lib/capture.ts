@@ -36,7 +36,9 @@ import { fetchLinkPreview, type LinkPreview, type PageContext } from '@/lib/link
 import { languageOf } from '@/lib/language';
 import { getPreferences, setPreferences } from '@/lib/preferences';
 import { DEFAULT_LEADS } from '@/lib/leads';
-import { deleteAudio, joinAudio, loadAudio, splitAudio } from '@/lib/voice-audio';
+import { deleteAudio, joinAudio, loadAudio, presentAudio, splitAudio } from '@/lib/voice-audio';
+import { phoneVoiceOn, phoneVoiceReady, writeOutOnPhone } from '@/lib/phone-voice';
+import { PhoneVoiceError } from '@/lib/phone-voice-error';
 import { hasGroq, transcribeAudio } from '@/lib/groq';
 import {
   ATTACH_CONFIDENCE,
@@ -123,6 +125,9 @@ function mergeTags(have: string[], add: string[]): string[] {
 /** Said on a voice note whose recording couldn't be read, instead of leaving it blank. */
 export const LOST_RECORDING = "This voice note's recording couldn't be read, so nothing was written out. Sorry: please say it again.";
 
+/** Said on a waiting recording that turned out to have no speech in it. */
+export const NOTHING_HEARD = 'Nothing was heard in this recording.';
+
 function readWords(words: string, extra: { known?: KnownMetric[]; now?: number } = {}) {
   return understand(words, { ...extra, monthFirst: monthFirst(), currency: localCurrency() });
 }
@@ -132,7 +137,11 @@ function prepareNote(source: Entry['source'], params: NoteInput, localOnly: bool
   const words = params.text.trim();
   const images = params.images ?? [];
   const recorded = params.audio ?? [];
-  const ai = !localOnly && aiEnabled() && (words.length > 0 || images.length > 0 || recorded.length > 0 || (params.links?.length ?? 0) > 0);
+  // A recording the phone still has to write out waits like a note for Gemini does, offline too.
+  const ai =
+    !localOnly &&
+    ((aiEnabled() && (words.length > 0 || images.length > 0 || recorded.length > 0 || (params.links?.length ?? 0) > 0)) ||
+      (recorded.length > 0 && phoneVoiceOn()));
   const audio = ai ? recorded : [];
   if (!ai) deleteAudio(recorded);
   const reading = readWords(words, { known: knownMetrics(store, params.threadId) });
@@ -233,7 +242,7 @@ export function saveNote(source: Entry['source'], params: NoteInput): { threadId
     noteTopic(saved.entry.id),
     `saved ${source}${words ? ` ${gist(words)}` : ''}${recorded.length ? ` · ${recorded.length} recording${recorded.length === 1 ? '' : 's'}` : ''}${images.length ? ` · ${images.length} photo${images.length === 1 ? '' : 's'}` : ''}` +
       ` → ${threadId ? `added to t:${saved.threadId.slice(-4)}` : `new thread t:${saved.threadId.slice(-4)}`}` +
-      `${due ? ' · time reminder' : ''}${place ? ` · place reminder (${place.on})` : ''} · ${ai ? 'queued for Gemini' : 'read on the phone, done'}`,
+      `${due ? ' · time reminder' : ''}${place ? ` · place reminder (${place.on})` : ''} · ${!ai ? 'read on the phone, done' : recorded.length > 0 && phoneVoiceOn() ? 'queued to write out on the phone' : 'queued for Gemini'}`,
     'ok',
   );
   if (ai) resolvePendingEntry(saved.entry, store);
@@ -370,7 +379,17 @@ async function structurePendingEntry(
   if (inFlight.has(entry.id)) return;
   inFlight.add(entry.id);
   try {
-    await structure(entry, store);
+    if (!entry.pendingAudioUri || !phoneVoiceOn()) return await structure(entry, store);
+    const written = await writeOutWaiting(entry, store);
+    if (!written) return;
+    // Offline, or its recording is gone and only typed words are left: the phone reads it.
+    if (!aiEnabled() && (written.said || written.entry.pendingRawText)) {
+      finishOnDevice(written.entry, store);
+      releaseThread(store, written.entry.threadId);
+      polishLater(entry.id, store);
+      return;
+    }
+    await structure(written.entry, store, written.said);
   } finally {
     inFlight.delete(entry.id);
   }
@@ -392,15 +411,72 @@ export function releaseThread(store: Pick<CaptureStore, 'snapshot' | 'getThread'
   return true;
 }
 
-/** For a Groq-written voice note while Gemini can't tidy it: titles the thread and sets a spoken reminder. */
-async function nameFromWords(store: CaptureStore, threadId: string, words: string): Promise<void> {
+/**
+ * Phone voice is on and a recording waits (it failed when Done was tapped, or the speech pack wasn't here
+ * yet): writes it out on the phone, and the note carries on as text. Throws PhoneVoiceError when it can't,
+ * with the recording kept; it is never sent to Gemini or Whisper instead. Null when there's nothing more to do.
+ */
+async function writeOutWaiting(entry: PendingEntry, store: CaptureStore): Promise<{ entry: Entry; said?: string } | null> {
+  const live = store.snapshot().entries.find((e) => e.id === entry.id);
+  if (!live) {
+    deleteAudio(entry.pendingAudioUri);
+    return null;
+  }
+  const recordings = splitAudio(live.pendingAudioUri);
+  const present = presentAudio(recordings);
+  // Gone: structure() says so on the note.
+  if (present.length === 0) return { entry: live };
+  if (!phoneVoiceReady()) throw new PhoneVoiceError("the speech pack isn't on the phone yet", true);
+  if (present.length < recordings.length) void noteVoice(`write-out: ${recordings.length - present.length} of ${recordings.length} clips missing`);
+  const heard: string[] = [];
+  try {
+    for (const uri of present) heard.push((await writeOutOnPhone(uri)).text);
+  } catch (e) {
+    const why = String((e as Error)?.message ?? e).slice(0, 120);
+    if (lastVoiceFailure.get(entry.id) !== why) {
+      lastVoiceFailure.set(entry.id, why);
+      void noteVoice(`the phone couldn't write it out: ${why}; kept to retry on the phone`);
+    }
+    throw new PhoneVoiceError(why);
+  }
+  const said = heard.filter(Boolean).join(' ');
+  void noteVoice(`written out on the phone, from the waiting recording: ${wordCount(said)} words`);
+  const now = store.snapshot().entries.find((e) => e.id === entry.id);
+  if (!now) {
+    deleteAudio(recordings);
+    return null;
+  }
+  // Words already on the note (a draft it was added to, or typed while it waited) stay, first.
+  const typed = textOf(now);
+  const text = [typed, said].filter(Boolean).join(' ');
+  store.updateEntry(entry.id, {
+    blocks: [...buildBlocks({ text: text || NOTHING_HEARD }), ...now.blocks.filter((b) => b.kind !== 'text')],
+    transcript: text || undefined,
+    pendingRawText: text || undefined,
+    pendingAudioUri: undefined,
+    ...(text ? {} : { pending: false }),
+  });
+  deleteAudio(recordings);
+  if (!text) {
+    releaseThread(store, now.threadId);
+    return null;
+  }
+  if (said) await nameFromWords(store, now.threadId, said, now.createdAt);
+  const updated = store.snapshot().entries.find((e) => e.id === entry.id);
+  return updated ? { entry: updated, said: said || undefined } : null;
+}
+
+/** For a voice note written out after it was saved: titles the thread and sets a spoken reminder. `at`: when it was said. */
+async function nameFromWords(store: CaptureStore, threadId: string, words: string, at?: number): Promise<void> {
   const places = await loadPlaces();
   const thread = store.getThread(threadId);
   if (!thread) return;
-  const reading = readWords(words);
+  const reading = readWords(words, { now: at });
   const updates: Partial<MnemoItem> = {};
   if (thread.pending && !thread.pinned?.title && reading.title) updates.title = reading.title.slice(0, 80);
-  const placeRepeats = !!reading.repeat && !!readPlaceReminder(words, places)?.repeat;
+  const place = readPlaceReminder(words, places);
+  const placeRepeats = !!reading.repeat && !!place?.repeat;
+  if (place && getPreferences().places && !armedPlace(thread)) updates.place = { ...place, step: reading.nextStep, setAt: Date.now() };
   if (reading.due && !placeRepeats && reading.due > Date.now() && !(thread.dueDate && thread.dueDate > Date.now())) {
     updates.dueDate = reading.due;
     updates.repeat = reading.repeat;
@@ -423,7 +499,8 @@ function textOf(e: Pick<Entry, 'blocks'>): string {
   return block && block.kind === 'text' ? block.markdown.trim() : '';
 }
 
-async function structure(entry: PendingEntry, store: CaptureStore): Promise<void> {
+/** `heardOnPhone`: the words of a recording the phone just wrote out (writeOutWaiting). */
+async function structure(entry: PendingEntry, store: CaptureStore, heardOnPhone?: string): Promise<void> {
   const snap = store.snapshot();
   const live = snap.entries.find((e) => e.id === entry.id);
   if (!live) return deleteAudio(entry.pendingAudioUri);
@@ -453,7 +530,7 @@ async function structure(entry: PendingEntry, store: CaptureStore): Promise<void
 
   // Text as sent: an edit made meanwhile is detected against it.
   let shownText = (entry.pendingRawText ?? '').trim();
-  let said: string | undefined;
+  let said = heardOnPhone;
   const recordings = splitAudio(entry.pendingAudioUri);
   const topic = noteTopic(entry.id);
   const sound = recordings.length > 0 ? await loadAudio(recordings) : [];
@@ -461,6 +538,8 @@ async function structure(entry: PendingEntry, store: CaptureStore): Promise<void
     trace(topic, `read ${sound.length} of ${recordings.length} recording${recordings.length === 1 ? '' : 's'} (${Math.round(sound.reduce((n, a) => n + a.data.length * 0.75, 0) / 1024)} KB)`, sound.length ? 'info' : 'error');
   }
   if (matching) trace(topic, `${candidates.length} candidate thread${candidates.length === 1 ? '' : 's'} sent for filing`);
+  // The last gate before a recording leaves the phone.
+  if (sound.length > 0 && phoneVoiceOn()) throw new PhoneVoiceError('the recording stays on the phone');
   if (sound.length > 0) {
     const size = `${sound.length} ${sound.length === 1 ? 'clip' : 'clips'}, ${Math.round(sound.reduce((n, a) => n + a.data.length * 0.75, 0) / 1024)} KB`;
     if (sound.length < recordings.length) void noteVoice(`write-out: ${recordings.length - sound.length} of ${recordings.length} clips missing`);
@@ -866,6 +945,14 @@ export async function resolvePendingEntry(entry: PendingEntry, store: CaptureSto
     done?.('ok', 'done');
     return false;
   } catch (e) {
+    if (e instanceof PhoneVoiceError) {
+      const count = (previous?.count ?? 0) + 1;
+      const wait = e.notReady ? 0 : BACKOFF_MS[Math.min(count, BACKOFF_MS.length) - 1];
+      const reason = e.notReady ? 'needs the speech pack' : "the phone couldn't write it out";
+      attempts.set(entry.id, { count, nextAt: Date.now() + wait, reason });
+      done?.('warn', e.notReady ? 'waits for the speech pack' : `the phone couldn't write it out: ${e.message} · next try in ${took(wait)}`);
+      return false;
+    }
     if (!(e instanceof AiOffError)) polishLater(entry.id, store);
     const why = String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 120);
     if (e instanceof AiOffError) {

@@ -103,7 +103,7 @@ export function PhoneVoiceCard() {
             onPress={() =>
               confirmAction({
                 title: 'Remove the speech pack?',
-                message: `Frees ${mb(PHONE_VOICE_DISK_BYTES)}. Voice notes go back to ${aiMode === 'gemini' ? 'Gemini' : "the phone's own recognizer"}.`,
+                message: `Frees ${mb(PHONE_VOICE_DISK_BYTES)}. Voice notes, and any recording still waiting, go back to ${aiMode === 'gemini' ? 'Gemini' : "the phone's own recognizer"}.`,
                 confirmLabel: 'Remove',
                 onConfirm: async () => {
                   setPreferences({ phoneVoice: false });

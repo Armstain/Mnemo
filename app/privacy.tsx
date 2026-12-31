@@ -32,7 +32,7 @@ const PRIVACY_FACTS = [
   },
   {
     title: 'Voice written out on the phone',
-    body: "Off unless you turn it on (How Mnemo thinks → Write voice out on the phone). Then the speech pack is downloaded once, from GitHub, which sees the download like any website. After that voice notes are written out on the phone: the recording is never sent anywhere, not to Gemini and not to Google's speech service, and it's deleted once written out. With Smart mode on, Gemini gets the words, as for a typed note.",
+    body: "Off unless you turn it on (How Mnemo thinks → Write voice out on the phone). Then the speech pack is downloaded once, from GitHub, which sees the download like any website. After that voice notes are written out on the phone: the recording is never sent anywhere, not to Gemini and not to Google's speech service, and it's deleted once written out. If the phone can't write one out, it's kept and tried again on the phone, not sent. With Smart mode on, Gemini gets the words, as for a typed note.",
   },
   {
     title: 'On-device model',

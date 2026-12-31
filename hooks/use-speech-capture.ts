@@ -5,13 +5,14 @@ import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-spe
 
 import { aiEnabled } from '@/lib/ai-mode';
 import { heardLanguage, languageOf } from '@/lib/language';
-import { phoneVoiceReady, writeOutOnPhone } from '@/lib/phone-voice';
+import { phoneVoiceOn, phoneVoiceReady, writeOutOnPhone } from '@/lib/phone-voice';
 import { getPreferences, setPreferences, type SpeechLang } from '@/lib/preferences';
 import { deleteAudio, keepRecording } from '@/lib/voice-audio';
 import { noteVoice, seconds, wordCount } from '@/lib/voice-log';
 import { gist, trace } from '@/lib/trace';
 
 // Phone voice on (lib/phone-voice): record, write it out on the phone when Done is tapped, delete the audio.
+// If that fails, the recording is kept and tried again on the phone (lib/capture); it's never sent out.
 // Otherwise, Gemini on: record, transcribe afterwards (Whisper fallback; lib/capture), then delete the audio.
 // Offline: live recognition, nothing recorded.
 
@@ -342,7 +343,8 @@ export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string
     silentRestarts.current = 0;
     errorsSeen.current = new Map();
     try {
-      const phone = !deviceOnly && phoneVoiceReady();
+      // Before the speech pack has arrived, a Smart note is recorded and waits for it; offline, the recognizer listens.
+      const phone = !deviceOnly && (phoneVoiceReady() || (phoneVoiceOn() && aiEnabled()));
       if (phone || (!deviceOnly && aiEnabled())) {
         engine.current = 'record';
         onPhone.current = phone;
@@ -387,8 +389,9 @@ export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string
     }
   }, [begin, deviceOnly, id, startRecording]);
 
-  /** Writes a finished recording out on the phone; Gemini gets the recording if that fails and it's on. */
+  /** Writes a finished recording out on the phone. If it can't, the recording is handed on to wait for another try there. */
   const writeOut = async (uri: string): Promise<Heard> => {
+    if (!phoneVoiceReady()) return { words: '', audio: [uri] };
     setTranscribing(true);
     const begun = Date.now();
     try {
@@ -405,12 +408,9 @@ export function useSpeechCapture(options: { deviceOnly?: { onEnd: (words: string
       return { words: written.text, audio: [] };
     } catch (e) {
       const why = String((e as Error)?.message ?? e).slice(0, 120);
-      const toGemini = aiEnabled();
-      trace('voice', `couldn't write it out on the phone: ${why}${toGemini ? '; Gemini gets the recording' : ''}`, 'error');
-      void noteVoice(`couldn't write it out on the phone: ${why}${toGemini ? '; sent to Gemini instead' : '; nothing kept'}`);
-      if (toGemini) return { words: '', audio: [uri] };
-      deleteAudio([uri]);
-      return { words: '', audio: [] };
+      trace('voice', `couldn't write it out on the phone: ${why}; kept to try again`, 'error');
+      void noteVoice(`couldn't write it out on the phone: ${why}; kept to retry on the phone`);
+      return { words: '', audio: [uri] };
     } finally {
       setTranscribing(false);
     }

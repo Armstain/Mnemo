@@ -98,10 +98,11 @@ export default function DumpScreen() {
 
   async function finishListening() {
     const { words, audio } = await speech.stop();
-    // Recorded for Gemini: nothing to read over yet, so it's saved now and
-    // written out on the thread.
+    // Recorded for Gemini, or the phone couldn't write it out yet: nothing to
+    // read over, so it's saved now (with any words already here) and written
+    // out on the thread.
     if (audio.length > 0) {
-      const saved = saveNote('voice', { text: '', audio, category, threadId: targetThread?.id, filing: target.filing, store });
+      const saved = saveNote('voice', { text: draft.trim(), audio, category, threadId: targetThread?.id, filing: target.filing, store });
       openSaved(saved);
       return;
     }

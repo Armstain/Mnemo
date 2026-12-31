@@ -29,7 +29,8 @@ standing in a shop. Mnemo optimises for two moments:
   service, the sound never leaves the phone. A one-time 75 MB download (Bangla and
   English, size- and checksum-checked). Mixed Bangla–English notes are written by the
   Bangla model, English words included, often in Bangla letters; a note wholly in English
-  goes to the English model.
+  goes to the English model. If the phone can't write one out, the recording is kept and
+  tried again on the phone; it is never sent to Gemini or Groq instead.
 - 🧵 **Threads, not notes** — captures are organised into threads with an AI-written
   title, summary, *where you left off*, and *next step*. Auto-filing suggests where
   things belong; you stay in control.

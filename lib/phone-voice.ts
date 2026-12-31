@@ -104,10 +104,17 @@ export function refreshPhoneVoice(fresh = false): PhoneVoiceState {
   return state.get();
 }
 
-/** Voice notes are written out on the phone: turned on, built in, and the pack is here. */
+/**
+ * Voice notes are the phone's to write out: turned on, and built in. From here on a recording is never
+ * sent out, whether or not the pack has arrived: it waits, and is tried again on the phone (lib/capture.ts).
+ */
+export function phoneVoiceOn(): boolean {
+  return Platform.OS === 'android' && getPreferences().phoneVoice === true && phoneVoiceSupported();
+}
+
+/** It can write one out now: turned on, built in, and the pack is here. */
 export function phoneVoiceReady(): boolean {
-  if (Platform.OS !== 'android' || getPreferences().phoneVoice !== true) return false;
-  return phoneVoiceSupported() && refreshPhoneVoice().kind === 'ready';
+  return phoneVoiceOn() && refreshPhoneVoice().kind === 'ready';
 }
 
 let task: DownloadTask | null = null;

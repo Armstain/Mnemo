@@ -16,6 +16,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 vi.mock('expo-secure-store', () => ({}));
 vi.mock('expo-constants', () => ({ default: {} }));
 vi.mock('expo-file-system', () => ({ Directory: class {}, File: class {}, Paths: {} }));
+vi.mock('@/lib/phone-voice', () => ({ phoneVoiceOn: () => false, phoneVoiceReady: () => false, writeOutOnPhone: async () => ({ text: '' }) }));
 vi.mock('@/lib/db', () => ({ getVectors: async () => new Map(), upsertEmbedding: async () => {} }));
 vi.mock('@/lib/embeddings', () => ({ embedText: async () => new Float32Array(), embeddingModel: async () => 'm', embeddableText: () => '', toBlob: () => new Uint8Array() }));
 vi.mock('@/lib/images', () => ({ imageBase64: async () => '', imagesOf: () => [] }));

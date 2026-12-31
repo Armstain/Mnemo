@@ -1,4 +1,5 @@
 import { EmptyResponseError, emptyKindOf } from '@/lib/empty-response';
+import { PhoneVoiceError } from '@/lib/phone-voice-error';
 
 export type KeyProblem = 'invalid' | 'quota' | 'offline' | 'busy' | 'blocked' | 'truncated' | 'empty' | 'other';
 
@@ -134,6 +135,14 @@ export function aiErrorText(err: unknown): string {
 const RETRIED_BY_ITSELF: KeyProblem[] = ['offline', 'quota', 'busy'];
 
 export function retryProblemText(err: unknown): { title: string; message: string } {
+  if (err instanceof PhoneVoiceError) {
+    return {
+      title: 'Not written out yet',
+      message: err.notReady
+        ? "The speech pack isn't on the phone yet. The recording is kept, and written out once the pack is here (Settings → How Mnemo thinks)."
+        : "The phone couldn't write this recording out. It's kept on the phone and tried again by itself.",
+    };
+  }
   const problem = classifyAiError(err);
   const title = problem === 'offline' ? 'Still offline?' : 'Smart mode had a problem';
   if (problem === 'blocked') {
