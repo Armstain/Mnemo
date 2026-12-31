@@ -15,6 +15,8 @@ const startFresh = vi.fn(() => ({
   prepare: async () => ({ threads: 1, entries: 1, outgoing: 2, bytes: 200, added: 0, changed: 0, removed: 0, reviews: 0, confirm }),
 }));
 const status = vi.fn();
+const approve = vi.fn(async () => {});
+const scan = vi.fn(async (): Promise<{ number: string; approve: typeof approve } | undefined> => ({ number: '042917', approve }));
 const checkHistory = vi.fn(async () => ({ records: 2, batches: 13, bytes: 4600, nextBatches: 1, nextBytes: 900 }));
 const events = new Map<string, (value?: string) => void>();
 
@@ -39,7 +41,7 @@ vi.mock('@/components/ui/Text', () => ({ Text: 'Text' }));
 vi.mock('@/components/ui/TextInput', () => ({ TextInput: 'Input' }));
 vi.mock('@/components/ui/Button', () => ({ Button: 'Button' }));
 vi.mock('@/lib/sync/pilot', () => ({
-  checkHistory,
+  checkHistory, scanBrowser: scan,
   pilotStatus: status, viewRecoveryCode: read, disconnectPilot: disconnect,
   inspectDrive: async () => ({ account: { label: 'Test' }, startFresh }),
   syncNow: async () => ({}),
@@ -172,4 +174,42 @@ it('separates forgetting, generating, previewing and publishing a new vault', as
   expect(confirm).not.toHaveBeenCalled();
   await tap('Create vault & sync');
   expect(confirm).toHaveBeenCalledOnce();
+});
+
+it('asks to approve a scanned browser on the screen itself, because an alert can be lost behind the scanner', async () => {
+  await mount();
+  // The scanner puts the app in the background and may return before it is active.
+  scan.mockImplementationOnce(async () => { events.get('change')!('background'); return { number: '042917', approve }; });
+  await tap('Pair browser');
+  expect(alert).not.toHaveBeenCalled();
+  expect(content()).toContain('042917');
+  expect(approve).not.toHaveBeenCalled();
+  await act(async () => { events.get('change')!('active'); });
+  expect(content()).toContain('042917');
+  await tap('Approve');
+  expect(approve).toHaveBeenCalledOnce();
+  expect(content()).toContain('Approved.');
+  expect(content()).not.toContain('042917');
+});
+
+it('says next to the button why a scan or approval failed, and can scan again', async () => {
+  await mount();
+  scan.mockRejectedValueOnce(new PilotError('Choose the same Google account in the browser as on this phone.'));
+  await tap('Pair browser');
+  expect(content()).toContain('Choose the same Google account');
+  expect(content().indexOf('Choose the same Google account')).toBeLessThan(content().indexOf('Sync now'));
+  scan.mockResolvedValueOnce(undefined);
+  await tap('Pair browser');
+  expect(content()).not.toContain('Choose the same Google account');
+  await tap('Pair browser');
+  await tap('Cancel');
+  expect(approve).not.toHaveBeenCalled();
+  expect(content()).not.toContain('042917');
+  approve.mockRejectedValueOnce(new PilotError('QR expired.'));
+  await tap('Pair browser');
+  await tap('Approve');
+  expect(content()).toContain('QR expired.');
+  expect(content()).not.toContain('042917');
+  await tap('Pair browser');
+  expect(content()).toContain('042917');
 });

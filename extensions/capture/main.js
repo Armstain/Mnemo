@@ -1,5 +1,5 @@
 import { CATEGORIES } from '../../types/mnemo';
-import { PilotError } from '../../packages/sync-core/drive-provider';
+import { DriveUnreachable, PilotError } from '../../packages/sync-core/drive-provider';
 import { reviews } from '../../packages/sync-core/review';
 import { transferLimit } from '../../packages/sync-core/transfer';
 import { backupLimit, previewBackup, pairFile, cleanLink, configured, needsNothing, needsPhone, createLocal, pairing, unlock } from './notebook';
@@ -1196,7 +1196,10 @@ export function start() {
           if (next) return void run(() => receive(next), 'Opening notebook…');
           pollTimer = setTimeout(poll, 4000);
         } catch (error) {
-          if (request === link) retry(error instanceof PilotError ? error.message : 'Could not check approval. Try again.');
+          if (request !== link) return;
+          // One lost connection must not undo what the phone may have approved.
+          if (error instanceof DriveUnreachable) pollTimer = setTimeout(poll, 4000);
+          else retry(error instanceof PilotError ? error.message : 'Could not check approval. Try again.');
         }
       }
       tick();

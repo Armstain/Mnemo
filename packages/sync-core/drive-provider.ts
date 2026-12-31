@@ -21,6 +21,8 @@ const safeId = /^[A-Za-z0-9_-]{1,256}$/;
 type File = { id: string; size: string; name: string; sha256Checksum?: string };
 export type Account = { id: string; label: string };
 export class PilotError extends Error {}
+// Nothing is wrong with the request itself. Asking again later can work.
+export class DriveUnreachable extends PilotError {}
 
 function sameHeader(a: Envelope | undefined, b: Envelope) {
   return !!a && a.version === b.version && a.epoch === b.epoch && a.id === b.id && a.wrapped === b.wrapped;
@@ -71,7 +73,7 @@ export class DriveSession {
       if (rateLimited || response.status >= 500) {
         const value = response.headers.get('Retry-After')?.trim() ?? '';
         const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - Date.now()) / 1000);
-        throw new PilotError(Number.isSafeInteger(seconds) && seconds > 0
+        throw new DriveUnreachable(Number.isSafeInteger(seconds) && seconds > 0
           ? 'Drive is busy. Retry in ' + seconds + ' seconds. Changes stay local.'
           : 'Drive is busy. Changes stay local. Try again later.');
       }
@@ -82,7 +84,7 @@ export class DriveSession {
       return await response.text();
     } catch (e) {
       if (e instanceof PilotError || e instanceof ExpiredCursor) throw e;
-      throw new PilotError('Couldn’t reach Drive. Check your connection, then retry. Local changes are safe.');
+      throw new DriveUnreachable('Couldn’t reach Drive. Check your connection, then retry. Local changes are safe.');
     } finally {
       this.active.delete(controller);
       clearTimeout(timeout);

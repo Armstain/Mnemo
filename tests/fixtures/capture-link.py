@@ -36,6 +36,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     pic = page.locator('#qr').screenshot()
     result = zxingcpp.read_barcode(Image.open(io.BytesIO(pic)))
     assert result and result.valid
+    # Losing the connection for a moment keeps the same QR waiting.
+    page.evaluate('() => { self.drop = 2; }')
+    page.wait_for_function('() => self.drop === 0')
+    page.wait_for_timeout(500)
+    expect(page.locator('#qr')).to_be_visible()
+    expect(page.locator('#remaining')).to_contain_text('Waiting for approval')
     print(result.text, flush=True)
     response = json.loads(input())
     expect(page.locator('#number')).to_have_text(response['number'])

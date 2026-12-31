@@ -18,6 +18,7 @@
     });
   };
   self.fetch = async (url, options) => {
+    if (self.drop > 0) { self.drop--; throw new TypeError('Connection lost'); }
     const { files, account } = await storage.local.get(['files', 'account']);
     const { pathname: path, searchParams: params } = new URL(url);
     const token = new Headers(options.headers).get('Authorization');

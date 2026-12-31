@@ -90,6 +90,8 @@ export function DrivePilotCard() {
   const [usage, setUsage] = useState<DriveSession['usage']>();
   const [hide, setHide] = useState(false);
   const [revealed, setRevealed] = useState('');
+  const [link, setLink] = useState<Awaited<ReturnType<typeof scanBrowser>>>();
+  const [linkNote, setLinkNote] = useState('');
   const focused = useIsFocused();
   useFocusEffect(React.useCallback(() => () => setRevealed(''), []));
   useEffect(() => {
@@ -121,6 +123,8 @@ export function DrivePilotCard() {
     setPreview(undefined);
     setIncoming(undefined);
     setMessage('');
+    setLink(undefined);
+    setLinkNote('');
   }
 
   async function run(action: () => Promise<void>) {
@@ -152,14 +156,18 @@ export function DrivePilotCard() {
   }
 
   async function linkBrowser() {
-    const request = await scanBrowser(connect);
-    if (!request) return;
-    Alert.alert('Pair browser · ' + request.number,
-      'Only approve if this number matches the Mnemo tab on your own computer. This browser will be able to read and edit your synced notes.',
-      [{ text: 'Cancel', style: 'cancel' }, { text: 'Approve', onPress: () => run(async () => {
-        await request.approve();
-        setMessage('Approval sent. Check the Mnemo tab for confirmation.');
-      }) }]);
+    // Not an alert: Android drops one that is asked for before the scanner has
+    // finished closing. What happened is said here too, where people look.
+    await pairingStep(async () => setLink(await scanBrowser(connect)));
+  }
+
+  async function pairingStep(action: () => Promise<void>) {
+    setLinkNote('');
+    try { await action(); }
+    catch (error) {
+      setLink(undefined);
+      setLinkNote(error instanceof PilotError ? error.message : 'Pairing stopped. Show a new QR in Mnemo and scan again.');
+    }
   }
 
   function reveal() {
@@ -284,7 +292,21 @@ export function DrivePilotCard() {
         </Button>
         {state.historyPercent >= 75 && <Detail>{state.pending ? 'Many changes are waiting on this phone. Sync now to make room for more.' : 'Your synced notes use ' + state.historyPercent + '% of what sync can hold. Shorten or remove very long notes to make room.'}</Detail>}
         {usage && <Detail>Last sync attempt · {usage.requests} Drive requests · {usage.uploads} upload attempts</Detail>}
-        {!state.paused && !state.locked && <Button variant="tonal" disabled={blocked} onPress={() => run(linkBrowser)}>Pair browser</Button>}
+        {!state.paused && !state.locked && <>
+          {link ? <Surface tone="lowest" className="rounded-md p-4 gap-3">
+            <Text className="font-sans-semi text-fg">Does your Mnemo tab show this number?</Text>
+            <Text accessibilityLiveRegion="polite" className="font-sans-semi text-fg" style={{ fontSize: 30, lineHeight: 38, letterSpacing: 4 }}>{link.number}</Text>
+            <Detail>Approve only if it matches on your own computer. That browser can then read and edit your synced notes.</Detail>
+            <Button disabled={blocked} onPress={() => run(() => pairingStep(async () => {
+              await link.approve();
+              setLink(undefined);
+              setLinkNote('Approved. Your notes open in the Mnemo tab in a few seconds.');
+            }))}>Approve</Button>
+            <Button variant="quiet" disabled={busy} onPress={() => setLink(undefined)}>Cancel</Button>
+            {busy && <ActivityIndicator color={colors.accent} />}
+          </Surface> : <Button variant="tonal" disabled={blocked} onPress={() => run(linkBrowser)}>Pair browser</Button>}
+          {!!linkNote && <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-fg">{linkNote}</Text>}
+        </>}
         {!state.paused && <Button disabled={blocked || state.locked} onPress={() => run(transfer)}>Sync now</Button>}
         {!state.locked && !!state.last && !state.pending && !state.dirty && !state.review &&
           <Button variant="quiet" disabled={blocked} onPress={() => run(async () => {
@@ -379,7 +401,7 @@ export function DrivePilotCard() {
         </>}
         <Button disabled={busy} variant="quiet" onPress={disconnect}>Disconnect</Button>
       </View>}
-      {busy && <ActivityIndicator color={colors.accent} />}
+      {busy && !link && <ActivityIndicator color={colors.accent} />}
       {!!message && <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-fg">{message}</Text>}
     </Surface>
   );
