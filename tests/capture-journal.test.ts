@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { captureJournal, portableCheckpoint } from '../extensions/capture/journal';
-import { capture } from '../extensions/capture/notebook';
+import { capture, recentCopy } from '../extensions/capture/notebook';
 import { encryptedJournal, type Stored } from '../packages/sync-core/checkpoint';
 import { FakeProvider } from '../packages/sync-core/fake-provider';
 import type { IndexedSlot } from '../packages/sync-core/indexeddb-slot';
@@ -36,6 +36,36 @@ function storage() {
   return { slot, writes, bodies, full(value: boolean) { fail = value; },
     open: () => Replica.open(vault, device, captureJournal(slot, vault, device)) };
 }
+
+it('recognizes exact recent repeats from the journal after reopening and ignores distinct saves', async () => {
+  const s = storage();
+  const first = sample(1);
+  const book = await s.open();
+  await book.save(first.edits);
+  const reopened = await s.open();
+  const input = { parent: '', title: 'Secret', note: 'Private · বই পড়ি 1', url: 'https://example.org' };
+  const retry = (fields: Partial<Parameters<typeof capture>[0]> = {}, now = 60101) =>
+    recentCopy(reopened, capture({ ...input, ...fields }, now).edits, now);
+  expect(retry()).toBe(first.id);
+  expect(retry({ url: 'https://example.org/' })).toBe(first.id);
+  expect(retry({ title: 'Other' })).toBeUndefined();
+  expect(retry({ note: 'Private · বই পড়ি 2' })).toBeUndefined();
+  expect(retry({ url: 'https://example.org/other' })).toBeUndefined();
+  expect(retry({ category: 'study' })).toBeUndefined();
+  expect(retry({ parent: first.id })).toBeUndefined();
+  expect(retry({}, 300102)).toBeUndefined();
+  const other = await storage().open();
+  await other.save(first.edits);
+  await other.save(sample(2, first.id).edits);
+  expect(recentCopy(other, sample(1).edits, 61000)).toBeUndefined();
+  const updated = reopened.view().records.find(r => r.entity === 'entry')!;
+  for (const step of ['Read later', undefined]) {
+    updated.data.updatedAt++;
+    updated.data.nextStep = step;
+    await reopened.save([{ kind: 'put', record: updated }]);
+  }
+  expect(retry()).toBeUndefined();
+});
 
 it('migrates the whole v1 queue on first successful edit and exports a portable checkpoint', async () => {
   const s = storage();

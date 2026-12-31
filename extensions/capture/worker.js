@@ -109,7 +109,15 @@ export function background() {
     const book = await unlock(access.mode, access.key);
     try {
       if ((await trust())?.id !== access.id) throw Error();
-      await book.save(input);
+      const result = await book.save(input);
+      if (result.duplicate && (await trust())?.id === access.id) {
+        await storage.session.set({ repeatSave: access.id });
+        if (!book.paired || !book.pending) {
+          const { state } = await storage.session.get('state');
+          if (state !== 'reconnect' && state !== 'waiting') await badge('✓');
+          return;
+        }
+      } else if (!result.duplicate) await storage.session.remove('repeatSave');
     } finally { book.close(); }
     if ((await trust())?.id !== access.id) return;
     if (driveReady && access.mode === 'paired') {
@@ -126,7 +134,7 @@ export function background() {
     if (message.type === 'forget') {
       active?.close();
       again = false;
-      await storage.session.remove(['drive', 'state']);
+      await storage.session.remove(['drive', 'state', 'repeatSave']);
       await schedule();
       await badge('');
       return;

@@ -32,8 +32,8 @@ export function hostQuick({ current, touch, list, save, lock, browse }) {
             if (message.type !== 'save' || saving) return;
             saving = true;
             try {
-              const selected = await save(message.input);
-              send({ type: 'saved', selected, ...list() });
+              const result = await save(message.input);
+              send({ type: 'saved', ...result, ...list() });
             } catch (error) {
               send({ type: 'error', message: error instanceof PilotError ? error.message :
                 'Couldn’t confirm this save. Check the sync tab before retrying.' });

@@ -15,6 +15,12 @@ Use **Capture** to save text, a selection or a page link. Choose a category for 
 
 The device-only notebook uses its own encrypted profile. To copy one thread, open the paired tab, choose **Copy a device-only thread**, unlock the device notebook, check the account and thread and confirm. The original remains separate. Repeat copies with the same IDs are refused. A copy is queued for sync. The Phone sync notebook is available offline. **Device + Drive** means the latest syncable text has a receipt. A phone file can carry receipts from Android. These labels cannot detect later changes to Drive until the next exchange.
 
+## Capture Lab 0.8.1 · Repeated saves
+
+A repeated sync delivery keeps the original record IDs. A second capture used to create new IDs and a second card. Before creating a new thread the browser now checks the open notebook, including unsent changes, for an exact match created within the last five minutes. It compares title, category, full saved text and saved link in a single unchanged capture. It skips existing threads with multiple entries and leaves appends alone.
+
+The toolbar keeps the draft and offers **Save another copy**. Repeated right-click saves show a check mark and an **Already saved** message when the toolbar opens. This check runs locally at save time. Independent saves on two offline devices may still create separate records. No existing copies are merged or removed. On Android compare both full cards before using **Archive** on a redundant one.
+
 ## Capture Lab 0.8.0 · Pair by scanning
 
 1. Keep the connected Sync Lab app and its recovery code. Update the APK in place. On a fresh Brave or Chrome profile, open Mnemo and choose **Pair my phone**. A local notebook can stay separate. Existing passphrase profiles keep their original unlock method.

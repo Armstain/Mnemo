@@ -426,8 +426,13 @@ export function start() {
     show('tools', book.paired && tab);
     if (book.paired && tab) void configured('local').then(ok => { if (!ended) show('bring', ok); }).catch(() => {});
     accessUI();
-    if (access) void api.storage.session.get('state').then(({ state }) => {
-      if (!ended && book && access) accessUI(state);
+    if (access) void api.storage.session.get(['state', 'repeatSave']).then(({ state, repeatSave }) => {
+      if (ended || !book || !access) return;
+      accessUI(state);
+      if (repeatSave === access.id) {
+        void api.storage.session.remove('repeatSave');
+        message('Already saved recently. No second copy was added.');
+      }
     });
     quickHelp();
     el('recent').before(el('status'));
@@ -503,15 +508,15 @@ export function start() {
         async save(input) {
           if (busy) throw new PilotError('Phone sync is busy. Keep this popup open and retry in a moment.');
           busy = true;
-          let selected;
-          try { selected = await book.save(input); }
+          let result;
+          try { result = await book.save(input); }
           finally { busy = false; }
-          if (!ended) {
+          if (!ended && !result.duplicate) {
             render(el('thread').value);
             if (grant) void run(() => exchange(grant), 'Saved here. Syncing…');
             else message('Saved here. Sync to send your changes.');
           }
-          return selected;
+          return result;
         },
       });
       if (ended) { stop(); return; }
@@ -874,27 +879,39 @@ export function start() {
     const note = el('note');
     const value = [note.value, page.note].filter(Boolean).join('\n\n');
     if (value.length > 8192) throw new PilotError('Shorten your note or selection.');
+    resetCopy();
     note.value = value;
     if (!el('title').value) el('title').value = page.title;
     el('url').value = page.url;
     message('Review the link before saving. Query and fragment removed.');
   });
+  let copyOf;
+  function resetCopy() {
+    copyOf = undefined;
+    show('saveCopy', false);
+  }
+  el('capture').addEventListener('input', resetCopy);
   el('capture').onsubmit = event => {
     event.preventDefault();
     const input = { category: el('category').value, parent: el('thread').value, title: el('title').value, note: el('note').value, url: el('url').value };
     void run(async () => {
+      if (event.submitter === el('saveCopy')) input.copyOf = copyOf;
+      resetCopy();
+      const result = await (guest ?? book).save(input);
+      if (ended) return;
+      if (result.duplicate) {
+        copyOf = result.duplicate;
+        show('saveCopy', true);
+        message('Already saved in the last 5 minutes. No second copy was added.');
+        return;
+      }
+      el('capture').reset();
       if (guest) {
-        const result = await guest.save(input);
-        if (ended) return;
-        el('capture').reset();
         quickForm(result);
         message(result.automatic ? 'Saved here. Check Phone sync for delivery.' : 'Saved here. Open sync to send it.');
         return;
       }
-      const selected = await book.save(input);
-      if (ended) return;
-      el('capture').reset();
-      render(selected);
+      render(result.selected);
       message(book.paired ? 'Saved here. Open sync to send it.' : 'Saved in this browser.');
       queued();
       if (stopQuick && grant) await exchange(grant);

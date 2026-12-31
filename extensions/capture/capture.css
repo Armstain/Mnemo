@@ -153,3 +153,5 @@ body.tab:has(#scan:not([hidden])) main{margin:1vh auto}
 #welcome:not([hidden])+nav #local{border:1px solid var(--line);background:var(--card)}
 #byFile:not([open]){border:0;background:transparent;padding:0 4px}
 #byFile[open] summary{margin-bottom:10px}
+
+#saveCopy{margin-top:8px}

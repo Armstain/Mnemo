@@ -1,4 +1,4 @@
-import { pairing } from '@/extensions/capture/notebook';
+import { capture, pairing } from '@/extensions/capture/notebook';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { readLink, accountTag } from '@/packages/sync-core/browser-link';
@@ -990,6 +990,37 @@ it('rehearses an independent compact notebook offline without changing Drive, SQ
 });
 
 const silent = async () => new DriveSession('lab', server.transport);
+it('keeps one phone card for a browser save across duplicate Drive files, reloads and sync retries', async () => {
+  const code = await setup();
+  await syncNow(server.session);
+  const { replica, provider } = await peer(code);
+  const saved = capture({ title: 'Study', note: 'বই পড়ি', url: 'https://example.org/course', parent: '' }, 500);
+  await replica.save(saved.edits);
+  await replica.sync(provider);
+  const batch = server.files.at(-1)!;
+  server.files.push({ ...batch, id: 'extraDriveFile' });
+  expect(await automaticSync(silent, () => false)).toBe('deferred');
+  expect(await automaticSync(silent)).toBe('imported');
+  async function checkCard() {
+    const cards = await notebook.getAllItems();
+    expect(cards.filter(item => item.id === saved.id)).toHaveLength(1);
+    expect(cards).toHaveLength(2);
+    expect(await notebook.ensureEntriesForItems(cards)).toHaveLength(0);
+    expect((await notebook.getAllEntries()).filter(entry => entry.threadId === saved.id)).toHaveLength(1);
+  }
+  await checkCard();
+  server.options.expire = true;
+  expect((await syncNow(server.session)).apply).toBeUndefined();
+  await notebook.updatePartialItem(saved.id, { title: 'Updated course' });
+  expect(await automaticSync(silent)).toBe('current');
+  await replica.sync(provider);
+  const inBrowser = replica.view().records.filter(record => record.entity === 'thread' && record.data.id === saved.id);
+  expect(inBrowser).toMatchObject([{ data: { title: 'Updated course' } }]);
+  await replica.sync(provider);
+  expect((await syncNow(server.session)).apply).toBeUndefined();
+  await checkCard();
+});
+
 it('reports storage by parent, coalesces wakes and recovers after an offline edit', async () => {
   expect(await pilotLocations()).toBeNull();
   const get = vi.fn(silent);
@@ -1105,7 +1136,9 @@ if (process.env.CAPTURE_LAB === '1') {
     expect(incoming.added).toBe(6);
     await incoming.apply!();
     expect((await syncNow(server.session)).apply).toBeUndefined();
-    expect((await notebook.getAllItems()).some(item => item.category === 'ideas')).toBe(true);
+    const cards = await notebook.getAllItems();
+    expect(cards.some(item => item.category === 'ideas')).toBe(true);
+    expect(cards.filter(item => item.content === 'Passage · বই')).toHaveLength(1);
     expect((await notebook.getAllEntries()).flatMap(entry => entry.blocks)).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'text', markdown: 'Passage · বই' }),
       expect.objectContaining({ kind: 'link', url: 'https://example.net/link' }),

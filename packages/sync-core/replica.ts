@@ -142,6 +142,15 @@ export class Replica {
   view(): View { return clone(this.state); }
   get recordCount() { return this.state.records.length; }
   recordsFor(keys: Set<string>) { return clone(this.state.records.filter(r => keys.has(recordKey(r)))); }
+  // A capture retry should not clone every note and conflict in the notebook.
+  recordsWithTitle(title: string) {
+    const ids = new Set<string>();
+    for (const r of this.state.records) {
+      if (r.entity === 'thread' && r.data.title === title) ids.add(r.data.id);
+    }
+    return ids.size ? clone(this.state.records.filter(r =>
+      ids.has(r.entity === 'thread' ? r.data.id : r.data.threadId))) : [];
+  }
   get pending() { return this.checkpoint.pending.length; }
 
   writers() {

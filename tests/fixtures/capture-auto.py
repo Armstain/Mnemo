@@ -74,8 +74,17 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as runner:
     count = len(files())
     menu('selection')
     wait_state('synced', count + 1)
+    menu('selection')
+    for _ in range(100):
+        if worker.evaluate("async () => !!(await chrome.storage.session.get('repeatSave')).repeatSave"):
+            break
+        ctx.pages[0].wait_for_timeout(50)
+    else:
+        raise AssertionError('Repeat save not acknowledged')
+    assert len(files()) == count + 1, 'Repeat created a second batch'
     page = open_view()
     expect(page.locator('#capture')).to_be_visible()
+    expect(page.locator('#status')).to_contain_text('Already saved')
     page.select_option('#category', 'ideas')
     page.fill('#note', 'Automatic from toolbar')
     page.click('#save')

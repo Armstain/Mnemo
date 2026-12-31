@@ -261,6 +261,45 @@ export function capture(input: { category?: Category; parent: string; title: str
   return { id, edits };
 }
 
+// Match a retry against the actual unlocked notebook, including pending
+// offline saves. No content fingerprints, secondary storage or timers.
+export function recentCopy(replica: Replica, edits: Edit[], now: number) {
+  const [parent, child] = edits;
+  if (parent?.kind !== 'put' || parent.record.entity !== 'thread' ||
+      child?.kind !== 'put' || child.record.entity !== 'entry') return;
+  const { title, category } = parent.record.data;
+  const { blocks } = child.record.data;
+  const records = replica.recordsWithTitle(title);
+  const candidates = new Map<string, number>();
+  for (const record of records) {
+    if (record.entity !== 'thread') continue;
+    const t = record.data;
+    if (t.category === category && t.status === 'active' &&
+        t.createdAt === t.updatedAt && now >= t.createdAt && now - t.createdAt <= 5 * 60_000 &&
+        !t.tags.length && !t.nextStep && !t.whereLeftOff && !t.kind && !t.starred && !t.pinned) {
+      candidates.set(t.id, t.createdAt);
+    }
+  }
+  if (!candidates.size) return;
+  const matches = new Set<string>();
+  for (const record of records) {
+    if (record.entity !== 'entry') continue;
+    const e = record.data;
+    if (!candidates.has(e.threadId)) continue;
+    if (matches.has(e.threadId) || e.source !== 'share' || e.createdAt !== candidates.get(e.threadId) ||
+        e.updatedAt !== e.createdAt || e.nextStep || e.leftOff || e.blocks.length !== blocks.length ||
+        !e.blocks.every((b, i) => {
+          const other = blocks[i];
+          return b.kind === 'text' && other.kind === 'text' && b.markdown === other.markdown ||
+            b.kind === 'link' && other.kind === 'link' && b.url === other.url && b.title === other.title;
+        })) {
+      candidates.delete(e.threadId);
+      matches.delete(e.threadId);
+    } else matches.add(e.threadId);
+  }
+  return matches.values().next().value;
+}
+
 async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof indexedDBSlot>>, key: CryptoKey, initial?: Packet[]) {
   const { connection, device } = profile;
   const vault = { id: profile.id, epoch: connection?.header.epoch ?? 1, key: hexToBytes(profile.key) };
@@ -336,11 +375,19 @@ async function openNotebook(profile: Profile, slot: Awaited<ReturnType<typeof in
       thread.data.updatedAt = Date.now();
       await replica.save([{ kind: 'put', record: thread }]);
     },
-    async save(input: Parameters<typeof capture>[0]) {
-      const { id, edits } = capture(input, Date.now());
+    async save(input: Parameters<typeof capture>[0] & { copyOf?: string }) {
+      const now = Date.now();
+      const { id, edits } = capture(input, now);
+      if (!input.parent) {
+        const duplicate = recentCopy(replica, edits, now);
+        if (duplicate && input.copyOf !== duplicate) {
+          await fresh();
+          return { duplicate };
+        }
+      }
       if (replica.recordCount + edits.length > 120) throw new PilotError('This test notebook has a 120-record limit.');
       await replica.save(edits);
-      return id;
+      return { selected: id };
     },
     async sync(session: DriveSession) {
       if (!connection || !current) throw Error('Unpaired');
